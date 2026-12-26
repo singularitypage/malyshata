@@ -146,10 +146,12 @@ def test_settings_sliders_and_no_custom_photo_ui():
     dlg.curiosity_row.slider.setValue(80)
     dlg.mischief_row.slider.setValue(0)
     assert dlg.chk_sounds.isChecked() is True
+    assert dlg.chk_steal.isChecked() is True
     dlg.chk_sounds.setChecked(False)
+    dlg.chk_steal.setChecked(False)
     vals = dlg.result_values()
     assert vals['cat_count'] == 5 and vals['icon_curiosity'] == 80 and vals['icon_mischief'] == 0
-    assert vals['sounds_on'] is False
+    assert vals['sounds_on'] is False and vals['icon_stealing'] is False
     assert 'photo_changed' not in vals
     dlg.close()
 
@@ -273,6 +275,52 @@ def test_sounds_assets_and_player_are_present_and_can_be_muted():
     sounds.set_enabled(False)
     assert sounds.play('purr') is False
     sounds.close()
+
+
+def test_icon_stealing_can_be_switched_off_and_on():
+    w = make_world(icon_mischief=100, icon_curiosity=0, icon_stealing=False)
+    for c in w.cats:
+        c.mode = 'sit'; c.next_think = 999.0; c.sleep_on_icon = False
+    w.next_icon_drag_at = 0.0
+    run(w, 4.0)
+    assert all(c.mode == 'sit' for c in w.cats), 'при выключенном воровстве никто не тащит значки'
+    w.configure_icon_behavior(0, 100, stealing=True)
+    assert w.next_icon_drag_at < w.t + 30.0
+    w.configure_icon_behavior(0, 100, stealing=False)
+    assert w.next_icon_drag_at > w.t + 1000.0
+
+
+def test_bed_belongs_to_chosen_cat_and_others_can_still_sleep_anywhere():
+    w = make_world(cat_count=3, rng_seed=3)
+    for c in w.cats:
+        c.mode = 'sit'; c.next_think = 999.0; c.sleep_on_icon = False
+    c0, c1, c2 = w.cats
+    bed = w.place_bed(c0.x, c0.y, owner_id=c0.id)
+    assert bed in w.beds and bed.owner_id == c0.id
+    assert c0.mode == 'walk' and c0.pending == 'sleep' and c0.sleep_bed_id == bed.id
+    assert all((s is None or s[3] != bed.id) for s in (w._pick_sleep_spot(c1) for _ in range(30)))
+    w._enter_sleep(c0)
+    assert c0.sleep_bed_id == bed.id
+    w.next_bed_request_at = 0.0
+    w._bed_request_tick()
+    assert any(p.kind == 'text' and p.text == 'Таня, поставь мне тоже лежанку' for p in w.particles)
+    choices = [w._pick_sleep_spot(c0) for _ in range(30)]
+    assert any(s is not None and s[3] == bed.id for s in choices)
+    assert any(s is not None and s[3] != bed.id for s in choices), 'котики могут спать и не только на лежанке'
+
+
+def test_two_pets_flip_to_belly_and_scratch_extends_it():
+    w = make_world(cat_count=1, rng_seed=5)
+    c = w.cats[0]
+    c.mode = 'sit'; c.next_think = 999.0; c.last_pet = -99.0; c.next_belly_at = 0.0
+    assert w.poke_cat(c) == 'petted' and c.mode == 'sit'
+    assert w.poke_cat(c) == 'belly' and c.mode == 'belly'
+    before = c.state_dur
+    assert w.poke_cat(c) == 'belly_rubbed'
+    assert c.state_dur >= c.state_t + 2.8 and c.state_dur >= before
+    assert any(p.kind == 'heart' for p in w.particles)
+    run(w, 22.0)
+    assert c.mode != 'belly', 'после почёсывания котик возвращается к обычной жизни'
 
 
 def test_music_asset_and_installer_files_are_present():

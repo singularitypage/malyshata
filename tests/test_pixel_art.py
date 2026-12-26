@@ -26,7 +26,7 @@ def opaque_image(pm) -> QImage:
 def test_all_cat_states_generate_clean_2x_pixel_sprites():
     bank = PixelCatArt()
     cases = [('sit', 0.25), ('sleep', 0.3), ('walk', 0.0), ('chase_cursor', 0.0),
-             ('eat', 0.1), ('drink', 0.1), ('wake', 0.2), ('pull_card', 0.0)]
+             ('eat', 0.1), ('drink', 0.1), ('wake', 0.2), ('pull_card', 0.0), ('belly', 0.3)]
     style0 = style_for_slot(0)
     allowed = set(style_palette(style0)) | {(INK.red(), INK.green(), INK.blue())}
     for mode, tv in cases:

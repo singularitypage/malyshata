@@ -326,6 +326,16 @@ def paint_ui_icon(p: QPainter, name: str, cx: float, cy: float, size: float, *,
         p.setPen(Qt.PenStyle.NoPen)
         p.drawEllipse(QPointF(0.0, -10.0), 2.7, 2.7)
         draw_sparkle(p, QPointF(13.0, -12.5), 5.0, '#ffdc83', 10)
+    elif name == 'bed':
+        # Круглая лежанка с бортиком и сердечком — кнопка «Лежанка».
+        p.setBrush(QColor('#ffe7ec'))
+        p.setPen(_pen(INK, 2.4))
+        p.drawEllipse(QRectF(-15.0, -9.0, 30.0, 22.0))
+        p.setBrush(QColor('#fff8ef'))
+        p.setPen(_pen(QColor('#d798af'), 1.8))
+        p.drawEllipse(QRectF(-10.0, -5.0, 20.0, 13.0))
+        draw_heart(p, QPointF(0.0, 1.2), 8.0, ac, INK, 1.4)
+        draw_sparkle(p, QPointF(11.0, -11.0), 4.8, '#ffe28c', 12)
     elif name == 'restore':
         # Круговорот-стрелка и маленький значок: «Вернуть значки на место».
         p.setBrush(QColor('#fff7e8'))

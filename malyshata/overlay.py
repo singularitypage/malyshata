@@ -11,6 +11,7 @@ from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QRegion)
 from PySide6.QtWidgets import QWidget
 
+from .bed_art import paint_bed
 from .bowl_art import paint_bowl, paint_bowl_hint
 from .card_art import card_contains, close_button_hit, paint_card
 from .pixel_art import _ART as PIXEL_ART, draw_pixel_cat, paint_pixel_zzz
@@ -176,6 +177,8 @@ class Overlay(QWidget):
             add(QRectF(cat.x - 124, cat.y - 192 + min(0.0, hop), 248, 244))
         for bowl in w.bowls:
             add(QRectF(bowl.x - 70, bowl.y - 76, 140, 106))
+        for bed in w.beds:
+            add(QRectF(bed.x - 82, bed.y - 74, 164, 96))
         for part in w.particles:
             add(particle_bounds(part))
         card = w.card
@@ -241,7 +244,7 @@ class Overlay(QWidget):
 
     # ------------------------------------------------------------------ режимы
     def start_placement(self, kind: str) -> None:
-        if kind not in ('food', 'water', 'treats'):
+        if kind not in ('food', 'water', 'treats', 'bed'):
             return
         if self.world.fishing:
             self.world.set_fishing(False)
@@ -360,9 +363,25 @@ class Overlay(QWidget):
             event.ignore()
             return
 
-        # 1) расстановка миски
+        # 1) расстановка миски или лежанки
         if self.placement is not None:
             kind = self.placement
+            if kind == 'bed':
+                chosen_cat = self.world.cat_at(pos)
+                if chosen_cat is not None:
+                    bed = self.world.place_bed(chosen_cat.x, chosen_cat.y, owner_id=chosen_cat.id)
+                    self.world.show_toast(f"Лежанка для {chosen_cat.name} готова! Пусть отдыхает, где захочет ♥", 3.6)
+                else:
+                    bed = self.world.place_bed(pos.x(), pos.y())
+                    self.world.show_toast("Общая лежанка готова! Кто захочет — придёт отдыхать ♥", 3.1)
+                self.placement = None
+                self.mode_changed.emit(None)
+                self._last_frame = None
+                self._click_through = None
+                self._update_hover(pos)
+                self.update()
+                event.accept()
+                return
             bowl = self.world.place_bowl(kind, pos.x(), pos.y())
             self.placement = None
             self.mode_changed.emit(None)
@@ -433,6 +452,10 @@ class Overlay(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         w = self.world
         t = w.t
+
+        # 0. Лежанки — под котиками
+        for bed in w.beds:
+            paint_bed(p, bed, t)
 
         # 1. Миски на «полу»
         for bowl in w.bowls:
@@ -515,17 +538,27 @@ class Overlay(QWidget):
     def _paint_placement(self, p: QPainter) -> None:
         w = self.world
         pos = self._pointer
-        ghost_kind = 'treat' if self.placement == 'treats' else self.placement
-        ghost = SimpleNamespace(kind=ghost_kind, x=pos.x(), y=pos.y(), amount=0.95, pop=0.0,
-                                ripple_phase=w.t * 3.0 + 1.2, id=99999, born=w.t, last_used=w.t)
-        p.save()
-        p.setOpacity(0.76)
-        paint_bowl(p, ghost, w.t)
-        p.restore()
-        # пунктирная подсказка-плашка возле курсора
-        text = {'food': "Клик — поставить миску с кормом  ·  Esc — отмена",
-                'water': "Клик — налить водички  ·  Esc — отмена",
-                'treats': "Клик — насыпать вкусняшек  ·  Esc — отмена"}.get(self.placement, "Клик — поставить  ·  Esc — отмена")
+        if self.placement == 'bed':
+            under_cat = w.cat_at(pos)
+            bx0, by0 = (under_cat.x, under_cat.y) if under_cat is not None else (pos.x(), pos.y())
+            ghost = SimpleNamespace(x=bx0, y=by0, id=99999, born=w.t)
+            p.save()
+            p.setOpacity(0.78)
+            paint_bed(p, ghost, w.t)
+            p.restore()
+            text = "Кликни по котику — его лежанка · по свободному месту — общая  ·  Esc — отмена"
+        else:
+            ghost_kind = 'treat' if self.placement == 'treats' else self.placement
+            ghost = SimpleNamespace(kind=ghost_kind, x=pos.x(), y=pos.y(), amount=0.95, pop=0.0,
+                                    ripple_phase=w.t * 3.0 + 1.2, id=99999, born=w.t, last_used=w.t)
+            p.save()
+            p.setOpacity(0.76)
+            paint_bowl(p, ghost, w.t)
+            p.restore()
+            # пунктирная подсказка-плашка возле курсора
+            text = {'food': "Клик — поставить миску с кормом  ·  Esc — отмена",
+                    'water': "Клик — налить водички  ·  Esc — отмена",
+                    'treats': "Клик — насыпать вкусняшек  ·  Esc — отмена"}.get(self.placement, "Клик — поставить  ·  Esc — отмена")
         f = font(13.5, QFont.Weight.DemiBold)
         fm = QFontMetricsF(f)
         tw = fm.horizontalAdvance(text)
@@ -539,7 +572,7 @@ class Overlay(QWidget):
         p.setBrush(QColor(255, 252, 246, 244))
         p.setPen(_pen(QColor('#e5c1cf'), 1.8))
         p.drawRoundedRect(QRectF(bx, by, bw, bh), 15, 15)
-        placement_accent = {'food': '#ff93ad', 'water': '#76bfe8', 'treats': '#e2a43f'}.get(self.placement, '#ff93ad')
+        placement_accent = {'food': '#ff93ad', 'water': '#76bfe8', 'treats': '#e2a43f', 'bed': '#e78fa9'}.get(self.placement, '#ff93ad')
         paint_ui_icon(p, self.placement, bx + 20.0, by + bh / 2.0, 21.0, accent=placement_accent)
         p.setFont(f)
         p.setPen(QColor('#5c3d52'))

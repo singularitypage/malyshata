@@ -113,6 +113,13 @@ class PixelCatArt:
             idx = int(t * 8.0) % 32
             return ('sit', idx), {'mode': 'sit', 't': idx / 8.0, 'phase': 0.0}
 
+        if mode == 'belly':
+            if t < getattr(cat, 'pet_until', -1.0):
+                q = int(t * 12.0)
+                return ('belly_rub', q), {'mode': 'belly', 't': q / 12.0, 'phase': 0.0, 'pet': True}
+            idx = int(t * 8.0) % 32
+            return ('belly', idx), {'mode': 'belly', 't': idx / 8.0, 'phase': 0.0}
+
         if mode == 'curious':
             idx = int(t * 8.0) % 32
             return ('curious', idx), {'mode': 'curious', 't': idx / 8.0, 'phase': 0.0}

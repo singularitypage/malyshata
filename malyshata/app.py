@@ -67,6 +67,7 @@ class MalyshataApp:
             icon_names=self.icon_bridge.names,
             icon_curiosity=int(self.settings.get('icon_curiosity', 55)),
             icon_mischief=int(self.settings.get('icon_mischief', 4)),
+            icon_stealing=bool(self.settings.get('icon_stealing', True)),
             cat_count=int(self.settings.get('cat_count', 3)),
             rng_seed=int(time.time()) & 0x7fffffff,
             cursor_chase=bool(self.settings.get('cursor_chase', True)),
@@ -280,7 +281,7 @@ class MalyshataApp:
 
     # ------------------------------------------------------------------ действия панели
     def _on_dock_action(self, key: str) -> None:
-        if key in ('food', 'water', 'treats'):
+        if key in ('food', 'water', 'treats', 'bed'):
             if self.overlay.placement == key:
                 self.overlay.cancel_placement_only()
                 return
@@ -294,6 +295,8 @@ class MalyshataApp:
                 self.world.show_toast("Кликни по рабочему столу — поставлю миску с кормом. Esc — отмена.", 5.2)
             elif key == 'water':
                 self.world.show_toast("Кликни по рабочему столу — налью водички. Esc — отмена.", 5.2)
+            elif key == 'bed':
+                self.world.show_toast("Кликни по котику — постелю лежанку под него. Или по свободному месту — общую. Esc — отмена.", 5.8)
             else:
                 self.world.show_toast("Кликни по рабочему столу — насыплю вкусняшек. Esc — отмена.", 5.2)
             return
@@ -545,7 +548,9 @@ class MalyshataApp:
         mischief = int(vals.get('icon_mischief', self.settings.get('icon_mischief', 4)))
         self.settings['icon_curiosity'] = curiosity
         self.settings['icon_mischief'] = mischief
-        self.world.configure_icon_behavior(curiosity, mischief)
+        stealing = bool(vals.get('icon_stealing', self.settings.get('icon_stealing', True)))
+        self.settings['icon_stealing'] = stealing
+        self.world.configure_icon_behavior(curiosity, mischief, stealing=stealing)
         sounds_on = bool(vals.get('sounds_on', self.settings.get('sounds_on', True)))
         self.settings['sounds_on'] = sounds_on
         self.sounds.set_enabled(sounds_on)

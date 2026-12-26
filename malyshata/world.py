@@ -46,6 +46,8 @@ class Cat:
     sleep_until: float = 0.0
     sleep_on_icon: bool = False
     sleep_key: tuple[int, int] | None = None
+    sleep_bed_id: int | None = None
+    next_belly_at: float = 0.0
     pet_until: float = -1.0
     sparkle_until: float = -1.0
     groom_until: float = -1.0
@@ -85,6 +87,15 @@ class Bowl:
     empty_at: float | None = None
     pop: float = 1.0
     ripple_phase: float = 0.0
+
+
+@dataclass
+class Bed:
+    id: int
+    x: float
+    y: float
+    owner_id: int | None = None
+    born: float = 0.0
 
 
 @dataclass
@@ -136,7 +147,8 @@ class World:
                  cat_count: int = 3, rng_seed: int | None = None,
                  cursor_chase: bool = True, auto_cards: bool = True,
                  icon_names: Iterable[str] | None = None,
-                 icon_curiosity: int = 55, icon_mischief: int = 4):
+                 icon_curiosity: int = 55, icon_mischief: int = 4,
+                 icon_stealing: bool = True):
         self.W = float(width)
         self.H = float(height)
         self.bounds = QRectF(0, 0, self.W, self.H)
@@ -145,6 +157,7 @@ class World:
         self._next_id = 1
         self.cats: list[Cat] = []
         self.bowls: list[Bowl] = []
+        self.beds: list[Bed] = []
         self._bowl_reminders: list[tuple[float, int]] = []
         self.particles: list[Particle] = []
         self.card: CardState | None = None
@@ -158,6 +171,7 @@ class World:
         self._initial_icon_anchors = list(self.icon_anchors)
         self.icon_curiosity = int(_clamp(icon_curiosity, 0, 100))
         self.icon_mischief = int(_clamp(icon_mischief, 0, 100))
+        self.icon_stealing = bool(icon_stealing)
         self._last_curious_icon = -1
         self.on_icon_moved = None  # app подключает сюда перенос настоящего значка
 
@@ -183,9 +197,10 @@ class World:
         self.initial_population = _clamp(int(cat_count), 1, len(STYLES))
         self._setup_cats(self.initial_population)
         self.next_curiosity_at = 8.0
-        self.next_icon_drag_at = (self.rng.uniform(30.0, 55.0) if self.icon_mischief > 0 else 1e12)
+        self.next_icon_drag_at = (self.rng.uniform(30.0, 55.0) if self.icon_mischief > 0 and self.icon_stealing else 1e12)
         self.next_praise_at = self.rng.uniform(4.0, 7.5)
         self.next_meow_at = 14.0
+        self.next_bed_request_at = 30.0
         self.sound_hook = None
 
     # ------------------------------------------------------------------ bounds
@@ -400,6 +415,7 @@ class World:
         self._auto_card_tick()
         self._praise_tick()
         self._meow_tick()
+        self._bed_request_tick()
         self._icon_curiosity_tick()
         self._icon_mischief_tick()
 
@@ -466,12 +482,12 @@ class World:
             cat.pending = ''
             cat.next_think = self.t + self.rng.uniform(2.2, 4.8)
 
-    def _start_going_to_sleep(self, cat: Cat) -> None:
-        spot = self._pick_sleep_spot(cat)
+    def _start_going_to_sleep(self, cat: Cat, bed: Bed | None = None) -> None:
+        spot = self._pick_sleep_spot(cat, bed=bed)
         if spot is None:
             self._enter_sit(cat, self.rng.uniform(2.0, 4.0))
             return
-        x, y, on_icon = spot
+        x, y, on_icon, bed_id = spot
         cat.curious_icon = None
         cat.carrying_icon = None
         cat.mode = 'walk'
@@ -479,12 +495,15 @@ class World:
         cat.target_x, cat.target_y = x, y
         cat.sleep_on_icon = on_icon
         cat.sleep_key = (round(x), round(y)) if on_icon else None
+        cat.sleep_bed_id = bed_id
         cat.state_t = 0.0
         cat.walk_speed = self.rng.uniform(56, 70)
         cat.groom_until = -1.0
         cat.next_think = 0.0
 
-    def _pick_sleep_spot(self, cat: Cat) -> tuple[float, float, bool] | None:
+    def _pick_sleep_spot(self, cat: Cat, bed: Bed | None = None) -> tuple[float, float, bool, int | None] | None:
+        if bed is not None:
+            return bed.x, bed.y, False, bed.id
         occupied: list[tuple[float, float]] = []
         for other in self.cats:
             if other.id == cat.id:
@@ -492,6 +511,19 @@ class World:
             if other.mode == 'sleep' or (other.mode == 'walk' and other.pending == 'sleep'):
                 occupied.append((other.x, other.y))
         card_rect = self._card_rect()
+        # Лежанки — необязательное место сна: иногда котик идёт туда, иногда спит как раньше.
+        for candidate in self.beds:
+            if candidate.owner_id is not None and candidate.owner_id != cat.id:
+                continue
+            busy = any(other.id != cat.id and other.sleep_bed_id == candidate.id and
+                       (other.mode == 'sleep' or (other.mode == 'walk' and other.pending == 'sleep'))
+                       for other in self.cats)
+            if busy:
+                continue
+            if card_rect is not None and card_rect.adjusted(-20, -20, 20, 20).contains(QPointF(candidate.x, candidate.y)):
+                continue
+            if self.rng.random() < 0.55:
+                return candidate.x, candidate.y, False, candidate.id
         icon_pool: list[tuple[float, float]] = []
         for x, y in self.icon_anchors:
             if not (70 <= x <= self.W - 70 and 108 <= y <= self.max_y - 8):
@@ -503,26 +535,68 @@ class World:
             icon_pool.append((x, y))
         if icon_pool and self.rng.random() < 0.78:
             x, y = self.rng.choice(icon_pool)
-            return x, y, True
+            return x, y, True, None
         for _ in range(30):
             x, y = self._random_point(90, self.W - 90, self.min_y + 24, self.max_y - 12)
             if any(_dist(x, y, ox, oy) < 88 for ox, oy in occupied):
                 continue
             if card_rect is not None and card_rect.adjusted(-38, -38, 38, 38).contains(QPointF(x, y)):
                 continue
-            return x, y, False
+            return x, y, False, None
         return None
 
+    # ------------------------------------------------------------------ лежанки
+    def place_bed(self, x: float, y: float, owner_id: int | None = None) -> Bed:
+        """Поставить лежанку. owner_id — под какого котика она («None» — общая)."""
+        x = _clamp(float(x), 82.0, self.W - 82.0)
+        y = _clamp(float(y), self.min_y + 24.0, self.max_y)
+        if owner_id is not None and not any(c.id == owner_id for c in self.cats):
+            owner_id = None
+        bed = Bed(id=self._next_id, x=x, y=y, owner_id=owner_id, born=self.t)
+        self._next_id += 1
+        self.beds.append(bed)
+        self._puff(x, y - 15, 4, '#ffe7ef')
+        self._burst_sparkles(x, y - 34, 5)
+        cat = next((c for c in self.cats if c.id == owner_id), None)
+        if cat is not None and cat.mode == 'sit' and self.t >= cat.pet_until:
+            self._start_going_to_sleep(cat, bed=bed)
+            cat.next_belly_at = self.t + 40.0
+        elif cat is not None:
+            cat.next_belly_at = self.t + 40.0
+        return bed
+
+    def bed_at(self, point: QPointF) -> Bed | None:
+        for bed in reversed(self.beds):
+            if ((point.x() - bed.x) / 68.0) ** 2 + ((point.y() - (bed.y - 30.0)) / 38.0) ** 2 <= 1.0:
+                return bed
+        return None
+
+    def _bed_request_tick(self) -> None:
+        if self.t < self.next_bed_request_at:
+            return
+        self.next_bed_request_at = self.t + self.rng.uniform(34.0, 58.0)
+        if len(self.cats) < 3 or not self.beds or len(self.beds) >= len(self.cats):
+            return
+        busy_on_bed = any(c.mode == 'sleep' and c.sleep_bed_id is not None for c in self.cats)
+        if not busy_on_bed:
+            return
+        cats = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until and self.t >= c.groom_until]
+        if cats:
+            self._say(self.rng.choice(cats), 'Таня, поставь мне тоже лежанку', 112.0)
+
     # ------------------------------------------------------------------ значки рабочего стола
-    def configure_icon_behavior(self, curiosity: int, mischief: int) -> None:
-        was_mischief = self.icon_mischief
+    def configure_icon_behavior(self, curiosity: int, mischief: int, stealing: bool | None = None) -> None:
+        was_active = self.icon_mischief > 0 and self.icon_stealing
         self.icon_curiosity = int(_clamp(curiosity, 0, 100))
         self.icon_mischief = int(_clamp(mischief, 0, 100))
+        if stealing is not None:
+            self.icon_stealing = bool(stealing)
         self.next_curiosity_at = self.t + 2.0
-        if self.icon_mischief <= 0:
+        active = self.icon_mischief > 0 and self.icon_stealing
+        if not active:
             self.next_icon_drag_at = 1e12
-        elif was_mischief <= 0 or self.next_icon_drag_at > self.t + 900.0:
-            # Только что включили озорство — дадим котику повод попробовать поскорее.
+        elif not was_active or self.next_icon_drag_at > self.t + 900.0:
+            # Только что включили воровство значков — дадим котику повод попробовать поскорее.
             self.next_icon_drag_at = self.t + self.rng.uniform(6.0, 14.0)
 
     def _curiosity_delay(self) -> float:
@@ -702,7 +776,7 @@ class World:
             cat.carrying_icon = None
         self._last_curious_icon = -1
         self.next_curiosity_at = self.t + 3.0
-        self.next_icon_drag_at = (self.t + self.rng.uniform(30.0, 50.0) if self.icon_mischief > 0 else 1e12)
+        self.next_icon_drag_at = (self.t + self.rng.uniform(30.0, 50.0) if self.icon_mischief > 0 and self.icon_stealing else 1e12)
 
     def _icon_curiosity_tick(self) -> None:
         if self.t < self.next_curiosity_at:
@@ -722,7 +796,7 @@ class World:
     def _icon_mischief_tick(self) -> None:
         if self.t < self.next_icon_drag_at:
             return
-        if self.icon_mischief <= 0 or not self.icon_anchors:
+        if not self.icon_stealing or self.icon_mischief <= 0 or not self.icon_anchors:
             self.next_icon_drag_at = 1e12
             return
         if self.card is not None:
@@ -767,6 +841,8 @@ class World:
             self._burst_sparkles(cat.x + 30 * cat.facing * cat.scale, cat.y - 55 * cat.scale, 2)
         elif roll < 0.64 and can_sleep:
             self._start_going_to_sleep(cat)
+        elif roll < 0.73 and self.t >= cat.next_belly_at:
+            self._enter_belly(cat)
         else:
             cat.next_think = self.t + self.rng.uniform(2.2, 4.8)
 
@@ -817,6 +893,10 @@ class World:
             cat.hop_offset = 0.0
             if self.t >= cat.next_think and self.t >= cat.groom_until and self.t >= cat.pet_until:
                 self._choose_idle(cat)
+        elif mode == 'belly':
+            cat.hop_offset = 0.0
+            if cat.state_t >= cat.state_dur:
+                self._enter_sit(cat, self.rng.uniform(1.8, 4.0))
         elif mode == 'walk':
             self._update_walk(cat, dt)
         elif mode == 'wake':
@@ -1014,6 +1094,26 @@ class World:
                 self._enter_sit(cat, self.rng.uniform(2.3, 4.5))
                 return
 
+    def _enter_belly(self, cat: Cat) -> None:
+        """Котик переворачивается на спинку — пузико готово к почёсыванию."""
+        cat.mode = 'belly'
+        cat.state_t = 0.0
+        cat.state_dur = self.rng.uniform(9.0, 15.0)
+        cat.hop_offset = 0.0
+        cat.pending = ''
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.groom_until = -1.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.sleep_bed_id = None
+        cat.curious_icon = None
+        cat.carrying_icon = None
+        cat.next_belly_at = self.t + self.rng.uniform(42.0, 68.0)
+        self._burst_hearts(cat.x, cat.y - 46.0 * cat.scale, 3)
+        self._say(cat, 'почеши пузико ♥', 108.0)
+        self._sound('purr')
+
     def _start_joy(self, cat: Cat) -> None:
         """Догнал(а) мышку — прыгает от радости."""
         cat.mode = 'joy'
@@ -1210,7 +1310,7 @@ class World:
                    for c in self.cats)
 
     def _eligible_for_bowl(self, cat: Cat, bowl: Bowl) -> bool:
-        return (cat.mode not in ('fetch_card', 'pull_card', 'wake', 'curious', 'sniff_icon', 'drag_icon')
+        return (cat.mode not in ('fetch_card', 'pull_card', 'wake', 'belly', 'curious', 'sniff_icon', 'drag_icon')
                 and not (cat.mode == 'walk' and cat.pending in ('curious', 'drag'))
                 and not (cat.mode in ('chase_cursor', 'chase_toy') and cat.chase_kind == 'call')
                 and not (cat.bowl_id == bowl.id and cat.mode in ('to_food', 'to_water', 'eat', 'drink'))
@@ -1313,6 +1413,8 @@ class World:
             cx, cy, rx, ry = cat.x, cat.y - 34 * s, 66 * s, 45 * s
         elif cat.mode in ('eat', 'drink'):
             cx, cy, rx, ry = cat.x + cat.facing * 18 * s, cat.y - 45 * s, 62 * s, 55 * s
+        elif cat.mode == 'belly':
+            cx, cy, rx, ry = cat.x + cat.facing * 9.0 * s, cat.y - 43.0 * s, 66.0 * s, 43.0 * s
         elif cat.mode in ('sit', 'wake', 'groom', 'curious'):
             cx, cy, rx, ry = cat.x, cat.y - 70 * s, 64 * s, 80 * s
         else:
@@ -1349,6 +1451,15 @@ class World:
         if cat.mode in ('wake', 'flee'):
             self._burst_hearts(cat.x, cat.y - 80 * cat.scale, 2)
             return 'startled'
+        if cat.mode == 'belly':
+            cat.pet_until = self.t + 1.15
+            cat.last_pet = self.t
+            cat.state_dur = max(cat.state_dur, cat.state_t + 2.8)
+            self._burst_hearts(cat.x + self.rng.uniform(-16, 16), cat.y - 44 * cat.scale, 6)
+            self._say(cat, self.rng.choice(tuple(TANYA_PRAISE) + tuple(PET_SOUNDS)), 112.0)
+            self._sound('purr')
+            return 'belly_rubbed'
+        was_recent_pet = (self.t - cat.last_pet) < 2.4
         cat.pet_until = self.t + 1.15
         cat.last_pet = self.t
         cat.next_think = max(cat.next_think if cat.mode == 'sit' else self.t, self.t + 2.0)
@@ -1356,6 +1467,9 @@ class World:
             cat.groom_until = -1.0
             cat.state_t = 0.0
         self._burst_hearts(cat.x + self.rng.uniform(-18, 18), cat.y - 102 * cat.scale, 5)
+        if cat.mode == 'sit' and was_recent_pet and self.t >= cat.next_belly_at:
+            self._enter_belly(cat)
+            return 'belly'
         if self.rng.random() < 0.82:
             lines = tuple(TANYA_PRAISE) + tuple(PET_SOUNDS)
             self._say(cat, self.rng.choice(lines), 132.0)

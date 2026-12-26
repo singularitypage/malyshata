@@ -11,9 +11,9 @@ from .config import asset_path
 from .theme import INK, INK_SOFT, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
 
-OUTER_W = 980
+OUTER_W = 1035
 OUTER_H = 124
-PANEL_RECT = QRectF(18, 8, 944, 102)
+PANEL_RECT = QRectF(18, 8, 999, 102)
 
 
 def _pen(color, width: float):
@@ -153,6 +153,7 @@ class DockWindow(QWidget):
             ('rod', 'Удочка', 'rod', 'Удочка с рыбкой: котики будут за ней бегать', '#ffa283'),
             ('call', 'Позвать', 'call', 'Позвать всех котиков к курсору', '#f3b553'),
             ('photo', 'Сюрприз', 'photo', 'Романтическая открытка с тёплыми словами', '#bb9bea'),
+            ('bed', 'Лежанка', 'bed', 'Постелить лежанку: кликни по котику или по свободному месту', '#e79ab5'),
         )
         for i, (key, label, icon, tip, accent) in enumerate(specs):
             b = DockButton(key, label, icon, tip, accent=accent, parent=self)
@@ -164,42 +165,42 @@ class DockWindow(QWidget):
                           accent='#e77d9c', parent=self)
         gift.setFixedSize(122, 82)
         gift.label_size = 11.0
-        gift.move(626, 20)
+        gift.move(691, 20)
         gift.clicked.connect(self._on_button)
         self.buttons['gift'] = gift
         b_music = DockButton('music', 'Музыка', 'music',
                              'Включить или выключить музыку · средняя громкость',
                              accent='#b28adf', compact=True, parent=self)
         self.buttons['treats'].label_size = 11.0
-        b_music.move(756, 42)
+        b_music.move(821, 42)
         b_music.clicked.connect(self._on_button)
         self.buttons['music'] = b_music
         b_update = DockButton('update', 'Обновить игру', 'update',
                               'Обновить игру — проверить новую версию и установить её',
                               accent='#e7bb69', compact=True, parent=self)
-        b_update.move(788, 42)
+        b_update.move(853, 42)
         b_update.clicked.connect(self._on_button)
         self.buttons['update'] = b_update
         b_gear = DockButton('settings', 'Настройки', 'gear', 'Настройки: котики, значки, забота и уют',
                             accent='#e7bb69', compact=True, parent=self)
-        b_gear.move(820, 42)
+        b_gear.move(885, 42)
         b_gear.clicked.connect(self._on_button)
         self.buttons['settings'] = b_gear
         b_restore = DockButton('restore', 'Вернуть значки на место', 'restore',
                                'Вернуть значки рабочего стола на родные места',
                                accent='#e7b06a', compact=True, parent=self)
-        b_restore.move(852, 42)
+        b_restore.move(917, 42)
         b_restore.clicked.connect(self._on_button)
         self.buttons['restore'] = b_restore
         b_hide = DockButton('hide', 'Спрятать панель', 'hide', 'Спрятать панель в трей (котики останутся на столе)',
                             accent='#e7bb69', compact=True, parent=self)
-        b_hide.move(884, 42)
+        b_hide.move(949, 42)
         b_hide.clicked.connect(self._on_button)
         self.buttons['hide'] = b_hide
         b_leave = DockButton('quit', 'Отпустить гулять', 'leave',
                              'Отпустить малышат погулять (закрыть приложение)',
                              accent='#e7bb69', compact=True, parent=self)
-        b_leave.move(916, 42)
+        b_leave.move(981, 42)
         b_leave.clicked.connect(self._on_button)
         self.buttons['quit'] = b_leave
         self.set_active_key(None)
@@ -262,7 +263,7 @@ class DockWindow(QWidget):
         p.setPen(QPen(line_grad, 1.6))
         p.drawLine(QPointF(224, 29), QPointF(224, 89))
         # декоративное сердечко на бортике (справа под кнопками)
-        draw_heart(p, QPointF(752, 94), 10.0, QColor(255, 176, 196, 170), rotation=-8)
+        draw_heart(p, QPointF(817, 94), 10.0, QColor(255, 176, 196, 170), rotation=-8)
         p.end()
 
     # --- перетаскивание панели

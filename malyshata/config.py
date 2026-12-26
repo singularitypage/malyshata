@@ -9,7 +9,7 @@ from pathlib import Path
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.6.0'
+APP_VERSION = '1.7.0'
 
 DEFAULTS: dict = {
     'cursor_chase': True,
@@ -19,6 +19,7 @@ DEFAULTS: dict = {
     'dock_pos': None,
     'icon_curiosity': 55,
     'icon_mischief': 4,
+    'icon_stealing': True,
     'music_on': False,
     'sounds_on': True,
     'first_run': True,
@@ -80,6 +81,7 @@ def load_settings() -> dict:
     settings['first_run'] = bool(settings.get('first_run', True))
     settings['music_on'] = bool(settings.get('music_on', False))
     settings['sounds_on'] = bool(settings.get('sounds_on', True))
+    settings['icon_stealing'] = bool(settings.get('icon_stealing', True))
     for key in ('icon_curiosity', 'icon_mischief'):
         try:
             settings[key] = max(0, min(100, int(settings.get(key, DEFAULTS[key]))))

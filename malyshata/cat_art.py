@@ -772,6 +772,100 @@ def _draw_sitting(p: QPainter, style: CatStyle, t: float, seed: float, mode: str
             draw_sparkle(p, QPointF(px + 9, py - 8), 7, "#fff0ad")
 
 
+def _draw_belly_toes(p: QPainter, fx: float, fy: float, size: float) -> None:
+    """Маленькие розовые подушечки на поднятых кверху лапках."""
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor('#ffa7bd'))
+    p.drawEllipse(_ellipse(fx + 1.0, fy + 0.7, size * 0.34, size * 0.24))
+    for dx, dy, rr in ((-0.42, -0.18, 0.15), (0.0, -0.31, 0.16), (0.42, -0.18, 0.15)):
+        p.drawEllipse(_ellipse(fx + 1.0 + dx * size, fy - 0.2 + dy * size, size * rr, size * rr))
+    p.restore()
+
+
+def _draw_belly(p: QPainter, style: CatStyle, t: float, seed: float, *, pet: bool = False,
+                sparkle_eyes: bool = False) -> None:
+    """Котик лежит на спинке: белое пузико, лапки кверху и розовые подушечки."""
+    breath = math.sin(t * 2.1 + seed * 0.8)
+    p.save()
+    p.translate(0.0, breath * 0.7)
+
+    # Хвост заботливо свёрнут сбоку
+    tail = QPainterPath()
+    tail.moveTo(-24.0, -13.0)
+    tail.cubicTo(-38.0, -7.0, -59.0, -10.0, -62.0, -24.0)
+    tail.quadTo(-61.0, -36.0, -51.0, -33.0)
+    _stroke_tail(p, tail, style, QPointF(-51.0, -33.0), 12.4)
+
+    # Дальние лапки
+    _draw_leg(p, -22.0, -24.0, -43.0, -51.0, style.shade, 10.4)
+    _draw_leg(p, 22.0, -24.0, 43.0, -51.0, style.shade, 10.4)
+    _draw_belly_toes(p, -43.0, -51.0, 10.4)
+    _draw_belly_toes(p, 43.0, -51.0, 10.4)
+
+    # Круглое туловище
+    body = QPainterPath()
+    body.addEllipse(_ellipse(0.0, -27.0, 32.0, 29.0))
+    p.setBrush(QColor(style.base))
+    _no_pen(p)
+    p.drawPath(body)
+    p.save()
+    p.setClipPath(body)
+    p.setOpacity(0.32)
+    p.setBrush(QColor(style.shade))
+    p.drawEllipse(_ellipse(0.0, 4.0, 32.0, 15.0))
+    p.setOpacity(1.0)
+    p.restore()
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(_pen(INK, 3.1))
+    p.drawPath(body)
+
+    # Ближние лапки торчат кверху
+    _draw_leg(p, -18.0, -30.0, -33.0, -69.0, style.base, 11.2)
+    _draw_leg(p, 18.0, -30.0, 33.0, -69.0, style.base, 11.2)
+    _draw_belly_toes(p, -33.0, -69.0, 11.2)
+    _draw_belly_toes(p, 33.0, -69.0, 11.2)
+
+    # Большое светлое пузико с сердечком
+    belly = QPainterPath()
+    belly.addEllipse(_ellipse(0.0, -28.0, 25.5, 18.5))
+    bg = QLinearGradient(0.0, -47.0, 0.0, -10.0)
+    bg.setColorAt(0.0, QColor('#fffef9'))
+    bg.setColorAt(0.72, QColor('#fff3ee'))
+    bg.setColorAt(1.0, QColor('#ffe4e9'))
+    p.setBrush(bg)
+    p.setPen(_pen(QColor('#c38f9f'), 1.8))
+    p.drawPath(belly)
+    p.save()
+    p.setClipPath(belly)
+    p.setBrush(QColor(255, 255, 255, 120))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawEllipse(QRectF(-16.0, -43.0, 24.0, 8.0))
+    p.restore()
+    heart_col = QColor(style.accent).lighter(112)
+    draw_heart(p, QPointF(0.0, -27.0), 14.0, heart_col, QColor(INK_SOFT), 1.2)
+    p.setPen(_pen(QColor('#d7a5b4'), 1.4, 190))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    for sign in (-1, 1):
+        for k in range(2):
+            path = QPainterPath()
+            path.moveTo(sign * (17.0 + k * 3.0), -37.0 + k * 8.0)
+            path.quadTo(sign * (20.0 + k * 2.0), -33.0 + k * 8.0, sign * (18.0 + k * 2.0), -28.0 + k * 8.0)
+            p.drawPath(path)
+
+    # Голова сверху — счастливая, когда пузико чешут
+    draw_head(
+        p, style, cx=0.0, cy=-81.0, t=t, seed=seed, tilt=4.0 + math.sin(t * 1.2 + seed) * 2.0,
+        eyes='happy' if (pet or sparkle_eyes) else 'open',
+        mouth='open' if pet else 'closed',
+        ear_l=-18.0, ear_r=18.0, ear_len=54.0, ear_sway=2.1, sparkles=sparkle_eyes,
+        blush_boost=0.9 if pet else 0.25,
+    )
+    if pet:
+        draw_sparkle(p, QPointF(45.0, -42.0), 6.5, '#ffe38d', rotation=12)
+        draw_sparkle(p, QPointF(-45.0, -42.0), 4.5, '#fff2b8', rotation=-10)
+    p.restore()
+
 def _draw_sleep(p: QPainter, style: CatStyle, t: float, seed: float, on_icon: bool = False) -> None:
     breath = math.sin(t * 1.65 + seed * 0.8)
     p.save()
@@ -911,6 +1005,8 @@ def paint_cat(p: QPainter, cat, t: float, *, draw_shadow: bool = True) -> None:
         _draw_sitting(p, style, t, seed, mode, pet=pet, sparkle_eyes=sparkle_eyes,
                       groom=groom, curious=(mode == "curious"),
                       wake_progress=getattr(cat, "state_t", 0.0) if mode == "wake" else -1.0)
+    elif mode == "belly":
+        _draw_belly(p, style, t, seed, pet=pet, sparkle_eyes=sparkle_eyes)
     elif mode == "joy":
         _draw_quadruped(p, style, t, seed, mode, getattr(cat, "phase", 0.0),
                         pet=True, sparkle_eyes=sparkle_eyes, happy_eyes=True)

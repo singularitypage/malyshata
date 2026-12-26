@@ -243,9 +243,9 @@ class SettingsDialog(QDialog):
         self.chk_sounds.setChecked(bool(self._settings.get('sounds_on', True)))
         self.chk_sounds.setToolTip('Звуки малышат: мурлыканье, мяу и мягкое топанье лапками')
         chv.addWidget(self.chk_sounds)
-        self.chk_cards = LozengeCheckBox('Приносить романтические открытки', character)
+        self.chk_cards = LozengeCheckBox('Вытаскивать фото-открытки', character)
         self.chk_cards.setChecked(bool(self._settings.get('auto_cards', True)))
-        self.chk_cards.setToolTip('Иногда котик приносит открытку с тёплыми словами')
+        self.chk_cards.setToolTip('Иногда котик сам приносит открытку с тёплыми словами и фотографией')
         chv.addWidget(self.chk_cards)
         self.chk_autostart = LozengeCheckBox('Запускать Малышат вместе с Windows', character)
         self.chk_autostart.setChecked(bool(self._settings.get('autostart', False)))
@@ -267,6 +267,10 @@ class SettingsDialog(QDialog):
                                        'Как часто малышата разглядывают значки',
                                        0, 100, max(0, min(100, int(self._settings.get('icon_curiosity', 55)))),
                                        _curiosity_word, ('0', '100'), curious)
+        self.chk_steal = LozengeCheckBox('Воровать значки с рабочего стола', curious)
+        self.chk_steal.setChecked(bool(self._settings.get('icon_stealing', True)))
+        self.chk_steal.setToolTip('Разрешить котикам утаскивать значки в зубах (ползунок «Озорство» — как часто)')
+        qv.addWidget(self.chk_steal)
         self.mischief_row = SliderRow('Озорство',
                                       'Попытки перетащить значок — очень редко',
                                       0, 100, max(0, min(100, int(self._settings.get('icon_mischief', 4)))),
@@ -328,6 +332,7 @@ class SettingsDialog(QDialog):
             'icon_curiosity': self.curiosity_row.value(),
             'icon_mischief': self.mischief_row.value(),
             'sounds_on': self.chk_sounds.isChecked(),
+            'icon_stealing': self.chk_steal.isChecked(),
         }
 
 
