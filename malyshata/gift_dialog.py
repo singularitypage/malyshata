@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
 
 from .config import asset_path
 from .settings_dialog import STYLE
@@ -25,6 +25,8 @@ GIFT_SITE_URL = 'https://artishavpn.hopto.org/'
 GIFT_CABINET_URL = 'https://artishavpn.hopto.org/cabinet'
 GIFT_ACCOUNT_EMAIL = 'tatyana.gift.artisha@gmail.com'
 GIFT_PLAN_UNTIL = '26 декабря 2027 года'
+# Личный ключ подписки подарочного аккаунта. Он уже активен и закреплён в окне подарка.
+GIFT_SUBSCRIPTION_URL = 'https://artishavpn.hopto.org:1488/JXYvYrDi/eeb1ea32-b0fa-4020-96e6-321b16856033'
 
 
 class GiftDialog(QDialog):
@@ -51,6 +53,10 @@ class GiftDialog(QDialog):
         label.setCursor(Qt.CursorShape.PointingHandCursor)
         label.setToolTip(href)
         return label
+
+    def _copy_subscription_key(self) -> None:
+        QApplication.clipboard().setText(GIFT_SUBSCRIPTION_URL)
+        self.copy_key_button.setText('Скопировано ♥')
 
     def _build(self) -> None:
         root = QVBoxLayout(self)
@@ -131,6 +137,23 @@ class GiftDialog(QDialog):
         pa.setObjectName('GiftPresentAccount')
         pa.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         pv.addWidget(pa)
+        key_box = QFrame(present)
+        key_box.setObjectName('GiftKeyBox')
+        kb = QHBoxLayout(key_box)
+        kb.setContentsMargins(12, 7, 10, 7)
+        kb.setSpacing(10)
+        self.key_label = QLabel(f'Ключ подписки — уже активен: {GIFT_SUBSCRIPTION_URL}', key_box)
+        self.key_label.setObjectName('GiftSubscriptionKey')
+        self.key_label.setWordWrap(True)
+        self.key_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.key_label.setToolTip('Твой личный ключ подписки Artisha СБП. Скопируй его в приложение.')
+        kb.addWidget(self.key_label, 1)
+        self.copy_key_button = QPushButton('Скопировать ключ', key_box)
+        self.copy_key_button.setObjectName('GiftCopyButton')
+        self.copy_key_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.copy_key_button.clicked.connect(self._copy_subscription_key)
+        kb.addWidget(self.copy_key_button)
+        pv.addWidget(key_box)
         links = QHBoxLayout()
         links.setSpacing(16)
         pc = self._link(GIFT_PC_URL, '↓  Скачать Artisha Connect для ПК', present)
@@ -177,4 +200,8 @@ QLabel#GiftPresentTitle { color: #4b3045; font-family: Georgia; font-size: 22px;
 QLabel#GiftPresentSub { color: #7e5c6e; font-size: 13px; }
 QLabel#GiftPresentAccount { color: #8d7181; font-size: 12px; }
 QLabel#GiftLink { color: #a43f65; font-size: 14px; }
+QFrame#GiftKeyBox { background-color: #fffaf5; border: 1px solid #e6b8ca; border-radius: 14px; }
+QLabel#GiftSubscriptionKey { color: #5a3a50; font-family: 'Consolas'; font-size: 12px; }
+QPushButton#GiftCopyButton { background-color: #a43f65; color: #fffaf5; border: none; border-radius: 13px; padding: 7px 12px; font-size: 12px; font-weight: 600; }
+QPushButton#GiftCopyButton:hover { background-color: #8e3257; }
 """
