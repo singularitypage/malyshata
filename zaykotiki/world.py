@@ -1,0 +1,1260 @@
+"""Мир зайкотиков: конечный автомат поведения, миски, рыбка, открытки и частицы."""
+from __future__ import annotations
+
+import math
+import random
+from dataclasses import dataclass, field
+from typing import Iterable, Optional
+
+from PySide6.QtCore import QPointF, QRectF
+
+from .cat_style import CatStyle, STYLES, style_for_key, style_for_slot
+
+
+from .moments import MOMENTS, ROMANTIC_QUOTES
+
+CARD_W = 420.0
+CARD_H = 552.0
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return lo if v < lo else hi if v > hi else v
+
+
+def _dist(x1: float, y1: float, x2: float, y2: float) -> float:
+    return math.hypot(x2 - x1, y2 - y1)
+
+
+@dataclass
+class Cat:
+    id: int
+    style: CatStyle
+    seed: float
+    x: float
+    y: float
+    scale: float = 1.0
+    facing: int = 1
+    mode: str = "sit"
+    state_t: float = 0.0
+    state_dur: float = 0.0
+    phase: float = 0.0
+    target_x: float = 0.0
+    target_y: float = 0.0
+    hop_offset: float = 0.0
+    next_think: float = 0.0
+    sleep_until: float = 0.0
+    sleep_on_icon: bool = False
+    sleep_key: tuple[int, int] | None = None
+    pet_until: float = -1.0
+    sparkle_until: float = -1.0
+    groom_until: float = -1.0
+    bowl_id: int | None = None
+    bowl_side: int = 0
+    chase_offset: tuple[float, float] = (0.0, 0.0)
+    chase_kind: str = "play"
+    pending: str = ""
+    flee_from: tuple[float, float] = (0.0, 0.0)
+    pounce_start: float = -99.0
+    pounce_until: float = -99.0
+    toy_cd: float = -99.0
+    next_dust: float = 0.0
+    walk_speed: float = 66.0
+    alert_until: float = 0.0
+    last_say: float = -99.0
+    last_pet: float = -99.0
+
+    @property
+    def name(self) -> str:
+        return self.style.name
+
+
+@dataclass
+class Bowl:
+    id: int
+    kind: str  # food | water
+    x: float
+    y: float
+    amount: float = 1.0
+    born: float = 0.0
+    last_used: float = 0.0
+    empty_at: float | None = None
+    pop: float = 1.0
+    ripple_phase: float = 0.0
+
+
+@dataclass
+class Particle:
+    kind: str
+    x: float
+    y: float
+    vx: float = 0.0
+    vy: float = 0.0
+    life: float = 1.0
+    max_life: float = 1.0
+    size: float = 12.0
+    color: str = "#ff8fa9"
+    rot: float = 0.0
+    vr: float = 0.0
+    gravity: float = 0.0
+    text: str = ""
+
+
+@dataclass
+class CardState:
+    phase: str  # fetch | pulling | settled | closing
+    x: float
+    y: float
+    w: float
+    h: float
+    target_x: float
+    target_y: float
+    quote_idx: int
+    side: int  # +1 — приезжает справа, -1 — слева
+    carrier_id: int
+    state_t: float = 0.0
+    settle_t: float = -1.0
+    closing_t: float = 0.0
+    bounce: float = 0.0
+    flip_t: float = 0.0
+    hover_close: bool = False
+    base_w: float = CARD_W
+    base_h: float = CARD_H
+
+    def rect(self) -> QRectF:
+        return QRectF(self.x, self.y, self.w, self.h)
+
+
+class World:
+    """Вся логика без привязки к окнам. Время — в секундах, координаты — локальные."""
+
+    def __init__(self, *, width: float, height: float, icon_anchors: Iterable[tuple[float, float]] = (),
+                 cat_count: int = 3, rng_seed: int | None = None,
+                 cursor_chase: bool = True, auto_cards: bool = True):
+        self.W = float(width)
+        self.H = float(height)
+        self.bounds = QRectF(0, 0, self.W, self.H)
+        self.rng = random.Random(rng_seed if rng_seed is not None else 20261226)
+        self.t = 0.0
+        self._next_id = 1
+        self.cats: list[Cat] = []
+        self.bowls: list[Bowl] = []
+        self.particles: list[Particle] = []
+        self.card: CardState | None = None
+        self.icon_anchors: list[tuple[float, float]] = [
+            (float(x), float(y)) for (x, y) in icon_anchors
+            if 56 <= x <= self.W - 56 and 90 <= y <= self.H - 116
+        ]
+        self.cursor = QPointF(self.W * 0.5, self.H * 0.55)
+        self.prev_cursor = QPointF(self.cursor)
+        self.cursor_speed = 0.0
+        self.last_cursor_move = -10.0
+        self.cursor_chase = bool(cursor_chase)
+        self.auto_cards = bool(auto_cards)
+        self.fishing = False
+        self.fish_pos = QPointF(self.cursor.x() - 50, self.cursor.y() + 62)
+        self.fish_vx = 0.0
+        self.fish_vy = 0.0
+        self.fish_catches = 0
+        self.fish_kick_until = -99.0
+        self.fish_anchor = QPointF(self.cursor.x() - 50, self.cursor.y() - 18)
+        self.next_card_at = 44.0
+        self.next_play_at = 10.0
+        self.quote_seen: list[int] = []
+        self.toast_text = ""
+        self.toast_started = -99.0
+        self.toast_until = -99.0
+        self.initial_population = _clamp(int(cat_count), 1, len(STYLES))
+        self._setup_cats(self.initial_population)
+
+    # ------------------------------------------------------------------ bounds
+    @property
+    def margin_x(self) -> float:
+        return 66.0
+
+    @property
+    def min_y(self) -> float:
+        return 164.0
+
+    @property
+    def max_y(self) -> float:
+        return self.H - 132.0
+
+    def _safe_rect(self) -> QRectF:
+        return QRectF(self.margin_x, self.min_y, max(10.0, self.W - self.margin_x * 2),
+                      max(10.0, self.max_y - self.min_y))
+
+    def _clamp_point(self, x: float, y: float, pad: float = 0.0) -> tuple[float, float]:
+        return (_clamp(x, self.margin_x + pad, self.W - self.margin_x - pad),
+                _clamp(y, self.min_y + pad, self.max_y - pad))
+
+    def _random_point(self, x_lo: float | None = None, x_hi: float | None = None,
+                      y_lo: float | None = None, y_hi: float | None = None) -> tuple[float, float]:
+        x = self.rng.uniform(self.margin_x + 16 if x_lo is None else x_lo,
+                             self.W - self.margin_x - 16 if x_hi is None else x_hi)
+        y = self.rng.uniform(self.min_y + 10 if y_lo is None else y_lo,
+                             self.max_y - 8 if y_hi is None else y_hi)
+        return x, y
+
+    def _card_rect(self) -> QRectF | None:
+        if self.card is None or self.card.phase == 'fetch':
+            return None
+        return self.card.rect()
+
+    def _inside_card_zone(self, x: float, y: float, pad: float = 30.0) -> bool:
+        rect = self._card_rect()
+        return bool(rect is not None and rect.adjusted(-pad, -pad, pad, pad).contains(QPointF(x, y)))
+
+    # ------------------------------------------------------------------ setup
+    def _new_cat(self, style: CatStyle, x: float, y: float, **kw) -> Cat:
+        cat = Cat(id=self._next_id, style=style, seed=self.rng.uniform(0.2, 6.0), x=x, y=y, **kw)
+        self._next_id += 1
+        self.cats.append(cat)
+        return cat
+
+    def _used_style_keys(self) -> set[str]:
+        return {c.style.key for c in self.cats}
+
+    def _next_unused_style(self) -> CatStyle:
+        used = self._used_style_keys()
+        for slot in range(len(STYLES)):
+            st = style_for_slot(slot)
+            if st.key not in used:
+                return st
+        return style_for_slot(len(self.cats))
+
+    def _setup_cats(self, count: int) -> None:
+        # Первая кошечка сразу спит на значке — так проще познакомиться с соней.
+        icon = self._first_sleep_spot()
+        if icon is not None:
+            ix, iy = icon
+            c0 = self._new_cat(style_for_slot(0), ix, iy, mode='sleep', facing=self.rng.choice((-1, 1)),
+                               sleep_until=60.0, sleep_on_icon=True, sleep_key=(round(ix), round(iy)))
+        else:
+            c0 = self._new_cat(style_for_slot(0), self.W * 0.22, self.min_y + 70,
+                               mode='sleep', facing=1, sleep_until=55.0)
+        # Вторая — сидит и смотрит по сторонам
+        if count >= 2:
+            cx = _clamp(self.W * 0.56, self.margin_x + 40, self.W - self.margin_x - 40)
+            cy = _clamp(self.H * 0.57, self.min_y, self.max_y)
+            self._new_cat(style_for_slot(1), cx, cy, mode='sit', facing=-1, next_think=5.0)
+        # Остальные — гуляют
+        for slot in range(2, count):
+            if slot == 2:
+                sx, sy = _clamp(self.W * 0.36, self.margin_x + 50, self.W - self.margin_x - 50), _clamp(self.H * 0.68, self.min_y, self.max_y)
+            else:
+                sx, sy = self._random_point()
+            style = style_for_slot(slot)
+            cat = self._new_cat(style, sx, sy, mode='walk', walk_speed=self.rng.uniform(58, 76),
+                                next_think=self.rng.uniform(3.5, 6.0))
+            tx, ty = self._random_point()
+            cat.target_x, cat.target_y = tx, ty
+            cat.state_t = 0.0
+
+    def _first_sleep_spot(self) -> tuple[float, float] | None:
+        if not self.icon_anchors:
+            return None
+        # Берём значок, который не в самом углу и не в центре будущей открытки.
+        anchors = sorted(self.icon_anchors, key=lambda p: (abs(p[1] - self.H * 0.45), p[0]))
+        for x, y in anchors:
+            if 100 <= x <= self.W - 100 and 104 <= y <= self.max_y - 12:
+                return x, y
+        x, y = anchors[0]
+        return _clamp(x, 100, self.W - 100), _clamp(y, 105, self.max_y - 10)
+
+    def set_cat_count(self, count: int) -> None:
+        count = int(_clamp(count, 1, len(STYLES)))
+        while len(self.cats) < count:
+            style = self._next_unused_style()
+            x, y = self._random_point(120, self.W - 120, self.min_y + 60, self.max_y - 20)
+            cat = self._new_cat(style, x, y, mode='sit', facing=self.rng.choice((-1, 1)),
+                                next_think=self.t + self.rng.uniform(1.2, 2.8))
+            self._burst_hearts(x, y - 70, 5)
+            if self.fishing:
+                self._start_chase_toy(cat)
+        while len(self.cats) > count:
+            cat = self.cats[-1]
+            if self.card is not None and self.card.carrier_id == cat.id:
+                self._cancel_card()
+            self.cats.pop()
+            self._burst_sparkles(cat.x, cat.y - 55, 7)
+
+    # ------------------------------------------------------------------ helpers: toast and particles
+    def show_toast(self, text: str, seconds: float = 3.8) -> None:
+        self.toast_text = text
+        self.toast_started = self.t
+        self.toast_until = self.t + seconds
+
+    def add_particle(self, kind: str, x: float, y: float, *, vx: float = 0.0, vy: float = 0.0,
+                     life: float = 1.0, size: float = 12.0, color: str = "#ff8fa9",
+                     gravity: float = 0.0, rot: float = 0.0, vr: float = 0.0,
+                     text: str = "") -> Particle:
+        p = Particle(kind, x, y, vx, vy, life, life, size, color, rot, vr, gravity, text)
+        self.particles.append(p)
+        if len(self.particles) > 260:
+            self.particles = self.particles[-240:]
+        return p
+
+    def _burst_hearts(self, x: float, y: float, count: int = 4) -> None:
+        cols = ("#ff8fa9", "#ff8fa9", "#ffb1c4", "#f7a0b8", "#ffd0dc", "#ffd97a")
+        for i in range(count):
+            self.add_particle("heart", x + self.rng.uniform(-22, 22), y + self.rng.uniform(-10, 10),
+                             vx=self.rng.uniform(-36, 36), vy=self.rng.uniform(-82, -36),
+                             life=self.rng.uniform(0.9, 1.6), size=self.rng.uniform(11, 20),
+                             color=self.rng.choice(cols), gravity=-18, rot=self.rng.uniform(-22, 22),
+                             vr=self.rng.uniform(-35, 35))
+
+    def _burst_sparkles(self, x: float, y: float, count: int = 6) -> None:
+        cols = ("#ffe18b", "#fff1bb", "#fffaf0", "#ffcf8a", "#ffc2d6")
+        for i in range(count):
+            a = self.rng.uniform(0, math.tau)
+            sp = self.rng.uniform(35, 110)
+            self.add_particle("sparkle", x, y, vx=math.cos(a) * sp, vy=math.sin(a) * sp - 25,
+                             life=self.rng.uniform(0.5, 1.0), size=self.rng.uniform(8, 15),
+                             color=self.rng.choice(cols), gravity=60, rot=self.rng.uniform(0, 90),
+                             vr=self.rng.uniform(-160, 160))
+
+    def _puff(self, x: float, y: float, count: int = 4, color: str = "#eadde2") -> None:
+        for i in range(count):
+            self.add_particle("puff", x + self.rng.uniform(-10, 10), y + self.rng.uniform(-4, 4),
+                             vx=self.rng.uniform(-22, 22), vy=self.rng.uniform(-16, -4),
+                             life=self.rng.uniform(0.35, 0.65), size=self.rng.uniform(8, 15),
+                             color=color, gravity=-6)
+
+    def _say(self, cat: Cat, text: str, y_off: float = 115.0) -> None:
+        if self.t - cat.last_say < 0.8:
+            return
+        cat.last_say = self.t
+        self.add_particle("text", cat.x, cat.y - y_off * cat.scale, vx=self.rng.uniform(-5, 5),
+                         vy=-20, life=1.15, size=17, text=text, color="#5a3a50")
+
+    def _dust(self, cat: Cat) -> None:
+        self._puff(cat.x - cat.facing * 35 * cat.scale, cat.y - 2, 2, "#e7d6da")
+        cat.next_dust = self.t + 0.075
+
+    # ------------------------------------------------------------------ update
+    def update(self, dt: float, cursor: QPointF | None = None) -> None:
+        dt = _clamp(float(dt), 0.0, 0.05)
+        if dt <= 0.0:
+            return
+        self.t += dt
+        if cursor is not None:
+            dx = cursor.x() - self.prev_cursor.x()
+            dy = cursor.y() - self.prev_cursor.y()
+            moved = math.hypot(dx, dy)
+            inst = moved / dt if dt > 0 else 0.0
+            self.cursor_speed = self.cursor_speed * 0.82 + inst * 0.18
+            if moved > 0.6:
+                self.last_cursor_move = self.t
+            self.prev_cursor = QPointF(cursor)
+            self.cursor = QPointF(cursor)
+        self._update_fish(dt)
+        for cat in list(self.cats):
+            self._update_cat(cat, dt)
+        self._separate_cats()
+        self._update_bowls(dt)
+        self._update_card(dt)
+        self._update_particles(dt)
+        self._autoplay_tick()
+        self._auto_card_tick()
+
+    # ------------------------------------------------------------------ cat state helpers
+    def _enter_sit(self, cat: Cat, delay: float | None = None) -> None:
+        cat.mode = 'sit'
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.pending = ''
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.hop_offset = 0.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.sleep_until = 0.0
+        cat.next_think = self.t + (delay if delay is not None else self.rng.uniform(2.4, 5.6))
+
+    def _enter_sleep(self, cat: Cat) -> None:
+        cat.mode = 'sleep'
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.hop_offset = 0.0
+        cat.pending = ''
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.groom_until = -1.0
+        cat.pet_until = -1.0
+        cat.sleep_until = self.t + (self.rng.uniform(32, 55) if cat.sleep_on_icon else self.rng.uniform(20, 38))
+        cat.next_think = 0.0
+        cat.phase = 0.0
+        self._puff(cat.x, cat.y - 5, 3, "#fff6ef")
+
+    def _gentle_wake(self, cat: Cat) -> None:
+        """Сон закончился сам: котик просыпается, а если спал на значке — спрыгивает и идёт гулять."""
+        was_on_icon = bool(cat.sleep_on_icon)
+        cat.sleep_until = 0.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.groom_until = -1.0
+        cat.pet_until = -1.0
+        cat.sparkle_until = -1.0
+        cat.hop_offset = 0.0
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        self._puff(cat.x, cat.y - 5.0, 3, "#fff7ef")
+        self._burst_sparkles(cat.x, cat.y - 40.0 * cat.scale, 3)
+        if was_on_icon:
+            side = -1 if cat.x > self.W * 0.5 else 1
+            tx = _clamp(cat.x + side * self.rng.uniform(60.0, 125.0), self.margin_x + 24, self.W - self.margin_x - 24)
+            ty = _clamp(cat.y + self.rng.uniform(48.0, 88.0), self.min_y + 8, self.max_y - 8)
+            cat.mode = 'walk'
+            cat.pending = ''
+            cat.target_x, cat.target_y = tx, ty
+            cat.walk_speed = self.rng.uniform(62.0, 78.0)
+            cat.next_think = 0.0
+            self._say(cat, "потянулся", 108.0)
+        else:
+            cat.mode = 'sit'
+            cat.pending = ''
+            cat.next_think = self.t + self.rng.uniform(2.2, 4.8)
+
+    def _start_going_to_sleep(self, cat: Cat) -> None:
+        spot = self._pick_sleep_spot(cat)
+        if spot is None:
+            self._enter_sit(cat, self.rng.uniform(2.0, 4.0))
+            return
+        x, y, on_icon = spot
+        cat.mode = 'walk'
+        cat.pending = 'sleep'
+        cat.target_x, cat.target_y = x, y
+        cat.sleep_on_icon = on_icon
+        cat.sleep_key = (round(x), round(y)) if on_icon else None
+        cat.state_t = 0.0
+        cat.walk_speed = self.rng.uniform(56, 70)
+        cat.groom_until = -1.0
+        cat.next_think = 0.0
+
+    def _pick_sleep_spot(self, cat: Cat) -> tuple[float, float, bool] | None:
+        occupied: list[tuple[float, float]] = []
+        for other in self.cats:
+            if other.id == cat.id:
+                continue
+            if other.mode == 'sleep' or (other.mode == 'walk' and other.pending == 'sleep'):
+                occupied.append((other.x, other.y))
+        card_rect = self._card_rect()
+        icon_pool: list[tuple[float, float]] = []
+        for x, y in self.icon_anchors:
+            if not (70 <= x <= self.W - 70 and 108 <= y <= self.max_y - 8):
+                continue
+            if any(_dist(x, y, ox, oy) < 76 for ox, oy in occupied):
+                continue
+            if card_rect is not None and card_rect.adjusted(-36, -36, 36, 36).contains(QPointF(x, y)):
+                continue
+            icon_pool.append((x, y))
+        if icon_pool and self.rng.random() < 0.78:
+            x, y = self.rng.choice(icon_pool)
+            return x, y, True
+        for _ in range(30):
+            x, y = self._random_point(90, self.W - 90, self.min_y + 24, self.max_y - 12)
+            if any(_dist(x, y, ox, oy) < 88 for ox, oy in occupied):
+                continue
+            if card_rect is not None and card_rect.adjusted(-38, -38, 38, 38).contains(QPointF(x, y)):
+                continue
+            return x, y, False
+        return None
+
+    def _choose_idle(self, cat: Cat) -> None:
+        if self.t < cat.pet_until:
+            cat.next_think = self.t + 0.8
+            return
+        if self.fishing:
+            self._start_chase_toy(cat)
+            return
+        n_sleeping = sum(1 for c in self.cats if c.mode == 'sleep' or (c.mode == 'walk' and c.pending == 'sleep'))
+        can_sleep = n_sleeping < max(1, len(self.cats) - 1)
+        roll = self.rng.random()
+        if roll < 0.30:
+            tx, ty = self._random_point(90, self.W - 90, self.min_y + 12, self.max_y - 12)
+            # не идём прямо под открытку или в самую ближнюю точку
+            if self._inside_card_zone(tx, ty, 40):
+                tx = self.margin_x + 80 if tx < self.W / 2 else self.W - self.margin_x - 80
+            cat.mode = 'walk'
+            cat.pending = ''
+            cat.target_x, cat.target_y = tx, ty
+            cat.state_t = 0.0
+            cat.walk_speed = self.rng.uniform(55, 78)
+        elif roll < 0.45:
+            cat.groom_until = self.t + self.rng.uniform(2.0, 3.0)
+            cat.next_think = cat.groom_until + 0.25
+            self._burst_sparkles(cat.x + 30 * cat.facing * cat.scale, cat.y - 55 * cat.scale, 2)
+        elif roll < 0.64 and can_sleep:
+            self._start_going_to_sleep(cat)
+        else:
+            cat.next_think = self.t + self.rng.uniform(2.2, 4.8)
+
+    def _start_chase_cursor(self, cat: Cat, kind: str, duration: float,
+                            offset: tuple[float, float]) -> None:
+        cat.mode = 'chase_cursor'
+        cat.chase_kind = kind
+        cat.chase_offset = offset
+        cat.state_t = 0.0
+        cat.state_dur = duration
+        cat.pending = ''
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.groom_until = -1.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.hop_offset = 0.0
+        if kind == 'play':
+            cat.pounce_start = -99.0
+            cat.pounce_until = -99.0
+
+    def _start_chase_toy(self, cat: Cat) -> None:
+        if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in ('fetch', 'pulling'):
+            return
+        cat.mode = 'chase_toy'
+        cat.state_t = 0.0
+        cat.pending = ''
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.groom_until = -1.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.sleep_until = 0.0
+        cat.hop_offset = 0.0
+        cat.pounce_start = -99.0
+        cat.pounce_until = -99.0
+        cat.toy_cd = self.t
+
+    # ------------------------------------------------------------------ per-cat update
+    def _update_cat(self, cat: Cat, dt: float) -> None:
+        cat.state_t += dt
+        mode = cat.mode
+        if mode == 'sit':
+            cat.hop_offset = 0.0
+            if self.t >= cat.next_think and self.t >= cat.groom_until and self.t >= cat.pet_until:
+                self._choose_idle(cat)
+        elif mode == 'walk':
+            self._update_walk(cat, dt)
+        elif mode == 'wake':
+            u = _clamp(cat.state_t / max(0.01, cat.state_dur), 0.0, 1.0)
+            cat.hop_offset = -22.0 * math.sin(math.pi * u)
+            cat.groom_until = -1.0
+            if cat.state_t >= cat.state_dur:
+                self._begin_flee(cat)
+        elif mode == 'flee':
+            self._update_flee(cat, dt)
+        elif mode in ('to_food', 'to_water'):
+            self._update_to_bowl(cat, dt)
+        elif mode in ('eat', 'drink'):
+            self._update_eating(cat, dt)
+        elif mode == 'chase_cursor':
+            self._update_chase_cursor(cat, dt)
+        elif mode == 'chase_toy':
+            self._update_chase_toy(cat, dt)
+        elif mode == 'fetch_card':
+            self._update_fetch_card(cat, dt)
+        elif mode == 'pull_card':
+            self._update_pull_card(cat, dt)
+        elif mode == 'sleep':
+            cat.hop_offset = 0.0
+            if cat.sleep_until > 0 and self.t >= cat.sleep_until:
+                self._gentle_wake(cat)
+        # страховка от NaN и вылета за границы
+        min_y = 90.0 if (mode == 'sleep' or (mode == 'walk' and cat.pending == 'sleep') or mode == 'wake') else self.min_y
+        cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
+        cat.y = _clamp(cat.y, min_y, self.max_y)
+
+    def _step_towards(self, cat: Cat, tx: float, ty: float, speed: float, dt: float) -> float:
+        dx, dy = tx - cat.x, ty - cat.y
+        d = math.hypot(dx, dy)
+        if d <= 1e-5:
+            return 0.0
+        if abs(dx) > 0.6:
+            cat.facing = 1 if dx > 0 else -1
+        step = min(d, speed * dt)
+        cat.x += dx / d * step
+        cat.y += dy / d * step
+        return max(0.0, d - step)
+
+    def _update_walk(self, cat: Cat, dt: float) -> None:
+        cat.phase += dt * 9.6
+        remaining = self._step_towards(cat, cat.target_x, cat.target_y, cat.walk_speed, dt)
+        if remaining <= 2.5 or cat.state_t > 26.0:
+            if cat.pending == 'sleep':
+                self._enter_sleep(cat)
+            else:
+                self._enter_sit(cat)
+
+    def _begin_flee(self, cat: Cat) -> None:
+        ox, oy = cat.flee_from
+        dx, dy = cat.x - ox, cat.y - oy
+        d = math.hypot(dx, dy)
+        if d < 4.0:
+            a = self.rng.uniform(0, math.tau)
+            dx, dy = math.cos(a), math.sin(a)
+            d = 1.0
+        nx, ny = dx / d, dy / d
+        # убегает в сторону от места, где его тронули; чуть больше по горизонтали
+        distance = self.rng.uniform(230.0, 360.0)
+        tx = cat.x + nx * distance
+        ty = cat.y + ny * distance * 0.55
+        # если упёрлись в край — разворачиваем направление по оси
+        if tx < self.margin_x + 12 or tx > self.W - self.margin_x - 12:
+            nx = -nx
+            tx = cat.x + nx * distance
+        if ty < self.min_y + 12 or ty > self.max_y - 12:
+            ny = -ny
+            ty = cat.y + ny * distance * 0.55
+        tx = _clamp(tx, self.margin_x + 4, self.W - self.margin_x - 4)
+        ty = _clamp(ty, self.min_y + 4, self.max_y - 4)
+        cat.mode = 'flee'
+        cat.state_t = 0.0
+        cat.state_dur = 1.2
+        cat.target_x, cat.target_y = tx, ty
+        cat.hop_offset = 0.0
+        cat.next_dust = self.t
+        self._say(cat, "мяу!", 126.0)
+
+    def _update_flee(self, cat: Cat, dt: float) -> None:
+        cat.phase += dt * 18.5
+        remaining = self._step_towards(cat, cat.target_x, cat.target_y, 305.0, dt)
+        cat.hop_offset = 0.0
+        if self.t >= cat.next_dust:
+            self._dust(cat)
+        if remaining <= 4.0 or cat.state_t >= 1.35:
+            self._enter_sit(cat, self.rng.uniform(2.2, 4.2))
+
+    def _update_to_bowl(self, cat: Cat, dt: float) -> None:
+        bowl = self._bowl_by_id(cat.bowl_id)
+        if bowl is None or bowl.amount <= 0.002:
+            self._enter_sit(cat, self.rng.uniform(1.2, 2.6))
+            return
+        cat.phase += dt * 14.0
+        tx = bowl.x + cat.bowl_side * 58.0
+        ty = bowl.y + 5.0
+        remaining = self._step_towards(cat, tx, ty, 148.0, dt)
+        if remaining <= 3.0 or cat.state_t > 16.0:
+            cat.x = tx
+            cat.y = ty
+            cat.facing = 1 if cat.bowl_side < 0 else -1
+            cat.mode = 'eat' if bowl.kind == 'food' else 'drink'
+            cat.state_t = 0.0
+            cat.state_dur = 4.6 if bowl.kind == 'food' else 3.8
+            cat.hop_offset = 0.0
+            bowl.last_used = self.t
+            self._burst_sparkles(bowl.x, bowl.y - 34, 4)
+
+    def _update_eating(self, cat: Cat, dt: float) -> None:
+        bowl = self._bowl_by_id(cat.bowl_id)
+        if bowl is None or bowl.amount <= 0.002:
+            self._enter_sit(cat, self.rng.uniform(1.5, 3.0))
+            return
+        rate = 0.080 if bowl.kind == 'food' else 0.055
+        bowl.amount = max(0.0, bowl.amount - rate * dt)
+        bowl.last_used = self.t
+        cat.phase += dt * 6.0
+        # редкие крошки / капельки
+        if self.rng.random() < dt * (13.0 if bowl.kind == 'food' else 8.0):
+            if bowl.kind == 'food':
+                self.add_particle('crumb', bowl.x + self.rng.uniform(-18, 18), bowl.y - 15,
+                                  vx=self.rng.uniform(-16, 16), vy=self.rng.uniform(-30, -8),
+                                  life=0.5, size=self.rng.uniform(2.5, 4.2), color=self.rng.choice(("#b77a45", "#8d5835", "#e0ac70")),
+                                  gravity=150, rot=self.rng.uniform(0, 90), vr=self.rng.uniform(-200, 200))
+            else:
+                self.add_particle('drop', bowl.x + self.rng.uniform(-14, 14), bowl.y - 23,
+                                  vx=self.rng.uniform(-20, 20), vy=self.rng.uniform(-45, -16),
+                                  life=0.55, size=self.rng.uniform(3.5, 6.0), color="#7cc4e8", gravity=170)
+        if cat.state_t >= cat.state_dur or bowl.amount <= 0.003:
+            self._burst_hearts(cat.x + cat.facing * 22, cat.y - 80 * cat.scale, 3)
+            self._enter_sit(cat, self.rng.uniform(2.0, 4.2))
+
+    def _update_chase_cursor(self, cat: Cat, dt: float) -> None:
+        cursor = self.cursor
+        tx = cursor.x() + cat.chase_offset[0]
+        ty = cursor.y() + cat.chase_offset[1]
+        tx = _clamp(tx, self.margin_x + 4, self.W - self.margin_x - 4)
+        ty = _clamp(ty, self.min_y + 4, self.max_y - 4)
+        cat.phase += dt * 17.0
+        remaining = self._step_towards(cat, tx, ty, 255.0, dt)
+        cat.hop_offset = 0.0
+        if self.t >= cat.next_dust and remaining > 8:
+            self._dust(cat)
+        # игривый подскок, когда почти догнал
+        cursor_d = _dist(cat.x, cat.y, cursor.x(), cursor.y())
+        if cursor_d < 135 and self.t >= cat.pounce_until and self.t - cat.pounce_start > 0.95:
+            cat.pounce_start = self.t
+            cat.pounce_until = self.t + 0.30
+            self._burst_sparkles(tx, ty - 14, 3)
+        if self.t < cat.pounce_until:
+            u = _clamp((self.t - cat.pounce_start) / 0.30, 0, 1)
+            cat.hop_offset = -15.0 * math.sin(math.pi * u)
+        if cat.chase_kind == 'call':
+            if remaining <= 10.0:
+                self._burst_hearts(cat.x, cat.y - 90 * cat.scale, 3)
+                self._say(cat, "мур!" if self.rng.random() < 0.5 else "я тут!", 118.0)
+                self._enter_sit(cat, self.rng.uniform(2.0, 3.8))
+                return
+            if cat.state_t >= max(5.5, cat.state_dur):
+                self._enter_sit(cat)
+                return
+        else:
+            if cat.state_t >= cat.state_dur:
+                self._enter_sit(cat, self.rng.uniform(1.8, 3.4))
+                return
+            if cat.state_t > 0.85 and self.t - self.last_cursor_move > 1.15:
+                self._say(cat, "ну ладно~", 115.0)
+                self._enter_sit(cat, self.rng.uniform(2.3, 4.5))
+                return
+
+    def _toy_target(self, cat: Cat) -> tuple[float, float]:
+        offsets = ((-56, 32), (57, 30), (-62, -6), (62, -10), (-12, 58), (10, -48))
+        ox, oy = offsets[cat.id % len(offsets)]
+        return (_clamp(self.fish_pos.x() + ox, self.margin_x + 4, self.W - self.margin_x - 4),
+                _clamp(self.fish_pos.y() + oy, self.min_y + 4, self.max_y - 4))
+
+    def _update_chase_toy(self, cat: Cat, dt: float) -> None:
+        if not self.fishing:
+            self._enter_sit(cat, self.rng.uniform(1.5, 3.0))
+            return
+        tx, ty = self._toy_target(cat)
+        cat.phase += dt * 17.0
+        remaining = self._step_towards(cat, tx, ty, 258.0, dt)
+        cat.hop_offset = 0.0
+        if self.t >= cat.next_dust and remaining > 12:
+            self._dust(cat)
+        # прыжок-цап, если мышка-рыбка рядом
+        if _dist(cat.x, cat.y, self.fish_pos.x(), self.fish_pos.y()) < 150 and self.t >= cat.pounce_until and self.t - cat.pounce_start > 0.8:
+            cat.pounce_start = self.t
+            cat.pounce_until = self.t + 0.30
+        if self.t < cat.pounce_until:
+            u = _clamp((self.t - cat.pounce_start) / 0.30, 0, 1)
+            cat.hop_offset = -16.0 * math.sin(math.pi * u)
+
+    def _update_fish(self, dt: float) -> None:
+        if not self.fishing:
+            return
+        ax = self.cursor.x() - 52.0
+        ay = self.cursor.y() - 18.0
+        self.fish_anchor = QPointF(ax, ay)
+        tx = ax
+        ty = ay + 82.0
+        # Пружинка с затуханием: рыбка забавно отстаёт и покачивается.
+        self.fish_vx += ((tx - self.fish_pos.x()) * 135.0 - self.fish_vx * 10.5) * dt
+        self.fish_vy += ((ty - self.fish_pos.y()) * 135.0 - self.fish_vy * 10.5) * dt
+        self.fish_vx = _clamp(self.fish_vx, -1300.0, 1300.0)
+        self.fish_vy = _clamp(self.fish_vy, -1300.0, 1300.0)
+        self.fish_pos = QPointF(self.fish_pos.x() + self.fish_vx * dt, self.fish_pos.y() + self.fish_vy * dt)
+        # ловим рывки лапками
+        if self.t >= 0.0:
+            for cat in self.cats:
+                if cat.mode != 'chase_toy':
+                    continue
+                head_x = cat.x + cat.facing * 38.0 * cat.scale
+                head_y = cat.y - 68.0 * cat.scale - cat.hop_offset * 0.2
+                if _dist(head_x, head_y, self.fish_pos.x(), self.fish_pos.y()) < 45.0 and self.t >= cat.toy_cd + 0.75:
+                    cat.toy_cd = self.t
+                    cat.pounce_start = self.t - 0.08
+                    cat.pounce_until = self.t + 0.35
+                    self.fish_catches += 1
+                    self.fish_vx += self.rng.uniform(-1, 1) * 380.0 + (self.fish_pos.x() - cat.x) * 3.0
+                    self.fish_vy -= self.rng.uniform(170.0, 300.0)
+                    self.fish_kick_until = self.t + 0.5
+                    self._burst_sparkles(self.fish_pos.x(), self.fish_pos.y(), 6)
+                    self._burst_hearts(cat.x + cat.facing * 22, cat.y - 95 * cat.scale, 2)
+                    if self.rng.random() < 0.35:
+                        self._say(cat, "цап!" if self.rng.random() < 0.5 else "мяу!", 126.0)
+
+    # ------------------------------------------------------------------ separate / bowls
+    def _separate_cats(self) -> None:
+        blocked = {'sleep', 'eat', 'drink', 'wake', 'pull_card', 'fetch_card'}
+        for i, a in enumerate(self.cats):
+            for b in self.cats[i + 1:]:
+                if a.mode in blocked or b.mode in blocked:
+                    continue
+                dx, dy = b.x - a.x, (b.y - a.y) * 1.7
+                d = math.hypot(dx, dy)
+                min_d = 64.0 * (a.scale + b.scale) * 0.5
+                if 0.01 < d < min_d:
+                    push = (min_d - d) * 0.28 / d
+                    a.x -= dx * push; a.y -= dy * push * 0.55
+                    b.x += dx * push; b.y += dy * push * 0.55
+        for c in self.cats:
+            c.x = _clamp(c.x, self.margin_x, self.W - self.margin_x)
+            c.y = _clamp(c.y, self.min_y, self.max_y)
+
+    def _bowl_by_id(self, bid: int | None) -> Bowl | None:
+        if bid is None:
+            return None
+        for b in self.bowls:
+            if b.id == bid:
+                return b
+        return None
+
+    def _update_bowls(self, dt: float) -> None:
+        for bowl in list(self.bowls):
+            bowl.ripple_phase += dt * 3.2
+            bowl.pop = max(0.0, bowl.pop - dt * 3.6)
+            if bowl.amount <= 0.003:
+                if bowl.empty_at is None:
+                    bowl.empty_at = self.t
+                elif self.t - bowl.empty_at > 2.8:
+                    self._remove_bowl(bowl)
+            elif bowl.empty_at is not None and bowl.amount > 0.02:
+                bowl.empty_at = None
+
+    def _remove_bowl(self, bowl: Bowl) -> None:
+        if bowl in self.bowls:
+            self.bowls.remove(bowl)
+        for cat in self.cats:
+            if cat.bowl_id == bowl.id:
+                self._enter_sit(cat, self.rng.uniform(1.0, 2.2))
+        self._puff(bowl.x, bowl.y - 12, 4, "#f3e8ea")
+
+    def _adjust_bowl_position(self, x: float, y: float) -> tuple[float, float]:
+        x = _clamp(x, 70.0, self.W - 70.0)
+        y = _clamp(y, 122.0, self.H - 154.0)
+        rect = self._card_rect()
+        if rect is not None and rect.adjusted(-24, -24, 24, 24).contains(QPointF(x, y)):
+            candidates = [
+                (rect.left() - 58.0, y),
+                (rect.right() + 58.0, y),
+                (x, rect.top() - 54.0),
+                (x, rect.bottom() + 52.0),
+            ]
+            for cx, cy in candidates:
+                cx = _clamp(cx, 70.0, self.W - 70.0)
+                cy = _clamp(cy, 122.0, self.H - 154.0)
+                if not rect.adjusted(-24, -24, 24, 24).contains(QPointF(cx, cy)):
+                    x, y = cx, cy
+                    break
+        # не ставим миску точно на другую миску
+        for b in self.bowls:
+            if _dist(x, y, b.x, b.y) < 86:
+                direction = 1 if x >= b.x else -1
+                x = _clamp(b.x + direction * 94.0, 70.0, self.W - 70.0)
+        return x, y
+
+    def place_bowl(self, kind: str, x: float, y: float) -> Bowl:
+        kind = 'water' if kind == 'water' else 'food'
+        x, y = self._adjust_bowl_position(x, y)
+        same = [b for b in self.bowls if b.kind == kind]
+        while len(same) >= 3:
+            self._remove_bowl(same.pop(0))
+        bowl = Bowl(id=self._next_id, kind=kind, x=x, y=y, amount=1.0, born=self.t,
+                    last_used=self.t, pop=1.0, ripple_phase=self.rng.random() * 6.28)
+        self._next_id += 1
+        self.bowls.append(bowl)
+        self._burst_sparkles(x, y - 26, 6)
+        self._puff(x, y - 6, 3, "#fff1e6")
+        self._assign_bowl(bowl, limit=2)
+        return bowl
+
+    def refill_bowl(self, bowl: Bowl) -> None:
+        bowl.amount = min(1.0, bowl.amount + 0.55)
+        bowl.empty_at = None
+        bowl.last_used = self.t
+        bowl.pop = 0.8
+        self._burst_sparkles(bowl.x, bowl.y - 28, 6)
+        self._assign_bowl(bowl, limit=2)
+
+    def _assign_bowl(self, bowl: Bowl, limit: int = 2) -> int:
+        assigned = 0
+        # кто уже ест из этой же миски
+        for side in (-1, 1):
+            if assigned >= limit:
+                break
+            in_use = any(c.bowl_id == bowl.id and c.bowl_side == side and c.mode in ('to_food', 'to_water', 'eat', 'drink')
+                         for c in self.cats)
+            if in_use:
+                continue
+            target_x = bowl.x + side * 58.0
+            target_y = bowl.y + 5.0
+            candidates = [c for c in self.cats
+                          if c.mode not in ('fetch_card', 'pull_card', 'wake')
+                          and not (c.mode in ('chase_cursor', 'chase_toy') and c.chase_kind == 'call')
+                          and not (c.bowl_id == bowl.id and c.mode in ('to_food', 'to_water', 'eat', 'drink'))
+                          and not (self.card is not None and self.card.carrier_id == c.id and self.card.phase in ('fetch', 'pulling'))]
+            if not candidates:
+                break
+            candidates.sort(key=lambda c: _dist(c.x, c.y, target_x, target_y))
+            cat = candidates[0]
+            if cat.mode in ('eat', 'drink') and cat.bowl_id != bowl.id:
+                # переключается на свежую миску — ничего страшного
+                pass
+            cat.mode = 'to_food' if bowl.kind == 'food' else 'to_water'
+            cat.bowl_id = bowl.id
+            cat.bowl_side = side
+            cat.target_x = target_x
+            cat.target_y = target_y
+            cat.state_t = 0.0
+            cat.state_dur = 0.0
+            cat.pending = ''
+            cat.hop_offset = 0.0
+            cat.groom_until = -1.0
+            cat.sleep_on_icon = False
+            cat.sleep_key = None
+            cat.sleep_until = 0.0
+            cat.next_think = 0.0
+            assigned += 1
+        return assigned
+
+    def bowl_at(self, point: QPointF) -> Bowl | None:
+        for bowl in reversed(self.bowls):
+            if ((point.x() - bowl.x) / 47.0) ** 2 + ((point.y() - (bowl.y - 19.0)) / 26.0) ** 2 <= 1.0:
+                return bowl
+        return None
+
+    # ------------------------------------------------------------------ interactions
+    def cat_at(self, point: QPointF) -> Cat | None:
+        for cat in sorted(self.cats, key=lambda c: c.y, reverse=True):
+            if self._hit_cat(cat, point):
+                return cat
+        return None
+
+    def _hit_cat(self, cat: Cat, point: QPointF) -> bool:
+        s = cat.scale
+        px, py = point.x(), point.y()
+        if cat.mode == 'sleep':
+            cx, cy, rx, ry = cat.x, cat.y - 34 * s, 66 * s, 45 * s
+        elif cat.mode in ('eat', 'drink'):
+            cx, cy, rx, ry = cat.x + cat.facing * 18 * s, cat.y - 45 * s, 62 * s, 55 * s
+        elif cat.mode in ('sit', 'wake', 'groom'):
+            cx, cy, rx, ry = cat.x, cat.y - 70 * s, 64 * s, 80 * s
+        else:
+            cx, cy, rx, ry = cat.x, cat.y - 70 * s, 58 * s, 82 * s
+        return ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1.0
+
+    def poke_cat(self, cat: Cat, point: QPointF | None = None) -> str:
+        """Тычок по сонному котику будит его и заставляет убежать. Проснувшегося — гладит."""
+        if cat not in self.cats:
+            return 'gone'
+        if point is None:
+            point = QPointF(cat.x, cat.y - 60.0)
+        if cat.mode == 'sleep':
+            cat.flee_from = (point.x(), point.y())
+            cat.mode = 'wake'
+            cat.state_t = 0.0
+            cat.state_dur = 0.34
+            cat.sleep_until = 0.0
+            cat.sleep_on_icon = False
+            cat.sleep_key = None
+            cat.pending = ''
+            cat.bowl_id = None
+            cat.bowl_side = 0
+            cat.groom_until = -1.0
+            cat.pet_until = -1.0
+            cat.sparkle_until = -1.0
+            cat.alert_until = self.t + 0.62
+            cat.next_think = 0.0
+            self.add_particle('bubble', cat.x + 28 * cat.scale, cat.y - 138 * cat.scale, vy=-14,
+                              life=0.62, text='!', size=30, color='#4b3346')
+            self._burst_sparkles(cat.x, cat.y - 55 * cat.scale, 4)
+            return 'woke'
+        if cat.mode in ('wake', 'flee'):
+            self._burst_hearts(cat.x, cat.y - 80 * cat.scale, 2)
+            return 'startled'
+        cat.pet_until = self.t + 1.15
+        cat.last_pet = self.t
+        cat.next_think = max(cat.next_think if cat.mode == 'sit' else self.t, self.t + 2.0)
+        if cat.mode == 'sit':
+            cat.groom_until = -1.0
+            cat.state_t = 0.0
+        self._burst_hearts(cat.x + self.rng.uniform(-18, 18), cat.y - 102 * cat.scale, 5)
+        if self.rng.random() < 0.72:
+            self._say(cat, self.rng.choice(("мур-р-р", "мур!", "ещё!")), 132.0)
+        return 'petted'
+
+    def call_cats(self) -> int:
+        offsets = ((-92, -26), (88, -20), (-118, 42), (114, 46), (-15, 76), (26, -78))
+        count = 0
+        for i, cat in enumerate(self.cats):
+            if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in ('fetch', 'pulling'):
+                continue
+            off = offsets[i % len(offsets)]
+            self._start_chase_cursor(cat, 'call', 6.5, off)
+            self._burst_sparkles(cat.x, cat.y - 95 * cat.scale, 3)
+            count += 1
+        if count:
+            self._say(self.cats[0], "бежим!", 126.0)
+        return count
+
+    def set_fishing(self, active: bool) -> None:
+        active = bool(active)
+        if active == self.fishing:
+            return
+        self.fishing = active
+        if active:
+            ax = self.cursor.x() - 52.0
+            ay = self.cursor.y() - 18.0
+            self.fish_anchor = QPointF(ax, ay)
+            self.fish_pos = QPointF(ax, ay + 82.0)
+            self.fish_vx = 0.0
+            self.fish_vy = 0.0
+            self.fish_catches = 0
+            self.fish_kick_until = -99.0
+            for cat in self.cats:
+                self._start_chase_toy(cat)
+            self._burst_sparkles(self.fish_pos.x(), self.fish_pos.y(), 5)
+        else:
+            for cat in self.cats:
+                if cat.mode == 'chase_toy':
+                    self._enter_sit(cat, self.rng.uniform(1.4, 3.0))
+            self._burst_sparkles(self.fish_pos.x(), self.fish_pos.y(), 5)
+
+    def _autoplay_tick(self) -> None:
+        if not self.cursor_chase or self.fishing or self.card is not None:
+            if self.t >= self.next_play_at:
+                self.next_play_at = self.t + 4.0
+            return
+        if self.t < self.next_play_at:
+            return
+        if self.t - self.last_cursor_move > 1.05 or self.cursor_speed < 55.0:
+            self.next_play_at = self.t + 2.0
+            return
+        candidates = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until and self.t >= c.groom_until]
+        if not candidates:
+            candidates = [c for c in self.cats if c.mode == 'walk' and c.pending != 'sleep']
+        if candidates and self.rng.random() < 0.78:
+            cat = min(candidates, key=lambda c: _dist(c.x, c.y, self.cursor.x(), self.cursor.y()))
+            side = -1 if cat.x < self.cursor.x() else 1
+            self._start_chase_cursor(cat, 'play', self.rng.uniform(4.0, 5.8), (side * 62.0, 22.0))
+            self._burst_sparkles(cat.x, cat.y - 96 * cat.scale, 3)
+            self.next_play_at = self.t + self.rng.uniform(11.0, 18.0)
+        else:
+            self.next_play_at = self.t + self.rng.uniform(4.0, 8.0)
+
+    # ------------------------------------------------------------------ romantic card
+    def _next_quote_index(self) -> int:
+        if not self.quote_seen:
+            idx = 0
+        else:
+            pool = [i for i in range(len(ROMANTIC_QUOTES)) if i not in self.quote_seen[-2:]]
+            if not pool:
+                pool = [i for i in range(len(ROMANTIC_QUOTES)) if i != self.quote_seen[-1]]
+            idx = self.rng.choice(pool)
+        self.quote_seen.append(idx)
+        if len(self.quote_seen) > 40:
+            self.quote_seen = self.quote_seen[-30:]
+        return idx
+
+    def _card_layout(self) -> tuple[float, float, float, float]:
+        # Открытка помещается между верхом экрана и панелью.
+        cw, ch = CARD_W, CARD_H
+        if ch > self.H - 214.0:
+            factor = max(0.55, (self.H - 214.0) / ch)
+            cw *= factor
+            ch *= factor
+        top = 58.0
+        avail_top = top + 18.0
+        avail_bottom = self.H - 148.0
+        cy = (avail_top + avail_bottom) / 2.0 - 6.0
+        tx = (self.W - cw) / 2.0
+        ty = max(top, cy - ch / 2.0)
+        if ty + ch > self.H - 138.0:
+            ty = max(24.0, self.H - 138.0 - ch)
+        return tx, ty, cw, ch
+
+    def request_card(self, manual: bool = False) -> bool:
+        if self.card is not None:
+            if self.card.phase == 'settled':
+                if manual:
+                    self.card.quote_idx = self._next_quote_index()
+                    self.card.bounce = 0.0
+                    self.card.flip_t = 0.42
+                    self._burst_hearts(self.card.x + self.card.w / 2, self.card.y + 35, 6)
+                    self.show_toast("Ещё немного тёплых слов для тебя ♥", 2.8)
+                return False
+            return False
+        # выбираем того, кто понесёт открытку
+        idle = [c for c in self.cats if c.mode == 'sit' and self.t >= c.groom_until]
+        if not idle:
+            idle = [c for c in self.cats if c.mode == 'walk' and c.pending != 'sleep']
+        if not idle:
+            idle = [c for c in self.cats if c.mode not in ('wake', 'fetch_card', 'pull_card')]
+        if not idle:
+            if not manual:
+                return False
+            idle = list(self.cats)
+        carrier = min(idle, key=lambda c: abs(c.x - self.W * 0.5))
+        if carrier.mode == 'sleep' and not manual:
+            return False
+        # Если котик спит — просто будим его ради такого дела.
+        carrier.sleep_on_icon = False
+        carrier.sleep_key = None
+        carrier.sleep_until = 0.0
+        carrier.groom_until = -1.0
+        carrier.pet_until = -1.0
+        carrier.bowl_id = None
+        carrier.bowl_side = 0
+        carrier.pending = ''
+        carrier.hop_offset = 0.0
+        side = 1 if carrier.x < self.W * 0.5 else -1
+        tx, ty, cw, ch = self._card_layout()
+        entry_x = 90.0 if side < 0 else self.W - 90.0
+        entry_y = _clamp(ty + ch * 0.74, self.min_y, self.max_y)
+        carrier.mode = 'fetch_card'
+        carrier.state_t = 0.0
+        carrier.state_dur = 0.0
+        carrier.target_x, carrier.target_y = entry_x, entry_y
+        carrier.next_think = 0.0
+        self.card = CardState(phase='fetch', x=tx, y=ty, w=cw, h=ch, target_x=tx, target_y=ty,
+                              quote_idx=self._next_quote_index(), side=side, carrier_id=carrier.id,
+                              base_w=CARD_W, base_h=CARD_H)
+        if manual:
+            self.show_toast("Смотри, что несут зайкотики…", 2.6)
+        return True
+
+    def _update_fetch_card(self, cat: Cat, dt: float) -> None:
+        cat.phase += dt * 16.0
+        remaining = self._step_towards(cat, cat.target_x, cat.target_y, 235.0, dt)
+        if self.t >= cat.next_dust and remaining > 10:
+            self._dust(cat)
+        if remaining <= 5.0 or cat.state_t > 5.0:
+            self._begin_pull_card(cat)
+
+    def _begin_pull_card(self, cat: Cat) -> None:
+        card = self.card
+        if card is None:
+            self._enter_sit(cat)
+            return
+        # карточка уже краешком видна с края монитора
+        if card.side > 0:
+            card.x = cat.x + 28.0
+            tx = card.target_x - 28.0
+        else:
+            card.x = cat.x - 28.0 - card.w
+            tx = card.target_x + card.w + 28.0
+        card.y = card.target_y
+        card.phase = 'pulling'
+        card.state_t = 0.0
+        cat.mode = 'pull_card'
+        cat.state_t = 0.0
+        cat.target_x = tx
+        cat.target_y = _clamp(card.target_y + card.h * 0.77, self.min_y + 20, self.max_y - 4)
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.facing = 1 if tx > cat.x else -1
+        self._burst_sparkles(card.x + card.w / 2, card.y + card.h / 2, 4)
+
+    def _update_pull_card(self, cat: Cat, dt: float) -> None:
+        card = self.card
+        if card is None:
+            self._enter_sit(cat)
+            return
+        cat.phase += dt * 8.2
+        remaining = self._step_towards(cat, cat.target_x, cat.target_y, 155.0, dt)
+        if self.t >= cat.next_dust and remaining > 8:
+            self._dust(cat)
+        if card.side > 0:
+            card.x = cat.x + 28.0
+        else:
+            card.x = cat.x - 28.0 - card.w
+        card.y = cat.target_y
+        if remaining <= 4.0 or cat.state_t > 14.0:
+            self._settle_card(cat)
+
+    def _settle_card(self, cat: Cat) -> None:
+        card = self.card
+        if card is None:
+            self._enter_sit(cat)
+            return
+        card.x = card.target_x
+        card.y = card.target_y
+        card.phase = 'settled'
+        card.state_t = 0.0
+        card.settle_t = self.t
+        card.bounce = 0.0
+        self._burst_hearts(card.x + card.w / 2, card.y + 90, 10)
+        self._burst_sparkles(card.x + card.w / 2, card.y + 45, 10)
+        self._enter_sit(cat, self.rng.uniform(4.5, 7.0))
+        if abs(cat.x - (card.x + card.w / 2)) < 120:
+            cat.x = card.x - 46 if cat.x < card.x + card.w / 2 else card.x + card.w + 46
+            cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
+        self.next_card_at = self.t + self.rng.uniform(185.0, 360.0)
+
+    def _update_card(self, dt: float) -> None:
+        card = self.card
+        if card is None:
+            return
+        card.bounce += dt
+        card.state_t += dt
+        if card.flip_t > 0:
+            card.flip_t = max(0.0, card.flip_t - dt)
+        if card.phase == 'closing':
+            card.closing_t += dt
+            if card.closing_t >= 0.24:
+                cx = card.x + card.w / 2
+                cy = card.y + card.h / 2
+                self.card = None
+                self._burst_hearts(cx, cy, 8)
+                self._burst_sparkles(cx, cy, 6)
+                self.next_card_at = self.t + self.rng.uniform(180.0, 330.0)
+        elif card.phase == 'settled':
+            # иногда сердечки сами поднимаются от открытки
+            if self.rng.random() < dt * 1.8:
+                self.add_particle('heart', card.x + self.rng.uniform(card.w * 0.1, card.w * 0.9), card.y + card.h - 20,
+
+                                  vx=self.rng.uniform(-14, 14), vy=self.rng.uniform(-42, -22),
+                                  life=self.rng.uniform(1.2, 2.0), size=self.rng.uniform(8, 13),
+                                  color=self.rng.choice(("#ff9cb6", "#ffd0dd", "#ffcf80")),
+                                  gravity=-6, rot=self.rng.uniform(-20, 20), vr=self.rng.uniform(-20, 20))
+
+    def close_card(self) -> bool:
+        if self.card is not None and self.card.phase == 'settled':
+            self.card.phase = 'closing'
+            self.card.closing_t = 0.0
+            self._burst_sparkles(self.card.x + self.card.w - 37, self.card.y + 36, 4)
+            return True
+        return False
+
+    def _cancel_card(self) -> None:
+        if self.card is None:
+            return
+        carrier_id = self.card.carrier_id
+        self.card = None
+        for cat in self.cats:
+            if cat.id == carrier_id and cat.mode in ('fetch_card', 'pull_card'):
+                self._enter_sit(cat)
+        self.next_card_at = self.t + 90.0
+
+    def _auto_card_tick(self) -> None:
+        if not self.auto_cards:
+            return
+        if self.t < self.next_card_at:
+            return
+        if self.card is not None or self.fishing:
+            self.next_card_at = self.t + 8.0
+            return
+        started = self.request_card(manual=False)
+        if not started:
+            self.next_card_at = self.t + 12.0
+
+    # ------------------------------------------------------------------ timers: particles etc.
+    def _update_particles(self, dt: float) -> None:
+        for p in self.particles:
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+            p.vy += p.gravity * dt
+            p.rot += p.vr * dt
+            p.life -= dt
+        self.particles = [p for p in self.particles if p.life > 0.0]
+        # лёгкое затухание скорости курсора
+        self.cursor_speed *= max(0.0, 1.0 - dt * 3.0)
+
+    # ------------------------------------------------------------------ маленькие подсказки для тестов
+    def sleeping_cats(self) -> list[Cat]:
+        return [c for c in self.cats if c.mode == 'sleep']
+
+    def summary(self) -> dict:
+        return {
+            "time": round(self.t, 2),
+            "cats": [{"name": c.name, "mode": c.mode, "x": round(c.x, 1), "y": round(c.y, 1)} for c in self.cats],
+            "bowls": [{"id": b.id, "kind": b.kind, "amount": round(b.amount, 2)} for b in self.bowls],
+            "fishing": self.fishing,
+            "card": ({"phase": self.card.phase, "quote": ROMANTIC_QUOTES[self.card.quote_idx]} if self.card else None),
+        }
+
+
+__all__ = ["World", "Cat", "Bowl", "Particle", "CardState", "ROMANTIC_QUOTES", "MOMENTS",
+           "CARD_W", "CARD_H", "STYLES", "style_for_key"]

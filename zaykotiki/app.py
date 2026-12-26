@@ -1,0 +1,566 @@
+from __future__ import annotations
+
+import os
+import sys
+import time
+import traceback
+
+from PySide6.QtCore import QLockFile, QPoint, QPointF, QTimer, Qt
+from PySide6.QtGui import QAction, QCursor, QFont, QGuiApplication, QIcon
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QSystemTrayIcon
+
+from . import __version__
+from .card_art import prepare_photo_cover
+from pathlib import Path
+
+from .config import (APP_NAME, APP_TITLE, asset_path, copy_user_photo, data_dir, default_photo_path,
+                     is_autostart_enabled, load_settings, photo_path_for, reset_user_photo, save_settings,
+                     set_autostart)
+from .moments import MOMENTS
+from .desktop_icons import fallback_icon_anchors, query_desktop_icon_anchors
+from .dock import DockWindow
+from .overlay import Overlay
+from .settings_dialog import SettingsDialog
+from .theme import font
+from .updater import (ReleaseCheckThread, UpdateDialog, installed_app_dir, is_newer, launch_installer,
+                      update_install_supported)
+from .world import World
+
+
+def _install_excepthook() -> None:
+    def hook(exc_type, exc, tb):
+        try:
+            path = data_dir() / 'error.log'
+            with path.open('a', encoding='utf-8') as f:
+                f.write(time.strftime('[%Y-%m-%d %H:%M:%S] ') + ''.join(traceback.format_exception(exc_type, exc, tb)) + '\n')
+        except Exception:
+            pass
+        sys.__excepthook__(exc_type, exc, tb)
+    sys.excepthook = hook
+
+
+def _set_windows_app_id() -> None:
+    if os.name == 'nt':
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Artisha.Zaykotiki.1')
+        except Exception:
+            pass
+
+
+class ZaykotikiApp:
+    def __init__(self, app: QApplication, lock: QLockFile):
+        self.app = app
+        self.lock = lock
+        self.settings = load_settings()
+        self.primary = QGuiApplication.primaryScreen()
+        if self.primary is None:
+            raise RuntimeError('Не найден экран')
+        self.avail = self.primary.availableGeometry()
+        self.W = float(self.avail.width())
+        self.H = float(self.avail.height())
+
+        anchors = self._desktop_icon_anchors()
+        self.world = World(
+            width=self.W, height=self.H, icon_anchors=anchors,
+            cat_count=int(self.settings.get('cat_count', 3)),
+            rng_seed=int(time.time()) & 0x7fffffff,
+            cursor_chase=bool(self.settings.get('cursor_chase', True)),
+            auto_cards=bool(self.settings.get('auto_cards', True)),
+        )
+        self.photo_covers = self._build_photo_covers()
+        self.photo_cover = self.photo_covers[0]
+        self.overlay = Overlay(self.world, self.photo_covers, self.avail.topLeft(), self.avail.size())
+        self.overlay.mode_changed.connect(self._on_mode_changed)
+        self.dock = DockWindow()
+        self.dock.place_at_bottom_center(self.avail, self.settings.get('dock_pos'))
+        self.dock.action.connect(self._on_dock_action)
+        self.dock.moved.connect(self._on_dock_moved)
+
+        self._cats_visible = True
+        self._dock_visible = True
+        self._dock_was_visible_before_hide = True
+        self._settings_open = False
+        self._quitting = False
+        self._cleaned = False
+        self._update_dialog_open = False
+        self._update_check_thread = None
+        self._pending_restart = False
+
+        self._build_tray()
+        self.overlay.show()
+        self.dock.show()
+        self.overlay.raise_()
+        self.dock.raise_()
+        self._on_mode_changed(None)
+
+        # Первый запуск: дружелюбная подсказка. Позже не мешаем.
+        if self.settings.get('first_run', True):
+            QTimer.singleShot(550, self._show_first_run_toast)
+            self.settings['first_run'] = False
+            save_settings(self.settings)
+
+        # Проверяем обновления в фоне: при запуске и раз в 3 часа.
+        QTimer.singleShot(9000, self._auto_check_updates)
+        self._update_timer = QTimer(self.app)
+        self._update_timer.setInterval(3 * 60 * 60 * 1000)
+        self._update_timer.timeout.connect(self._auto_check_updates)
+        self._update_timer.start()
+
+    def _build_photo_covers(self) -> list:
+        """Шесть встроенных фото либо одно выбранное своё — для всех открыток."""
+        custom = self.settings.get('photo') or ''
+        if custom:
+            path = photo_path_for(self.settings)
+            if Path(path).resolve() != default_photo_path().resolve():
+                cover = prepare_photo_cover(path, width=372, height=350, dpr=2.0)
+                if cover is not None and not cover.isNull():
+                    return [cover] * len(MOMENTS)
+        covers = []
+        fallback = prepare_photo_cover(str(asset_path('default_photo.png')), width=372, height=350, dpr=2.0)
+        for moment in MOMENTS:
+            cover = prepare_photo_cover(str(moment.photo_path), width=372, height=350, dpr=2.0)
+            if cover is None or cover.isNull():
+                cover = fallback
+            covers.append(cover)
+        return covers
+
+    def _desktop_icon_anchors(self) -> list[tuple[float, float]]:
+        raw = query_desktop_icon_anchors()
+        dpr = float(self.primary.devicePixelRatio()) if self.primary else 1.0
+        origin = self.avail.topLeft()
+        mapped: list[tuple[float, float]] = []
+        for px, py in raw:
+            lx = px / dpr - origin.x()
+            ly = py / dpr - origin.y()
+            if 56 <= lx <= self.W - 56 and 90 <= ly <= self.H - 116:
+                mapped.append((lx, ly))
+        # убираем слишком близкие дубли
+        unique: list[tuple[float, float]] = []
+        for p in mapped:
+            if all(abs(p[0] - q[0]) + abs(p[1] - q[1]) > 24 for q in unique):
+                unique.append(p)
+        if len(unique) < 4:
+            unique.extend(fallback_icon_anchors(self.W, self.H))
+        return unique
+
+    def _show_first_run_toast(self) -> None:
+        self.world.show_toast(
+            "Привет! Тронь соню — она проснётся и убежит. Угости котиков вкусняшкой, возьми удочку или загляни в «Сюрприз» ♥",
+            9.0,
+        )
+
+    # ------------------------------------------------------------------ трей
+    def _build_tray(self) -> None:
+        self.tray = QSystemTrayIcon(QIcon(str(asset_path('app_icon.ico'))), self.app)
+        self.tray.setToolTip('Зайкотики — малышата от Artisha')
+        self.tray_menu = __import__('PySide6.QtWidgets', fromlist=['QMenu']).QMenu()
+        self.tray_menu.setToolTipsVisible(True)
+
+        self.act_show_dock = QAction('Скрыть панель', self.tray_menu)
+        self.act_show_dock.triggered.connect(self._toggle_dock)
+        self.tray_menu.addAction(self.act_show_dock)
+        self.tray_menu.addSeparator()
+
+        self.act_feed = QAction('Покормить…', self.tray_menu)
+        self.act_feed.triggered.connect(lambda: self._tray_action('food'))
+        self.tray_menu.addAction(self.act_feed)
+        self.act_water = QAction('Поставить водичку…', self.tray_menu)
+        self.act_water.triggered.connect(lambda: self._tray_action('water'))
+        self.tray_menu.addAction(self.act_water)
+        self.act_rod = QAction('Удочка с рыбкой', self.tray_menu)
+        self.act_rod.setCheckable(True)
+        self.act_rod.triggered.connect(lambda: self._tray_action('rod'))
+        self.tray_menu.addAction(self.act_rod)
+        self.act_call = QAction('Позвать котиков', self.tray_menu)
+        self.act_call.triggered.connect(lambda: self._tray_action('call'))
+        self.tray_menu.addAction(self.act_call)
+        self.act_card = QAction('Романтическая открытка', self.tray_menu)
+        self.act_card.triggered.connect(lambda: self._tray_action('photo'))
+        self.tray_menu.addAction(self.act_card)
+        self.tray_menu.addSeparator()
+
+        self.act_update = QAction('Проверить обновления…', self.tray_menu)
+        self.act_update.triggered.connect(lambda: self.open_update_dialog())
+        self.tray_menu.addAction(self.act_update)
+        self.act_settings = QAction('Настройки…', self.tray_menu)
+        self.act_settings.triggered.connect(self.open_settings)
+        self.tray_menu.addAction(self.act_settings)
+        self.act_toggle_cats = QAction('Скрыть котиков', self.tray_menu)
+        self.act_toggle_cats.triggered.connect(self._toggle_cats)
+        self.tray_menu.addAction(self.act_toggle_cats)
+        self.tray_menu.addSeparator()
+        self.act_exit = QAction('Выход', self.tray_menu)
+        self.act_exit.triggered.connect(self.quit)
+        self.tray_menu.addAction(self.act_exit)
+
+        self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+        self._sync_tray()
+
+    def _on_tray_activated(self, reason) -> None:
+        if reason in (QSystemTrayIcon.ActivationReason.Trigger, QSystemTrayIcon.ActivationReason.DoubleClick):
+            self.show_dock()
+        elif reason == QSystemTrayIcon.ActivationReason.MiddleClick:
+            self.show_dock()
+
+    def _sync_tray(self) -> None:
+        self.act_show_dock.setText('Скрыть панель' if self.dock.isVisible() else 'Показать панель')
+        self.act_toggle_cats.setText('Скрыть котиков' if self._cats_visible else 'Показать котиков')
+        self.act_rod.setChecked(bool(self.world.fishing))
+
+    def _on_mode_changed(self, mode) -> None:
+        self.dock.set_active_key(mode)
+        if hasattr(self, 'act_rod'):
+            self.act_rod.setChecked(bool(self.world.fishing))
+
+    def _toggle_dock(self) -> None:
+        if self.dock.isVisible():
+            self.hide_dock()
+        else:
+            self.show_dock()
+
+    def show_dock(self) -> None:
+        if not self._cats_visible:
+            self._cats_visible = True
+            self.overlay.show()
+            self.overlay.raise_()
+        self.dock.show()
+        self.dock.raise_()
+        self._dock_visible = True
+        self._sync_tray()
+
+    def hide_dock(self) -> None:
+        self.dock.hide()
+        self._dock_visible = False
+        self._sync_tray()
+        if hasattr(self, 'tray') and self.tray.isVisible() and QSystemTrayIcon.isSystemTrayAvailable():
+            self.tray.showMessage('Зайкотики', 'Панель спрятана. Клик по значку в трее вернёт её.',
+                                  QSystemTrayIcon.MessageIcon.Information, 3500)
+
+    def _toggle_cats(self) -> None:
+        if self._cats_visible:
+            self._dock_was_visible_before_hide = self.dock.isVisible()
+            self.overlay.cancel_tool()
+            self.overlay.hide()
+            self.dock.hide()
+            self._cats_visible = False
+        else:
+            self._cats_visible = True
+            self.overlay.show()
+            self.overlay.raise_()
+            if self._dock_was_visible_before_hide:
+                self.dock.show()
+                self.dock.raise_()
+            self._sync_tray()
+        self._sync_tray()
+
+    def _tray_action(self, key: str) -> None:
+        if not self._cats_visible:
+            self._cats_visible = True
+            self.overlay.show()
+            self.overlay.raise_()
+            if self._dock_was_visible_before_hide:
+                self.dock.show()
+                self.dock.raise_()
+            self._sync_tray()
+        self._on_dock_action(key)
+
+    # ------------------------------------------------------------------ действия панели
+    def _on_dock_action(self, key: str) -> None:
+        if key in ('food', 'water'):
+            if self.overlay.placement == key:
+                self.overlay.cancel_placement_only()
+                return
+            if not self._cats_visible:
+                self._cats_visible = True
+                self.overlay.show()
+                self.overlay.raise_()
+            self.overlay.start_placement(key)
+            self._sync_tray()
+            if key == 'food':
+                self.world.show_toast("Кликни по рабочему столу — поставлю миску с кормом. Esc — отмена.", 5.2)
+            else:
+                self.world.show_toast("Кликни по рабочему столу — налью водички. Esc — отмена.", 5.2)
+            return
+        if key == 'rod':
+            if not self._cats_visible:
+                self._cats_visible = True
+                self.overlay.show()
+                self.overlay.raise_()
+            active = self.overlay.toggle_fishing()
+            self._sync_tray()
+            if active:
+                self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 5.5)
+            return
+        if key == 'call':
+            self.overlay.cancel_tool()
+            n = self.world.call_cats()
+            if n:
+                self.world.show_toast("Котята бегут знакомиться! ♥", 2.8)
+            return
+        if key == 'photo':
+            self.overlay.cancel_tool()
+            started = self.world.request_card(manual=True)
+            if not started and self.world.card is not None and self.world.card.phase not in ('settled',):
+                self.world.show_toast("Открытка уже в пути — котик старается! ♥", 2.5)
+            return
+        if key == 'settings':
+            self.open_settings()
+            return
+        if key == 'update':
+            self.open_update_dialog()
+            return
+        if key == 'hide':
+            self.hide_dock()
+            return
+
+    def _on_dock_moved(self, pos: QPoint) -> None:
+        self.settings['dock_pos'] = [int(pos.x()), int(pos.y())]
+        save_settings(self.settings)
+
+    # ------------------------------------------------------------------ обновления
+    def _auto_check_updates(self) -> None:
+        if self._quitting or self._settings_open or self._update_dialog_open:
+            return
+        if self._update_check_thread is not None:
+            return
+        th = ReleaseCheckThread(parent=self.app)
+        th.done.connect(self._auto_update_checked)
+        self._update_check_thread = th
+        th.start()
+
+    def _auto_update_checked(self, info, error: str) -> None:
+        self._update_check_thread = None
+        if error or info is None:
+            return
+        if is_newer(info.version, __version__) and not self._quitting:
+            self.open_update_dialog(info)
+
+    def open_update_dialog(self, info=None) -> None:
+        if self._update_dialog_open or self._quitting:
+            return
+        self._update_dialog_open = True
+        dock_was_visible = self.dock.isVisible()
+        cats_were_visible = self._cats_visible
+        self.overlay.cancel_tool()
+        self.overlay.hide()
+        self.dock.hide()
+        self._sync_tray()
+        try:
+            dlg = UpdateDialog(__version__, info=info,
+                               auto_install=update_install_supported(),
+                               install_handler=self._install_update)
+            dlg.adjustSize()
+            avail = self.primary.availableGeometry()
+            dlg.move(avail.center().x() - dlg.width() // 2,
+                     avail.center().y() - dlg.height() // 2)
+            dlg.exec()
+            dlg.deleteLater()
+        finally:
+            self._update_dialog_open = False
+            if self._pending_restart:
+                self.quit()
+            else:
+                self.dock.set_active_key(None)
+                if cats_were_visible:
+                    self._cats_visible = True
+                    self.overlay.show()
+                    self.overlay.raise_()
+                if dock_was_visible:
+                    self.dock.show()
+                    self.dock.raise_()
+                    self._dock_visible = True
+                self._sync_tray()
+
+    def _install_update(self, source_dir, info) -> bool:
+        try:
+            launch_installer(source_dir, installed_app_dir(), os.getpid())
+        except Exception as exc:
+            QMessageBox.warning(None, 'Зайкотики',
+                                f'Не удалось запустить установку обновления:\n{exc}')
+            return False
+        self._pending_restart = True
+        return True
+
+    # ------------------------------------------------------------------ настройки
+    def open_settings(self) -> None:
+        if self._settings_open:
+            return
+        self._settings_open = True
+        dock_was_visible = self.dock.isVisible()
+        cats_were_visible = self._cats_visible
+        self.overlay.cancel_tool()
+        self.overlay.hide()
+        self.dock.hide()
+        self._sync_tray()
+        try:
+            names = [c.name for c in self.world.cats]
+            dlg = SettingsDialog(self.settings, names)
+            # центрируем на экране
+            dlg.adjustSize()
+            avail = self.primary.availableGeometry()
+            dlg.move(avail.center().x() - dlg.width() // 2, avail.center().y() - dlg.height() // 2)
+            result = dlg.exec()
+            if result == QDialog.DialogCode.Accepted:
+                self._apply_settings_dialog(dlg)
+            dlg.deleteLater()
+        finally:
+            self._settings_open = False
+            self.dock.set_active_key(None)
+            if cats_were_visible:
+                self._cats_visible = True
+                self.overlay.show()
+                self.overlay.raise_()
+            if dock_was_visible:
+                self.dock.show()
+                self.dock.raise_()
+                self._dock_visible = True
+            self._sync_tray()
+
+    def _apply_settings_dialog(self, dlg: SettingsDialog) -> None:
+        vals = dlg.result_values()
+        errors: list[str] = []
+        photo_changed = False
+        if vals['photo_changed']:
+            if vals['new_photo_source']:
+                try:
+                    self.settings['photo'] = copy_user_photo(vals['new_photo_source'])
+                    photo_changed = True
+                except Exception as exc:
+                    errors.append(f'Не удалось сохранить фото: {exc}')
+            else:
+                reset_user_photo(self.settings)
+                self.settings['photo'] = ''
+                photo_changed = True
+        self.settings['cursor_chase'] = bool(vals['cursor_chase'])
+        self.settings['auto_cards'] = bool(vals['auto_cards'])
+        self.world.cursor_chase = bool(vals['cursor_chase'])
+        self.world.auto_cards = bool(vals['auto_cards'])
+        if not vals['cursor_chase']:
+            for c in self.world.cats:
+                if c.mode == 'chase_cursor' and c.chase_kind == 'play':
+                    self.world._enter_sit(c)
+        if vals['auto_cards'] and not self.world.auto_cards:
+            pass
+        if vals['auto_cards']:
+            # при включении не ждём полчаса, но и не мешаем сразу
+            self.world.next_card_at = min(self.world.next_card_at, self.world.t + 35.0)
+        new_count = int(vals['cat_count'])
+        if new_count != len(self.world.cats):
+            self.world.set_cat_count(new_count)
+        self.settings['cat_count'] = new_count
+        try:
+            if bool(vals['autostart']) != is_autostart_enabled():
+                set_autostart(bool(vals['autostart']))
+        except Exception as exc:
+            errors.append(f'Не удалось изменить автозапуск: {exc}')
+        save_settings(self.settings)
+        if photo_changed:
+            self.photo_covers = self._build_photo_covers()
+            self.photo_cover = self.photo_covers[0]
+            self.overlay.photo_covers = self.photo_covers
+            self.overlay.photo_cover = self.photo_cover
+            if self.world.card is not None:
+                self.world.card.flip_t = 0.42
+                self.world.card.bounce = 0.0
+        if errors:
+            QMessageBox.warning(self.dock, 'Зайкотики', '\n'.join(errors))
+
+    # ------------------------------------------------------------------ завершение
+    def quit(self) -> None:
+        if self._quitting:
+            return
+        self._quitting = True
+        self.cleanup()
+        self.app.quit()
+
+    def cleanup(self) -> None:
+        if self._cleaned:
+            return
+        self._cleaned = True
+        try:
+            if self.dock.isVisible():
+                p = self.dock.pos()
+                self.settings['dock_pos'] = [int(p.x()), int(p.y())]
+            self.settings['cat_count'] = len(self.world.cats)
+            save_settings(self.settings)
+        except Exception:
+            pass
+        try:
+            self._update_timer.stop()
+        except Exception:
+            pass
+        th = self._update_check_thread
+        if th is not None:
+            try:
+                th.wait(2000)
+            except Exception:
+                pass
+            self._update_check_thread = None
+        try:
+            self.overlay._timer.stop()
+            self.overlay.hide()
+            self.dock.hide()
+            self.tray.hide()
+        except Exception:
+            pass
+        try:
+            self.lock.unlock()
+        except Exception:
+            pass
+
+
+def main(argv: list[str] | None = None) -> int:
+    _install_excepthook()
+    _set_windows_app_id()
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    app = QApplication(argv if argv is not None else sys.argv)
+    app.setApplicationName(APP_NAME)
+    app.setApplicationDisplayName(APP_TITLE)
+    app.setOrganizationName('Artisha')
+    app.setApplicationVersion(__version__)
+    app.setQuitOnLastWindowClosed(False)
+    app.setStyle('Fusion')
+    app.setFont(font(13.5))
+    icon = QIcon(str(asset_path('app_icon.ico')))
+    if icon.isNull():
+        icon = QIcon(str(asset_path('app_icon.png')))
+    app.setWindowIcon(icon)
+
+    lock = QLockFile(str(data_dir() / 'instance.lock'))
+    lock.setStaleLockTime(30000)
+    if not lock.tryLock(100):
+        box = QMessageBox()
+        box.setWindowTitle(APP_TITLE)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowIcon(icon)
+        box.setText('Зайкотики уже гуляют по рабочему столу.')
+        box.setInformativeText('Поищи панель внизу экрана или значок в системном трее.')
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
+        return 0
+
+    try:
+        controller = ZaykotikiApp(app, lock)
+    except Exception as exc:
+        lock.unlock()
+        try:
+            (data_dir() / 'error.log').write_text(traceback.format_exc(), encoding='utf-8')
+        except Exception:
+            pass
+        box = QMessageBox()
+        box.setWindowTitle(APP_TITLE)
+        box.setIcon(QMessageBox.Icon.Critical)
+        box.setText('Не удалось запустить Зайкотиков.')
+        box.setInformativeText(str(exc))
+        box.exec()
+        return 1
+
+    app.aboutToQuit.connect(controller.cleanup)
+    return int(app.exec())
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

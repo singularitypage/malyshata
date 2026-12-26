@@ -1,0 +1,176 @@
+from __future__ import annotations
+
+import math
+
+import pytest
+from PySide6.QtCore import QPointF
+
+from zaykotiki.world import CARD_H, CARD_W, ROMANTIC_QUOTES, World
+
+
+ICONS = [(240, 300), (360, 300), (480, 300), (600, 300), (240, 420), (360, 420)]
+
+
+def make_world(**kw):
+    data = dict(width=1600, height=900, icon_anchors=ICONS, cat_count=3, rng_seed=112,
+                cursor_chase=False, auto_cards=False)
+    data.update(kw)
+    return World(**data)
+
+
+def run(w: World, seconds: float, cursor=None):
+    cur = cursor or QPointF(800, 450)
+    for _ in range(int(round(seconds * 60))):
+        w.update(1 / 60, cur)
+
+
+def test_required_quote_and_quote_pool():
+    assert ROMANTIC_QUOTES == (
+        'Ты самое лучшее, что я когда-либо в этой жизни встречал',
+        'Я помню, чего ты больше всего хотела',
+        'На тебе любая одежда выглядит прекрасно',
+        'Твой взгляд завораживает',
+        'Нарисованная, но настоящая',
+        'моя любимая дружная семья',
+    )
+    assert len(set(ROMANTIC_QUOTES)) == 6
+
+
+def test_initial_cat_sleeps_on_desktop_icon():
+    w = make_world()
+    assert len(w.cats) == 3
+    c = w.cats[0]
+    assert c.mode == 'sleep' and c.sleep_on_icon is True
+    assert any(abs(c.x - x) < 2 and abs(c.y - y) < 2 for x, y in w.icon_anchors)
+    assert {x.mode for x in w.cats[1:]} <= {'sit', 'walk'}
+
+
+def test_poke_wakes_sleeper_and_runs_away():
+    w = make_world()
+    c = w.cats[0]
+    start = (c.x, c.y)
+    result = w.poke_cat(c, QPointF(c.x + 20, c.y - 10))
+    assert result == 'woke'
+    assert c.mode == 'wake'
+    run(w, 0.45)
+    assert c.mode == 'flee'
+    run(w, 1.6)
+    assert c.mode in ('sit', 'walk')
+    assert math.hypot(c.x - start[0], c.y - start[1]) > 100
+
+
+def test_petting_awake_cat_gives_hearts_not_flee():
+    w = make_world()
+    c = w.cats[1]
+    c.mode = 'sit'; c.next_think = 999.0
+    assert w.poke_cat(c, QPointF(c.x, c.y - 30)) == 'petted'
+    assert c.mode == 'sit'
+    assert c.pet_until > w.t
+    assert any(p.kind == 'heart' for p in w.particles)
+
+
+def test_food_bowl_attracts_and_feeds_cats():
+    w = make_world()
+    bowl = w.place_bowl('food', 800, 640)
+    assert bowl.kind == 'food' and bowl.amount == 1.0
+    assert sum(1 for c in w.cats if c.mode == 'to_food') >= 1
+    run(w, 12.0)
+    assert bowl.amount < 0.8
+    assert len(w.bowls) == 1
+    before = bowl.amount
+    w.refill_bowl(bowl)
+    assert bowl.amount > before
+    assert bowl.amount <= 1.0
+
+
+def test_water_bowl_works_and_more_than_three_old_bowls_removed():
+    w = make_world()
+    for i in range(4):
+        w.place_bowl('water', 500 + i * 100, 620)
+    assert len([b for b in w.bowls if b.kind == 'water']) <= 3
+    b = w.bowls[-1]
+    run(w, 10.0)
+    assert b.amount < 1.0 or b not in w.bowls
+    assert all(0 <= c.x <= w.W and 0 <= c.y <= w.H for c in w.cats)
+
+
+def test_fishing_makes_cats_chase_toy_and_turns_off():
+    w = make_world()
+    cursor = QPointF(900, 380)
+    w.update(1 / 60, cursor)
+    w.set_fishing(True)
+    assert w.fishing
+    assert all(c.mode == 'chase_toy' for c in w.cats)
+    for i in range(180):
+        a = i / 10.0
+        w.update(1 / 60, QPointF(900 + 160 * math.cos(a), 400 + 110 * math.sin(a)))
+    assert all(c.mode == 'chase_toy' for c in w.cats)
+    assert w.fish_catches >= 1
+    w.set_fishing(False)
+    assert not w.fishing
+    assert all(c.mode != 'chase_toy' for c in w.cats)
+
+
+def test_call_cats_gathers_to_cursor_without_crashing():
+    w = make_world()
+    w.update(1 / 60, QPointF(800, 450))
+    n = w.call_cats()
+    assert n == 3
+    assert all(c.mode == 'chase_cursor' and c.chase_kind == 'call' for c in w.cats)
+    run(w, 4.5, QPointF(800, 450))
+    assert any(c.mode == 'sit' for c in w.cats)
+
+
+def test_romantic_card_lifecycle_and_cross_close():
+    w = make_world()
+    assert w.request_card(manual=True) is True
+    assert w.card is not None and w.card.phase == 'fetch'
+    run(w, 25.0)
+    assert w.card is not None and w.card.phase == 'settled'
+    assert w.card.quote_idx == 0
+    r = w.card.rect()
+    assert 0 <= r.left() and r.right() <= w.W and 0 <= r.top() and r.bottom() <= w.H
+    # повторный ручной запрос меняет надпись, не создавая вторую открытку
+    old_quote = w.card.quote_idx
+    assert w.request_card(manual=True) is False
+    assert w.card.quote_idx != old_quote
+    assert w.close_card() is True
+    run(w, 0.5)
+    assert w.card is None
+
+
+def test_auto_card_turns_on_at_scheduled_time():
+    w = make_world(auto_cards=True)
+    w.next_card_at = w.t + 0.05
+    run(w, 0.3)
+    assert w.card is not None
+
+
+def test_natural_sleep_timeout_wakes_cat_without_error():
+    w = make_world()
+    c = w.cats[0]
+    assert c.mode == 'sleep'
+    c.sleep_until = w.t + 0.15
+    run(w, 1.2)
+    assert c.mode != 'sleep'
+    assert c.sleep_on_icon is False
+
+
+def test_cat_count_can_change_from_one_to_six():
+    w = make_world(cat_count=1)
+    w.set_cat_count(6)
+    assert len(w.cats) == 6 and len({c.style.key for c in w.cats}) == 6
+    w.set_cat_count(2)
+    assert len(w.cats) == 2
+
+
+def test_bowl_can_be_found_by_hit_test_and_long_run_is_stable():
+    w = make_world(cat_count=3)
+    b = w.place_bowl('food', 640, 620)
+    assert w.bowl_at(QPointF(b.x, b.y - 18)) is b
+    for i in range(60 * 70):
+        cx = 800 + 260 * math.sin(i / 70.0)
+        cy = 450 + 150 * math.cos(i / 53.0)
+        w.update(1 / 60, QPointF(cx, cy))
+    assert all(0 <= c.x <= w.W and 0 <= c.y <= w.H for c in w.cats)
+    assert all(0 <= p.x <= w.W + 80 for p in w.particles)
