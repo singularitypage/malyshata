@@ -200,8 +200,32 @@ def test_gift_text_is_warm_and_complete():
     assert GIFT_TITLE == 'Подарочек от Артура'
     for part in ('Дорогая Татьяна и моя любимая семья.', 'Хочу поздравить вас от всей души',
                  'наступающим новым годом', 'я очень сильно их люблю и мне дико их не хватает',
-                 'Сашку (ее младшую сестру), Мишу (их отчима) и маму.'):
+                 'Сашку (ее младшую сестру), Мишу (их отчима) и маму.',
+                 'Я вас очень-очень сильно люблю!'):
         assert part in GIFT_TEXT
+
+
+def test_gift_closing_links_and_year_present():
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLabel
+    from malyshata.gift_dialog import (GIFT_ACCOUNT_EMAIL, GIFT_CABINET_URL, GIFT_CLOSING, GIFT_PLAN_UNTIL,
+                                       GIFT_PC_URL, GIFT_SITE_URL, GIFT_TEXT, GiftDialog)
+    assert 'Я вас очень-очень сильно люблю!' in GIFT_TEXT
+    assert GIFT_PC_URL.startswith('https://github.com/singularitypage/ArtishaConnect-Desktop/releases/download/')
+    assert GIFT_PC_URL.endswith('ArtishaConnect-Setup-1.3.1-beta.exe')
+    assert GIFT_SITE_URL == 'https://artishavpn.hopto.org/'
+    assert GIFT_CABINET_URL.endswith('/cabinet')
+    assert GIFT_ACCOUNT_EMAIL == 'tatyana.gift.artisha@gmail.com'
+    assert GIFT_PLAN_UNTIL == '26 декабря 2027 года'
+    dlg = GiftDialog()
+    texts = [w.text() for w in dlg.findChildren(QLabel)]
+    links = [w for w in dlg.findChildren(QLabel) if GIFT_PC_URL in w.text()]
+    assert links and 'Скачать Artisha Connect для ПК' in links[0].text()
+    assert links[0].openExternalLinks()
+    assert links[0].textInteractionFlags() & Qt.TextInteractionFlag.LinksAccessibleByMouse
+    assert any(GIFT_CLOSING in t for t in texts)
+    assert any(GIFT_ACCOUNT_EMAIL in t for t in texts)
+    dlg.close()
 
 
 def test_dock_has_new_buttons_and_keeps_music_active_separately():
