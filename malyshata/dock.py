@@ -11,9 +11,9 @@ from .config import asset_path
 from .theme import INK, INK_SOFT, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
 
-OUTER_W = 945
+OUTER_W = 980
 OUTER_H = 124
-PANEL_RECT = QRectF(18, 8, 909, 102)
+PANEL_RECT = QRectF(18, 8, 944, 102)
 
 
 def _pen(color, width: float):
@@ -185,15 +185,21 @@ class DockWindow(QWidget):
         b_gear.move(820, 42)
         b_gear.clicked.connect(self._on_button)
         self.buttons['settings'] = b_gear
+        b_restore = DockButton('restore', 'Вернуть значки на место', 'restore',
+                               'Вернуть значки рабочего стола на родные места',
+                               accent='#e7b06a', compact=True, parent=self)
+        b_restore.move(852, 42)
+        b_restore.clicked.connect(self._on_button)
+        self.buttons['restore'] = b_restore
         b_hide = DockButton('hide', 'Спрятать панель', 'hide', 'Спрятать панель в трей (котики останутся на столе)',
                             accent='#e7bb69', compact=True, parent=self)
-        b_hide.move(852, 42)
+        b_hide.move(884, 42)
         b_hide.clicked.connect(self._on_button)
         self.buttons['hide'] = b_hide
         b_leave = DockButton('quit', 'Отпустить гулять', 'leave',
                              'Отпустить малышат погулять (закрыть приложение)',
                              accent='#e7bb69', compact=True, parent=self)
-        b_leave.move(884, 42)
+        b_leave.move(916, 42)
         b_leave.clicked.connect(self._on_button)
         self.buttons['quit'] = b_leave
         self.set_active_key(None)

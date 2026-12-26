@@ -18,6 +18,7 @@ from .icon_bridge import DesktopIconBridge
 from .moments import MOMENTS
 from .dock import DockWindow
 from .music import MusicPlayer
+from .sounds import CatSounds
 from .overlay import Overlay
 from .settings_dialog import SettingsDialog
 from .theme import font
@@ -97,6 +98,11 @@ class MalyshataApp:
             self.settings['music_on'] = False
         self.dock.set_music_active(self.music.is_playing())
 
+        self.sounds = CatSounds(asset_path('sounds'))
+        self.sounds.set_enabled(bool(self.settings.get('sounds_on', True)))
+        self.sounds.preload()
+        self.world.sound_hook = self._play_cat_sound
+
         self._build_tray()
         self.overlay.show()
         self.dock.show()
@@ -163,6 +169,10 @@ class MalyshataApp:
         self.act_music.setCheckable(True)
         self.act_music.triggered.connect(lambda: self._toggle_music())
         self.tray_menu.addAction(self.act_music)
+        self.act_sounds = QAction('Звуки малышат', self.tray_menu)
+        self.act_sounds.setCheckable(True)
+        self.act_sounds.triggered.connect(lambda: self._toggle_sounds())
+        self.tray_menu.addAction(self.act_sounds)
         self.act_call = QAction('Позвать котиков', self.tray_menu)
         self.act_call.triggered.connect(lambda: self._tray_action('call'))
         self.tray_menu.addAction(self.act_call)
@@ -208,6 +218,8 @@ class MalyshataApp:
         self.act_rod.setChecked(bool(self.world.fishing))
         if hasattr(self, 'act_music'):
             self.act_music.setChecked(self.music.is_playing())
+        if hasattr(self, 'act_sounds'):
+            self.act_sounds.setChecked(bool(self.settings.get('sounds_on', True)))
 
     def _on_mode_changed(self, mode) -> None:
         self.dock.set_active_key(mode)
@@ -307,6 +319,9 @@ class MalyshataApp:
             if not started and self.world.card is not None and self.world.card.phase not in ('settled',):
                 self.world.show_toast("Открытка уже в пути — котик старается! ♥", 2.5)
             return
+        if key == 'restore':
+            self.restore_desktop_icons()
+            return
         if key == 'settings':
             self.open_settings()
             return
@@ -325,6 +340,21 @@ class MalyshataApp:
         if key == 'quit':
             self.quit()
             return
+
+    def _play_cat_sound(self, name: str) -> None:
+        try:
+            self.sounds.play(name)
+        except Exception:
+            pass
+
+    def _toggle_sounds(self) -> None:
+        now = not bool(self.settings.get('sounds_on', True))
+        self.settings['sounds_on'] = now
+        save_settings(self.settings)
+        self.sounds.set_enabled(now)
+        if hasattr(self, 'act_sounds'):
+            self.act_sounds.setChecked(now)
+        self.world.show_toast('Звуки малышат включены ♥' if now else 'Звуки малышат выключены', 2.2)
 
     def _toggle_music(self) -> None:
         if self.music.is_playing():
@@ -516,6 +546,9 @@ class MalyshataApp:
         self.settings['icon_curiosity'] = curiosity
         self.settings['icon_mischief'] = mischief
         self.world.configure_icon_behavior(curiosity, mischief)
+        sounds_on = bool(vals.get('sounds_on', self.settings.get('sounds_on', True)))
+        self.settings['sounds_on'] = sounds_on
+        self.sounds.set_enabled(sounds_on)
         try:
             if bool(vals['autostart']) != is_autostart_enabled():
                 set_autostart(bool(vals['autostart']))
@@ -551,6 +584,10 @@ class MalyshataApp:
             pass
         try:
             self.music.close()
+        except Exception:
+            pass
+        try:
+            self.sounds.close()
         except Exception:
             pass
         try:

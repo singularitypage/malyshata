@@ -60,6 +60,7 @@ class Cat:
     toy_cd: float = -99.0
     next_dust: float = 0.0
     next_joy_heart: float = 0.0
+    step_phase: int = -1
     walk_speed: float = 66.0
     alert_until: float = 0.0
     last_say: float = -99.0
@@ -182,8 +183,10 @@ class World:
         self.initial_population = _clamp(int(cat_count), 1, len(STYLES))
         self._setup_cats(self.initial_population)
         self.next_curiosity_at = 8.0
-        self.next_icon_drag_at = (self.rng.uniform(65.0, 105.0) if self.icon_mischief > 0 else 1e12)
+        self.next_icon_drag_at = (self.rng.uniform(30.0, 55.0) if self.icon_mischief > 0 else 1e12)
         self.next_praise_at = self.rng.uniform(4.0, 7.5)
+        self.next_meow_at = 14.0
+        self.sound_hook = None
 
     # ------------------------------------------------------------------ bounds
     @property
@@ -346,6 +349,25 @@ class World:
         self.add_particle("text", cat.x, cat.y - y_off * cat.scale, vx=self.rng.uniform(-5, 5),
                          vy=-20, life=1.15, size=17, text=text, color="#5a3a50")
 
+    def _sound(self, name: str) -> None:
+        hook = getattr(self, 'sound_hook', None)
+        if hook is None:
+            return
+        try:
+            hook(name)
+        except Exception:
+            pass
+
+    def _meow_tick(self) -> None:
+        if self.t < self.next_meow_at:
+            return
+        self.next_meow_at = self.t + 29.0
+        if self.card is not None:
+            return
+        cats = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until and self.t >= c.groom_until]
+        if cats:
+            self._sound('meow')
+
     def _dust(self, cat: Cat) -> None:
         self._puff(cat.x - cat.facing * 35 * cat.scale, cat.y - 2, 2, "#e7d6da")
         cat.next_dust = self.t + 0.075
@@ -377,6 +399,7 @@ class World:
         self._autoplay_tick()
         self._auto_card_tick()
         self._praise_tick()
+        self._meow_tick()
         self._icon_curiosity_tick()
         self._icon_mischief_tick()
 
@@ -410,6 +433,7 @@ class World:
         cat.next_think = 0.0
         cat.phase = 0.0
         self._puff(cat.x, cat.y - 5, 3, "#fff6ef")
+        self._sound('purr')
 
     def _gentle_wake(self, cat: Cat) -> None:
         """Сон закончился сам: котик просыпается, а если спал на значке — спрыгивает и идёт гулять."""
@@ -507,7 +531,7 @@ class World:
 
     def _mischief_delay(self) -> float:
         v = max(1, min(100, self.icon_mischief))
-        return self.rng.uniform(0.8, 1.3) * 1200.0 / v
+        return self.rng.uniform(0.8, 1.3) * 600.0 / v
 
     def _icon_candidates(self, cat: Cat, *, for_drag: bool = False) -> list[int]:
         out: list[int] = []
@@ -624,6 +648,7 @@ class World:
         cat.walk_speed = 50.0
         self._set_icon_anchor(idx, self._cat_mouth_x(cat), self._cat_mouth_y(cat), notify=True)
         self._say(cat, 'м-м!', 120.0)
+        self._sound('purr')
 
     @staticmethod
     def _cat_mouth_x(cat: Cat) -> float:
@@ -677,7 +702,7 @@ class World:
             cat.carrying_icon = None
         self._last_curious_icon = -1
         self.next_curiosity_at = self.t + 3.0
-        self.next_icon_drag_at = (self.t + self.rng.uniform(60.0, 95.0) if self.icon_mischief > 0 else 1e12)
+        self.next_icon_drag_at = (self.t + self.rng.uniform(30.0, 50.0) if self.icon_mischief > 0 else 1e12)
 
     def _icon_curiosity_tick(self) -> None:
         if self.t < self.next_curiosity_at:
@@ -830,6 +855,14 @@ class World:
         min_y = 90.0 if (mode == 'sleep' or (mode == 'walk' and cat.pending == 'sleep') or mode == 'wake') else self.min_y
         cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
         cat.y = _clamp(cat.y, min_y, self.max_y)
+        if cat.mode in ('walk', 'to_food', 'to_water', 'chase_cursor', 'chase_toy', 'flee',
+                        'drag_icon', 'fetch_card', 'pull_card', 'joy'):
+            bucket = int(cat.phase / math.pi)
+            if bucket != cat.step_phase:
+                cat.step_phase = bucket
+                self._sound('step')
+        elif cat.step_phase != -1:
+            cat.step_phase = -1
 
     def _step_towards(self, cat: Cat, tx: float, ty: float, speed: float, dt: float) -> float:
         dx, dy = tx - cat.x, ty - cat.y
@@ -993,6 +1026,7 @@ class World:
         cat.next_joy_heart = 0.0
         self._burst_hearts(cat.x, cat.y - 92.0 * cat.scale, 5)
         self._say(cat, self.rng.choice(JOY_LINES), 128.0)
+        self._sound('meow')
 
     def _update_joy(self, cat: Cat, dt: float) -> None:
         period = 0.64
@@ -1310,6 +1344,7 @@ class World:
             self.add_particle('bubble', cat.x + 28 * cat.scale, cat.y - 138 * cat.scale, vy=-14,
                               life=0.62, text='!', size=30, color='#4b3346')
             self._burst_sparkles(cat.x, cat.y - 55 * cat.scale, 4)
+            self._sound('meow')
             return 'woke'
         if cat.mode in ('wake', 'flee'):
             self._burst_hearts(cat.x, cat.y - 80 * cat.scale, 2)
@@ -1324,6 +1359,7 @@ class World:
         if self.rng.random() < 0.82:
             lines = tuple(TANYA_PRAISE) + tuple(PET_SOUNDS)
             self._say(cat, self.rng.choice(lines), 132.0)
+        self._sound('purr')
         return 'petted'
 
     def call_cats(self) -> int:
@@ -1338,6 +1374,7 @@ class World:
             count += 1
         if count:
             self._say(self.cats[0], self.rng.choice(tuple(CALL_LINES) + tuple(TANYA_PRAISE)), 126.0)
+            self._sound('meow')
         return count
 
     def set_fishing(self, active: bool) -> None:

@@ -145,8 +145,11 @@ def test_settings_sliders_and_no_custom_photo_ui():
     dlg.count_row.slider.setValue(5)
     dlg.curiosity_row.slider.setValue(80)
     dlg.mischief_row.slider.setValue(0)
+    assert dlg.chk_sounds.isChecked() is True
+    dlg.chk_sounds.setChecked(False)
     vals = dlg.result_values()
     assert vals['cat_count'] == 5 and vals['icon_curiosity'] == 80 and vals['icon_mischief'] == 0
+    assert vals['sounds_on'] is False
     assert 'photo_changed' not in vals
     dlg.close()
 
@@ -232,7 +235,7 @@ def test_gift_closing_links_and_year_present():
 def test_dock_has_new_buttons_and_keeps_music_active_separately():
     from malyshata.dock import DockWindow
     dlg = DockWindow()
-    assert {'treats', 'music', 'gift', 'quit'}.issubset(dlg.buttons)
+    assert {'treats', 'music', 'gift', 'quit', 'restore'}.issubset(dlg.buttons)
     assert dlg.buttons['treats'].geometry().x() == dlg.buttons['food'].geometry().x() + 65
     dlg.set_active_key('treats')
     dlg.set_music_active(True)
@@ -240,6 +243,36 @@ def test_dock_has_new_buttons_and_keeps_music_active_separately():
     dlg.set_active_key(None)
     assert dlg.buttons['music'].active, 'музыка не должна выключаться при смене инструмента'
     dlg.close()
+
+
+def test_sound_events_fire_for_pet_wake_and_steps():
+    w = make_world(cat_count=1, rng_seed=5)
+    c = w.cats[0]
+    seen = []
+    w.sound_hook = seen.append
+    c.mode = 'sleep'; c.sleep_until = 0
+    w.poke_cat(c)
+    assert 'meow' in seen
+    c.mode = 'sit'; c.next_think = 999.0; c.hop_offset = 0.0
+    seen.clear()
+    w.poke_cat(c)
+    assert 'purr' in seen
+    seen.clear()
+    c.mode = 'walk'; c.target_x = c.x + 240; c.target_y = c.y; c.state_t = 0; c.state_dur = 0
+    c.walk_speed = 80.0; c.pending = ''; c.pet_until = -1.0; c.next_think = 999.0
+    run(w, 2.0)
+    assert seen.count('step') >= 1, seen
+
+
+def test_sounds_assets_and_player_are_present_and_can_be_muted():
+    from malyshata.config import asset_path
+    from malyshata.sounds import CatSounds
+    for name in ('purr.mp3', 'meow.mp3', 'step_paw.wav'):
+        assert asset_path('sounds/' + name).is_file()
+    sounds = CatSounds(asset_path('sounds'))
+    sounds.set_enabled(False)
+    assert sounds.play('purr') is False
+    sounds.close()
 
 
 def test_music_asset_and_installer_files_are_present():
@@ -262,3 +295,30 @@ def test_treats_ui_icon_draws_picture():
     p.end()
     painted = sum(1 for y in range(80) for x in range(80) if im.pixelColor(x, y).alpha() > 0)
     assert painted > 600, 'на кнопке «Вкусняшки» должна быть нарисована картинка'
+
+
+def test_long_speech_bubble_dirty_rect_covers_full_caption_after_disappearing():
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QImage, QPainter
+    from malyshata.effects_art import paint_particles, particle_bounds
+    from malyshata.world import Particle
+    part = Particle(kind='text', x=550.0, y=150.0, life=0.8, max_life=1.0, size=17.0,
+                    text='Таня, ты сияешь ярче звёзд!', color='#5a3a50')
+    w = SimpleNamespace(t=0.41, particles=[part])
+    im = QImage(1100, 300, QImage.Format.Format_ARGB32_Premultiplied)
+    im.fill(0)
+    p = QPainter(im)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+    paint_particles(p, w)
+    p.end()
+    xs, ys = [], []
+    for y in range(im.height()):
+        for x in range(im.width()):
+            if im.pixelColor(x, y).alpha() > 0:
+                xs.append(x); ys.append(y)
+    painted = QRectF(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+    bounds = particle_bounds(part)
+    assert bounds.contains(painted), (bounds, painted)
+    # Старый фиксированный прямоугольник 176×104 обрезал такие длинные фразы.
+    assert painted.width() > 176.0

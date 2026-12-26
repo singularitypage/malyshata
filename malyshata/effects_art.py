@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetricsF, QPainter, QPainterPath, QPen, QTransform
 
 from .theme import BLUSH, INK, draw_heart, draw_sparkle, font, handwritten
 
@@ -21,6 +21,32 @@ def _alpha_ratio(p) -> float:
     fade = min(1.0, left * 2.2)
     return max(0.0, min(1.0, appear * fade))
 
+
+def particle_bounds(part) -> QRectF:
+    """Честный прямоугольник частицы для перерисовки — с учётом всей надписи и наклона."""
+    kind = part.kind
+    if kind == 'text':
+        f = handwritten(max(14.0, part.size))
+        fm = QFontMetricsF(f)
+        text = part.text or '...'
+        w = fm.horizontalAdvance(text) + 23.0
+        h = fm.height() + 8.0
+        # Тень, хвостик, перо и запас под сглаживание — с обеих сторон.
+        local = QRectF(-w / 2.0 - 4.0, -h / 2.0 - 4.0, w + 10.0, h + 18.0)
+        bounds = QRectF()
+        # При рисовании облачко покачивается примерно на ±1.8°.
+        for angle in (-1.8, 1.8):
+            t = QTransform()
+            t.rotate(angle)
+            bounds = bounds.united(t.mapRect(local))
+        return bounds.translated(part.x, part.y).adjusted(-2.0, -2.0, 2.0, 2.0)
+    if kind == 'bubble':
+        # Кружок с хвостиком и наклоном до 6° — на всякий случай по описанной окружности.
+        r = part.size * 0.68
+        half = r * 1.82 + 4.0
+        return QRectF(part.x - half, part.y - half, half * 2.0, half * 2.0)
+    half = max(24.0, part.size * 1.7 + 5.0)
+    return QRectF(part.x - half, part.y - half, half * 2.0, half * 2.0)
 
 def paint_particles(p: QPainter, world) -> None:
     for part in world.particles:

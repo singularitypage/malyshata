@@ -239,6 +239,10 @@ class SettingsDialog(QDialog):
         self.chk_chase.setChecked(bool(self._settings.get('cursor_chase', True)))
         self.chk_chase.setToolTip('Если двигать мышкой, один из котиков иногда начинает охоту')
         chv.addWidget(self.chk_chase)
+        self.chk_sounds = LozengeCheckBox('Звуки: мурлыканье, мяу и лапки', character)
+        self.chk_sounds.setChecked(bool(self._settings.get('sounds_on', True)))
+        self.chk_sounds.setToolTip('Звуки малышат: мурлыканье, мяу и мягкое топанье лапками')
+        chv.addWidget(self.chk_sounds)
         self.chk_cards = LozengeCheckBox('Приносить романтические открытки', character)
         self.chk_cards.setChecked(bool(self._settings.get('auto_cards', True)))
         self.chk_cards.setToolTip('Иногда котик приносит открытку с тёплыми словами')
@@ -323,6 +327,7 @@ class SettingsDialog(QDialog):
             'autostart': self.chk_autostart.isChecked(),
             'icon_curiosity': self.curiosity_row.value(),
             'icon_mischief': self.mischief_row.value(),
+            'sounds_on': self.chk_sounds.isChecked(),
         }
 
 

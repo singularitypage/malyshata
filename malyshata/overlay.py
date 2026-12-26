@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QWidget
 from .bowl_art import paint_bowl, paint_bowl_hint
 from .card_art import card_contains, close_button_hit, paint_card
 from .pixel_art import _ART as PIXEL_ART, draw_pixel_cat, paint_pixel_zzz
-from .effects_art import paint_particles, paint_toast
+from .effects_art import particle_bounds, paint_particles, paint_toast
 from .fishing_art import paint_fishing
 from .theme import INK, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
@@ -177,11 +177,7 @@ class Overlay(QWidget):
         for bowl in w.bowls:
             add(QRectF(bowl.x - 70, bowl.y - 76, 140, 106))
         for part in w.particles:
-            if part.kind in ('text', 'bubble'):
-                add(QRectF(part.x - 88, part.y - 52, 176, 104))
-            else:
-                half = max(24.0, part.size * 1.7 + 5.0)
-                add(QRectF(part.x - half, part.y - half, half * 2, half * 2))
+            add(particle_bounds(part))
         card = w.card
         if card is not None and card.phase != 'fetch':
             add(card.rect().adjusted(-48, -48, 48, 48))
