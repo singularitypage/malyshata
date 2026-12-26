@@ -1,5 +1,5 @@
-from zaykotiki.card_art import prepare_photo_cover
-from zaykotiki.moments import MOMENTS, ROMANTIC_QUOTES
+from malyshata.card_art import prepare_photo_cover
+from malyshata.moments import MOMENTS, ROMANTIC_QUOTES
 
 
 def test_six_moments_map_exactly_to_six_photos():

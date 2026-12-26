@@ -240,7 +240,7 @@ def _paint_caption(p: QPainter, quote: str) -> None:
         baseline = top + fm.ascent() + i * line_h
         p.drawText(QPointF((CARD_DESIGN_W - tw) / 2.0 + 3.0, baseline), line)
     # подпись
-    sign = "твои зайкотики"
+    sign = "твои малышата"
     sf = handwritten(15.5)
     sfm = QFontMetricsF(sf)
     sw = sfm.horizontalAdvance(sign)

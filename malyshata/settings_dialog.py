@@ -107,7 +107,7 @@ class SettingsDialog(QDialog):
         self._preview_path = photo_path_for(settings)
         self.photo_changed = False
         self.new_photo_source: str | None = None  # None = сбросить на встроенный портрет
-        self.setWindowTitle('Настройки Зайкотиков')
+        self.setWindowTitle('Настройки Малышат')
         self.setWindowIcon(QIcon(str(asset_path('app_icon.ico'))))
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setModal(True)
@@ -152,7 +152,7 @@ class SettingsDialog(QDialog):
         head.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignTop)
         titles = QVBoxLayout()
         titles.setSpacing(1)
-        t = self._label('Настройки Зайкотиков', size=27, weight=QFont.Weight.Bold, wrap=False)
+        t = self._label('Настройки Малышат', size=27, weight=QFont.Weight.Bold, wrap=False)
         t.setObjectName('Title')
         titles.addWidget(t)
         titles.addWidget(self._label('Маленькие радости для рабочего стола — по-твоему вкусу', muted=True, size=14, wrap=False))
@@ -218,7 +218,7 @@ class SettingsDialog(QDialog):
         self.chk_cards.setChecked(bool(self._settings.get('auto_cards', True)))
         self.chk_cards.setToolTip('Раз в несколько минут котики сами принесут открытку с тёплыми словами.')
         cc.addWidget(self.chk_cards)
-        self.chk_autostart = QCheckBox('Запускать Зайкотиков вместе с Windows', cat_card)
+        self.chk_autostart = QCheckBox('Запускать Малышат вместе с Windows', cat_card)
         self.chk_autostart.setChecked(is_autostart_enabled())
         self.chk_autostart.setToolTip('Добавит ярлык в автозагрузку текущего пользователя. Изменение применится после «Сохранить».')
         cc.addWidget(self.chk_autostart)

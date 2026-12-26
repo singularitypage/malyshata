@@ -5,7 +5,7 @@ import math
 import pytest
 from PySide6.QtCore import QPointF
 
-from zaykotiki.world import CARD_H, CARD_W, ROMANTIC_QUOTES, World
+from malyshata.world import CARD_H, CARD_W, ROMANTIC_QUOTES, World
 
 
 ICONS = [(240, 300), (360, 300), (480, 300), (600, 300), (240, 420), (360, 420)]

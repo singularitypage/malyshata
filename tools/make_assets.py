@@ -18,9 +18,9 @@ from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainter, QPa
                            QRadialGradient)
 from PySide6.QtWidgets import QApplication
 
-from zaykotiki.cat_art import paint_cat_head_icon
-from zaykotiki.cat_style import style_for_slot
-from zaykotiki.theme import draw_heart, draw_sparkle
+from malyshata.cat_art import paint_cat_head_icon
+from malyshata.cat_style import style_for_slot
+from malyshata.theme import draw_heart, draw_sparkle
 
 
 def _pen(color, width):
@@ -586,8 +586,8 @@ def make_portrait(path: str) -> None:
 
 def make_app_icon(path_png: str, path_ico: str) -> None:
     from types import SimpleNamespace
-    from zaykotiki.pixel_art import pixel_cat_pixmap, paint_pixel_heart
-    from zaykotiki.cat_style import STYLES
+    from malyshata.pixel_art import pixel_cat_pixmap, paint_pixel_heart
+    from malyshata.cat_style import STYLES
 
     size = 512
     img = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
@@ -632,7 +632,7 @@ def make_app_icon(path_png: str, path_ico: str) -> None:
 
 def main() -> None:
     app = QApplication(sys.argv)
-    assets = os.path.join(ROOT, 'zaykotiki', 'assets')
+    assets = os.path.join(ROOT, 'malyshata', 'assets')
     os.makedirs(assets, exist_ok=True)
     make_portrait(os.path.join(assets, 'default_photo.png'))
     make_app_icon(os.path.join(assets, 'app_icon.png'), os.path.join(assets, 'app_icon.ico'))

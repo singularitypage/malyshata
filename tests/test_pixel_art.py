@@ -6,9 +6,9 @@ from types import SimpleNamespace
 from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication
 
-from zaykotiki.cat_style import style_for_slot
-from zaykotiki.config import asset_path, default_photo_path
-from zaykotiki.pixel_art import (_PAL_BYTES, BLUSH, DEEP, INK, PINK, SHADE, SPRITE_H, SPRITE_W,
+from malyshata.cat_style import style_for_slot
+from malyshata.config import asset_path, default_photo_path
+from malyshata.pixel_art import (_PAL_BYTES, BLUSH, DEEP, INK, PINK, SHADE, SPRITE_H, SPRITE_W,
                                  WHITE, PixelCatArt)
 
 

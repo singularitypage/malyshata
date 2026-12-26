@@ -1,4 +1,4 @@
-"""Нижняя панель управления зайкотиками: тёплая пилюля с кнопками-иконками."""
+"""Нижняя панель управления малышатами: тёплая пилюля с кнопками-иконками."""
 from __future__ import annotations
 
 import os
@@ -131,7 +131,7 @@ class DockWindow(QWidget):
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.setWindowTitle('Зайкотики — панель управления')
+        self.setWindowTitle('Малышата — панель управления')
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool |
                             Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.NoDropShadowWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
@@ -209,7 +209,7 @@ class DockWindow(QWidget):
         tf.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.45)
         p.setFont(tf)
         p.setPen(QColor('#4b3346'))
-        p.drawText(QPointF(92, 57), 'ЗАЙКОТИКИ')
+        p.drawText(QPointF(92, 57), 'МАЛЫШАТА')
         p.setFont(font(10.8, QFont.Weight.Medium))
         p.setPen(QColor('#a07e92'))
         p.drawText(QPointF(93, 76), 'малышата · Artisha')

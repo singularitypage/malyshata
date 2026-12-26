@@ -6,12 +6,12 @@ ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.inser
 from PySide6.QtCore import QPointF, QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QFont
 from PySide6.QtWidgets import QApplication
-from zaykotiki.world import World
-from zaykotiki.overlay import Overlay
-from zaykotiki.card_art import prepare_photo_cover
-from zaykotiki.dock import DockWindow, OUTER_W, OUTER_H
-from zaykotiki.theme import font
-from zaykotiki.config import default_photo_path
+from malyshata.world import World
+from malyshata.overlay import Overlay
+from malyshata.card_art import prepare_photo_cover
+from malyshata.dock import DockWindow, OUTER_W, OUTER_H
+from malyshata.theme import font
+from malyshata.config import default_photo_path
 
 app=QApplication([])
 W,H=1600,900

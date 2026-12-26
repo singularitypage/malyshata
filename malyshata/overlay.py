@@ -58,7 +58,7 @@ class Overlay(QWidget):
             self.photo_cover = photo_cover
             self.photo_covers = None
         self.origin = QPoint(origin)
-        self.setWindowTitle('Зайкотики')
+        self.setWindowTitle('Малышата')
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)

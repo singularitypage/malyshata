@@ -6,9 +6,9 @@ from types import SimpleNamespace
 from PySide6.QtCore import Qt, QRectF
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication
-from zaykotiki.card_art import CARD_DESIGN_W, CARD_DESIGN_H, paint_card, prepare_photo_cover
-from zaykotiki.moments import MOMENTS
-from zaykotiki.theme import font, handwritten, draw_heart, draw_sparkle
+from malyshata.card_art import CARD_DESIGN_W, CARD_DESIGN_H, paint_card, prepare_photo_cover
+from malyshata.moments import MOMENTS
+from malyshata.theme import font, handwritten, draw_heart, draw_sparkle
 from PySide6.QtCore import QPointF
 
 app=QApplication([])
@@ -35,5 +35,5 @@ for i,moment in enumerate(MOMENTS):
     p.setBrush(QColor('#ff96ad')); p.setPen(Qt.PenStyle.NoPen); p.drawRoundedRect(QRectF(x+16,y+425,58,34),15,15)
     p.setPen(QColor('#fffef9')); p.setFont(font(17, weight=700)); p.drawText(QRectF(x+16,y+425,58,34),Qt.AlignmentFlag.AlignCenter,num)
 
-p.setFont(font(17)); p.setPen(QColor('#9a7e8b')); p.drawText(QPointF(72,H-40),'Зайкотики · моменты от Artisha · 6 из 6')
+p.setFont(font(17)); p.setPen(QColor('#9a7e8b')); p.drawText(QPointF(72,H-40),'Малышата · моменты от Artisha · 6 из 6')
 p.end(); paper.save(os.path.join(ROOT,'screenshots','moments_cards.png')); print('saved moments_cards.png')

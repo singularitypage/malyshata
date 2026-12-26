@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class CatStyle:
-    """Белый пухлый зайкотик с розовыми ушками — строго по референсу."""
+    """Белый пухлый малыш с розовыми ушками — строго по референсу."""
     key: str
     name: str
     base: str = "#fffef9"

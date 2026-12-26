@@ -1,4 +1,4 @@
-"""Проверка и установка обновлений «Зайкотиков» через GitHub Releases."""
+"""Проверка и установка обновлений «Малышат» через GitHub Releases."""
 from __future__ import annotations
 
 import base64
@@ -27,10 +27,10 @@ from .settings_dialog import STYLE
 from .theme import font
 
 GITHUB_OWNER = 'singularitypage'
-GITHUB_REPO = 'zaykotiki'
+GITHUB_REPO = 'malyshata'
 RELEASES_URL = f'https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases'
 DEFAULT_API_URL = f'https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest'
-RELEASE_ASSET_RE = re.compile(r'^Zaykotiki-.*-win64\.zip$')
+RELEASE_ASSET_RE = re.compile(r'^Malyshata-.*-win64\.zip$')
 
 
 class UpdateError(Exception):
@@ -38,7 +38,8 @@ class UpdateError(Exception):
 
 
 def api_url() -> str:
-    return os.environ.get('ZAYKOTIKI_UPDATE_API', DEFAULT_API_URL)
+    return (os.environ.get('MALYSHATA_UPDATE_API') or os.environ.get('ZAYKOTIKI_UPDATE_API')
+            or DEFAULT_API_URL)
 
 
 def version_key(value: str) -> tuple[int, ...]:
@@ -111,7 +112,7 @@ def parse_release(data: dict) -> ReleaseInfo:
 
 def _request(url: str, timeout: float = 20.0, stream: bool = False):
     req = urllib.request.Request(url, headers={
-        'User-Agent': f'Zaykotiki-Updater/{__version__}',
+        'User-Agent': f'Malyshata-Updater/{__version__}',
         'Accept': 'application/vnd.github+json, application/octet-stream',
     })
     return urllib.request.urlopen(req, timeout=timeout)
@@ -198,9 +199,9 @@ def extract_zip_safely(zip_path: Path, extract_dir: Path) -> Path:
             zf.extractall(extract_dir)
     except zipfile.BadZipFile as exc:
         raise UpdateError('Архив обновления повреждён.') from exc
-    candidates = sorted(extract_dir.rglob('Zaykotiki.exe'), key=lambda p: len(p.parts))
+    candidates = sorted(extract_dir.rglob('Malyshata.exe'), key=lambda p: len(p.parts))
     if not candidates:
-        raise UpdateError('В архиве не найден Zaykotiki.exe.')
+        raise UpdateError('В архиве не найден Malyshata.exe.')
     return candidates[0].parent
 
 
@@ -226,7 +227,7 @@ def build_installer_script(pid: int, source_dir: Path, target_dir: Path) -> str:
         f"$waitPid = {int(pid)}",
         f"$src = {src}",
         f"$dst = {dst}",
-        "$log = Join-Path $env:TEMP 'Zaykotiki-update.log'",
+        "$log = Join-Path $env:TEMP 'Malyshata-update.log'",
         "try {",
         "  \"[$(Get-Date -Format o)] update start\" | Out-File -LiteralPath $log -Append -Encoding utf8",
         "  for ($i = 0; $i -lt 360; $i++) { if (-not (Get-Process -Id $waitPid -ErrorAction SilentlyContinue)) { break }; Start-Sleep -Milliseconds 250 }",
@@ -234,7 +235,7 @@ def build_installer_script(pid: int, source_dir: Path, target_dir: Path) -> str:
         "  & robocopy $src $dst /E /IS /IT /R:6 /W:1 /NFL /NDL /NJH /NJS /NP | Out-File -LiteralPath $log -Append -Encoding utf8",
         "  $rc = $LASTEXITCODE",
         "  \"robocopy rc=$rc\" | Out-File -LiteralPath $log -Append -Encoding utf8",
-        "  $exe = Join-Path $dst 'Zaykotiki.exe'",
+        "  $exe = Join-Path $dst 'Malyshata.exe'",
         "  if (Test-Path -LiteralPath $exe) {",
         "    $psi = New-Object System.Diagnostics.ProcessStartInfo",
         "    $psi.FileName = $exe",
@@ -254,8 +255,8 @@ def launch_installer(source_dir: Path, target_dir: Path, pid: int) -> bool:
     if os.name != 'nt':
         raise UpdateError('Автоустановка поддерживается только в Windows.')
     source_dir = Path(source_dir)
-    if not (source_dir / 'Zaykotiki.exe').is_file():
-        raise UpdateError('В подготовленном обновлении нет Zaykotiki.exe.')
+    if not (source_dir / 'Malyshata.exe').is_file():
+        raise UpdateError('В подготовленном обновлении нет Malyshata.exe.')
     script = build_installer_script(pid, source_dir, target_dir)
     encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
     ps = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32' / 'WindowsPowerShell' / 'v1.0' / 'powershell.exe'
@@ -322,7 +323,7 @@ class UpdateDialog(QDialog):
         self._check_thread = None
         self._download_thread = None
         self._source_dir = ''
-        self.setWindowTitle('Обновление Зайкотиков')
+        self.setWindowTitle('Обновление Малышат')
         self.setWindowIcon(QIcon(str(asset_path('app_icon.ico'))))
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setModal(True)
@@ -439,7 +440,7 @@ class UpdateDialog(QDialog):
         self._info = info
         self._state = 'available'
         self.status.setText(f'Доступна новая версия {info.version}  ·  у вас {self.current_version}')
-        body = info.notes.strip() or 'Новая версия Зайкотиков уже ждёт!'
+        body = info.notes.strip() or 'Новая версия Малышат уже ждёт!'
         body += f"\n\n[Открыть релиз на GitHub]({info.html_url})"
         self.notes.setMarkdown(body)
         self.notes.show()
@@ -457,7 +458,7 @@ class UpdateDialog(QDialog):
         self.status.setText('Скачиваем обновление…')
         self.hint.setText('Не закрывай окно: после загрузки приложение само перезапустится и установит обновление.')
         self._show_progress('percent', 0)
-        root = Path(tempfile.gettempdir()) / f'ZaykotikiUpdate-{self._info.version}'
+        root = Path(tempfile.gettempdir()) / f'MalyshataUpdate-{self._info.version}'
         self._download_thread = UpdateDownloadThread(self._info, root, parent=self)
         self._download_thread.progress.connect(self._download_progress)
         self._download_thread.done.connect(self._download_done)

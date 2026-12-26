@@ -1,4 +1,4 @@
-"""Мир зайкотиков: конечный автомат поведения, миски, рыбка, открытки и частицы."""
+"""Мир малышат: конечный автомат поведения, миски, рыбка, открытки и частицы."""
 from __future__ import annotations
 
 import math
@@ -1102,7 +1102,7 @@ class World:
                               quote_idx=self._next_quote_index(), side=side, carrier_id=carrier.id,
                               base_w=CARD_W, base_h=CARD_H)
         if manual:
-            self.show_toast("Смотри, что несут зайкотики…", 2.6)
+            self.show_toast("Смотри, что несут малышата…", 2.6)
         return True
 
     def _update_fetch_card(self, cat: Cat, dt: float) -> None:

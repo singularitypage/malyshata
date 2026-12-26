@@ -1,4 +1,4 @@
-"""Новые концепт-эскизы и покадровые раскадровки белых зайкотиков."""
+"""Новые концепт-эскизы и покадровые раскадровки белых малышат."""
 from __future__ import annotations
 
 import math
@@ -18,10 +18,10 @@ from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainter, QPa
                            QRadialGradient)
 from PySide6.QtWidgets import QApplication
 
-from zaykotiki.pixel_art import _ART as PIXEL_ART, paint_pixel_zzz
-from zaykotiki.cat_style import STYLES, style_for_slot
-from zaykotiki.theme import draw_heart, draw_sparkle, draw_star_path, font, handwritten
-from zaykotiki.world import World, ROMANTIC_QUOTES
+from malyshata.pixel_art import _ART as PIXEL_ART, paint_pixel_zzz
+from malyshata.cat_style import STYLES, style_for_slot
+from malyshata.theme import draw_heart, draw_sparkle, draw_star_path, font, handwritten
+from malyshata.world import World, ROMANTIC_QUOTES
 
 INK = QColor('#5b3f30')
 SOFT = QColor('#9a7e6c')
@@ -188,8 +188,8 @@ def make_concept_sheet(path: str) -> None:
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
     # Заголовок
-    dtext(p, 86, 112, 'ЗАЙКОТИКИ · PIXEL', handwritten(61), INK)
-    dtext(p, 88, 156, 'концепт-лист 01  ·  белые пухлые зайкотики  ·  пиксель-арт 104×104 → ×2', font(22, QFont.Weight.Medium), SOFT)
+    dtext(p, 86, 112, 'МАЛЫШАТА · PIXEL', handwritten(61), INK)
+    dtext(p, 88, 156, 'концепт-лист 01  ·  белые пухлые малышата  ·  пиксель-арт 104×104 → ×2', font(22, QFont.Weight.Medium), SOFT)
     draw_heart(p, QPointF(1728, 92), 30, '#ff95b0', INK, 2.2, rotation=10)
     draw_sparkle(p, QPointF(1700, 129), 16, '#f6c866', 12)
     p.setPen(_pen(QColor('#d3baa4'), 2.2))
@@ -198,7 +198,7 @@ def make_concept_sheet(path: str) -> None:
     # Большой герой слева
     paint_big_cat(p, 0, 388, 880, 2.62, halo='#ffd8df', halo_alpha=170)
     # подпись и стрелки к деталям
-    dtext(p, 96, 292, 'пухляш-зайкотик', handwritten(30), INK)
+    dtext(p, 96, 292, 'пухляш-малыш', handwritten(30), INK)
     arrow(p, [(330, 304), (420, 360), (438, 470)], SOFT, 2.4)
     dtext(p, 494, 376, 'ушки торчком,', handwritten(25), INK)
     dtext(p, 494, 406, 'а внутри — розовый!', handwritten(25), INK)
@@ -421,16 +421,16 @@ def make_motion_sheet(path: str) -> None:
     dtext(p, 1220, 1180, 'пыль', handwritten(21), SOFT, 'center')
     dtext(p, 1470, 1180, '«фух!»', handwritten(21), SOFT, 'center')
 
-    dtext(p, 1716, 1200, 'ЗАЙКОТИКИ · покадровая раскадровка · часть 2', handwritten(17), SOFT, 'right')
+    dtext(p, 1716, 1200, 'МАЛЫШАТА · покадровая раскадровка · часть 2', handwritten(17), SOFT, 'right')
     p.end(); img.save(path); print('motion:', path)
 
 
 def make_interaction_sheet(path: str) -> None:
-    from zaykotiki.bowl_art import paint_bowl
-    from zaykotiki.fishing_art import paint_fishing
-    from zaykotiki.card_art import paint_card, prepare_photo_cover
-    from zaykotiki.config import default_photo_path
-    from zaykotiki.world import CardState
+    from malyshata.bowl_art import paint_bowl
+    from malyshata.fishing_art import paint_fishing
+    from malyshata.card_art import paint_card, prepare_photo_cover
+    from malyshata.config import default_photo_path
+    from malyshata.world import CardState
 
     w, h = 1800, 1410
     img = paper_page(w, h, seed=31); p = QPainter(img)
@@ -538,7 +538,7 @@ def make_interaction_sheet(path: str) -> None:
         draw_heart(p, QPointF(hx, hy), hs, '#ff9ab5', rotation=8)
     draw_sparkle(p, QPointF(xs[2] - 182, 973), 15, '#f4c664', 12)
 
-    dtext(p, 1716, 1356, 'ЗАЙКОТИКИ · покадровая раскадровка · часть 3', handwritten(17), SOFT, 'right')
+    dtext(p, 1716, 1356, 'МАЛЫШАТА · покадровая раскадровка · часть 3', handwritten(17), SOFT, 'right')
     p.end(); img.save(path); print('interaction:', path)
 
 

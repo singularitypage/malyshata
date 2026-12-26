@@ -1,4 +1,4 @@
-"""Векторная мультяшная анимация белых зайкотиков в стиле референсов."""
+"""Векторная мультяшная анимация белых малышат в стиле референсов."""
 from __future__ import annotations
 
 import math
@@ -788,7 +788,7 @@ class QFontFactory:
 # ---------------------------------------------------------------------------
 
 def paint_cat_head_icon(p: QPainter, rect: QRectF, style: CatStyle, *, happy: bool = True) -> None:
-    """Портрет белого зайкотика для иконки приложения и логотипа панели."""
+    """Портрет белого малыша для иконки приложения и логотипа панели."""
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     size = min(rect.width(), rect.height())

@@ -6,9 +6,10 @@ import shutil
 import sys
 from pathlib import Path
 
-APP_NAME = 'Zaykotiki'
-APP_TITLE = 'Зайкотики'
-APP_VERSION = '1.1.0'
+APP_NAME = 'Malyshata'
+APP_TITLE = 'Малышата'
+LEGACY_APP_NAME = 'Zaykotiki'
+APP_VERSION = '1.2.0'
 
 DEFAULTS: dict = {
     'cursor_chase': True,
@@ -29,17 +30,24 @@ def resource_root() -> Path:
 
 
 def asset_path(name: str) -> Path:
-    return resource_root() / 'zaykotiki' / 'assets' / name
+    return resource_root() / 'malyshata' / 'assets' / name
 
 
 def data_dir() -> Path:
-    override = os.environ.get('ZAYKOTIKI_DATA_DIR')
+    override = os.environ.get('MALYSHATA_DATA_DIR') or os.environ.get('ZAYKOTIKI_DATA_DIR')
     if override:
         path = Path(override)
-    elif os.name == 'nt':
-        path = Path(os.environ.get('APPDATA', str(Path.home()))) / APP_NAME
     else:
-        path = Path.home() / '.config' / APP_NAME
+        base = (Path(os.environ.get('APPDATA', str(Path.home()))) if os.name == 'nt'
+                else Path.home() / '.config')
+        path = base / APP_NAME
+        legacy = base / LEGACY_APP_NAME
+        # Один раз переносим настройки и фото из папки старого имени «Zaykotiki».
+        if not path.exists() and legacy.is_dir():
+            try:
+                shutil.copytree(legacy, path, ignore=shutil.ignore_patterns('instance.lock', 'error.log'))
+            except OSError:
+                pass
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -161,8 +169,13 @@ def set_autostart(enabled: bool) -> None:
                         winreg.KEY_SET_VALUE) as key:
         if enabled:
             winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, autostart_command())
-        else:
             try:
-                winreg.DeleteValue(key, APP_NAME)
+                winreg.DeleteValue(key, LEGACY_APP_NAME)
             except FileNotFoundError:
                 pass
+        else:
+            for value_name in (APP_NAME, LEGACY_APP_NAME):
+                try:
+                    winreg.DeleteValue(key, value_name)
+                except FileNotFoundError:
+                    pass

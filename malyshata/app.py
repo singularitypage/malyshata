@@ -43,12 +43,12 @@ def _set_windows_app_id() -> None:
     if os.name == 'nt':
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Artisha.Zaykotiki.1')
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Artisha.Malyshata.1')
         except Exception:
             pass
 
 
-class ZaykotikiApp:
+class MalyshataApp:
     def __init__(self, app: QApplication, lock: QLockFile):
         self.app = app
         self.lock = lock
@@ -153,7 +153,7 @@ class ZaykotikiApp:
     # ------------------------------------------------------------------ трей
     def _build_tray(self) -> None:
         self.tray = QSystemTrayIcon(QIcon(str(asset_path('app_icon.ico'))), self.app)
-        self.tray.setToolTip('Зайкотики — малышата от Artisha')
+        self.tray.setToolTip('Малышата — пушистые котики от Artisha')
         self.tray_menu = __import__('PySide6.QtWidgets', fromlist=['QMenu']).QMenu()
         self.tray_menu.setToolTipsVisible(True)
 
@@ -236,7 +236,7 @@ class ZaykotikiApp:
         self._dock_visible = False
         self._sync_tray()
         if hasattr(self, 'tray') and self.tray.isVisible() and QSystemTrayIcon.isSystemTrayAvailable():
-            self.tray.showMessage('Зайкотики', 'Панель спрятана. Клик по значку в трее вернёт её.',
+            self.tray.showMessage('Малышата', 'Панель спрятана. Клик по значку в трее вернёт её.',
                                   QSystemTrayIcon.MessageIcon.Information, 3500)
 
     def _toggle_cats(self) -> None:
@@ -378,7 +378,7 @@ class ZaykotikiApp:
         try:
             launch_installer(source_dir, installed_app_dir(), os.getpid())
         except Exception as exc:
-            QMessageBox.warning(None, 'Зайкотики',
+            QMessageBox.warning(None, 'Малышата',
                                 f'Не удалось запустить установку обновления:\n{exc}')
             return False
         self._pending_restart = True
@@ -466,7 +466,7 @@ class ZaykotikiApp:
                 self.world.card.flip_t = 0.42
                 self.world.card.bounce = 0.0
         if errors:
-            QMessageBox.warning(self.dock, 'Зайкотики', '\n'.join(errors))
+            QMessageBox.warning(self.dock, 'Малышата', '\n'.join(errors))
 
     # ------------------------------------------------------------------ завершение
     def quit(self) -> None:
@@ -536,14 +536,14 @@ def main(argv: list[str] | None = None) -> int:
         box.setWindowTitle(APP_TITLE)
         box.setIcon(QMessageBox.Icon.Information)
         box.setWindowIcon(icon)
-        box.setText('Зайкотики уже гуляют по рабочему столу.')
+        box.setText('Малышата уже гуляют по рабочему столу.')
         box.setInformativeText('Поищи панель внизу экрана или значок в системном трее.')
         box.setStandardButtons(QMessageBox.StandardButton.Ok)
         box.exec()
         return 0
 
     try:
-        controller = ZaykotikiApp(app, lock)
+        controller = MalyshataApp(app, lock)
     except Exception as exc:
         lock.unlock()
         try:
@@ -553,7 +553,7 @@ def main(argv: list[str] | None = None) -> int:
         box = QMessageBox()
         box.setWindowTitle(APP_TITLE)
         box.setIcon(QMessageBox.Icon.Critical)
-        box.setText('Не удалось запустить Зайкотиков.')
+        box.setText('Не удалось запустить Малышат.')
         box.setInformativeText(str(exc))
         box.exec()
         return 1
