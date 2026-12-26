@@ -198,11 +198,12 @@ def test_tanya_praise_phrases_are_used_in_speech_bubbles():
 def test_gift_text_is_warm_and_complete():
     from malyshata.gift_dialog import GIFT_TEXT, GIFT_TITLE
     assert GIFT_TITLE == 'Подарочек от Артура'
-    for part in ('Дорогая Татьяна и моя любимая семья.', 'Хочу поздравить вас от всей души',
-                 'наступающим новым годом', 'я очень сильно их люблю и мне дико их не хватает',
-                 'Сашку (ее младшую сестру), Мишу (их отчима) и маму.',
-                 'Я вас очень-очень сильно люблю!'):
+    for part in ('Дорогая Татьяна.', 'Хочу поздравить тебя от всей души', 'наступающим новым годом',
+                 'я очень сильно тебя люблю и мне дико тебя не хватает',
+                 'Я тебя очень-очень сильно люблю!'):
         assert part in GIFT_TEXT
+    for gone in ('Сашк', 'Миш', 'маму', 'семь', 'вас', ' их '):
+        assert gone not in GIFT_TEXT
 
 
 def test_gift_closing_links_and_year_present():
@@ -210,7 +211,7 @@ def test_gift_closing_links_and_year_present():
     from PySide6.QtWidgets import QLabel
     from malyshata.gift_dialog import (GIFT_ACCOUNT_EMAIL, GIFT_CABINET_URL, GIFT_CLOSING, GIFT_PLAN_UNTIL,
                                        GIFT_PC_URL, GIFT_SITE_URL, GIFT_TEXT, GiftDialog)
-    assert 'Я вас очень-очень сильно люблю!' in GIFT_TEXT
+    assert 'Я тебя очень-очень сильно люблю!' in GIFT_TEXT
     assert GIFT_PC_URL.startswith('https://github.com/singularitypage/ArtishaConnect-Desktop/releases/download/')
     assert GIFT_PC_URL.endswith('ArtishaConnect-Setup-1.3.1-beta.exe')
     assert GIFT_SITE_URL == 'https://artishavpn.hopto.org/'

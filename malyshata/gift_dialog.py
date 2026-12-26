@@ -10,13 +10,12 @@ from .settings_dialog import STYLE
 from .theme import font, handwritten
 
 GIFT_TITLE = 'Подарочек от Артура'
-GIFT_GREETING = 'Дорогая Татьяна и моя любимая семья.'
+GIFT_GREETING = 'Дорогая Татьяна.'
 GIFT_LETTER = (
-    'Хочу поздравить вас от всей души с великим праздником - наступающим новым годом. '
-    'Пожелать всего самого наилучшего, сказать, что я очень сильно их люблю и мне дико их не хватает. '
-    'Сашку (ее младшую сестру), Мишу (их отчима) и маму.'
+    'Хочу поздравить тебя от всей души с великим праздником - наступающим новым годом. '
+    'Пожелать всего самого наилучшего, сказать, что я очень сильно тебя люблю и мне дико тебя не хватает.'
 )
-GIFT_CLOSING = 'Я вас очень-очень сильно люблю!'
+GIFT_CLOSING = 'Я тебя очень-очень сильно люблю!'
 GIFT_TEXT = GIFT_GREETING + '\n\n' + GIFT_LETTER + '\n\n' + GIFT_CLOSING
 
 # Подарок: ПК-версия Artisha Connect и годовой подарочный аккаунт Artisha СБП.
@@ -35,7 +34,7 @@ class GiftDialog(QDialog):
         self.setWindowIcon(QIcon(str(asset_path('app_icon.ico'))))
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setModal(True)
-        self.setMinimumSize(900, 700)
+        self.setMinimumSize(900, 640)
         self.setFont(font(14))
         self.setStyleSheet(STYLE + GIFT_QSS)
         self._build()
@@ -70,7 +69,7 @@ class GiftDialog(QDialog):
         title = QLabel(GIFT_TITLE, self)
         title.setObjectName('GiftTitle')
         titles.addWidget(title)
-        sub = QLabel('самое тёплое письмо для тебя и всей семьи', self)
+        sub = QLabel('самое тёплое письмо для тебя', self)
         sub.setObjectName('GiftSub')
         titles.addWidget(sub)
         head.addLayout(titles, 1)
