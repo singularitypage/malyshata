@@ -149,3 +149,79 @@ def test_settings_sliders_and_no_custom_photo_ui():
     assert vals['cat_count'] == 5 and vals['icon_curiosity'] == 80 and vals['icon_mischief'] == 0
     assert 'photo_changed' not in vals
     dlg.close()
+
+
+def test_not_every_cat_runs_to_bowl_immediately_but_some_come_later():
+    w = make_world(cat_count=4, rng_seed=7)
+    for c in w.cats:
+        c.mode = 'sit'; c.sleep_on_icon = False; c.next_think = 999.0
+    bowl = w.place_bowl('food', 800, 600)
+    immediate = [c for c in w.cats if c.mode == 'to_food' and c.bowl_id == bowl.id]
+    assert len(immediate) == 1, 'сразу к миске должен броситься только один котик'
+    assert w._bowl_reminders, 'кто-то из остальных должен заинтересоваться позже'
+    assigned = {c.id for c in immediate}
+    for _ in range(20 * 60):
+        w.update(1 / 60, QPointF(800, 450))
+        for c in w.cats:
+            if c.bowl_id == bowl.id and c.mode in ('to_food', 'eat'):
+                assigned.add(c.id)
+    assert len(assigned) >= 2, 'позже к миске должен подойти другой котик'
+
+
+def test_treats_bowl_is_placed_eaten_and_refilled():
+    w = make_world(cat_count=3, rng_seed=5)
+    for c in w.cats:
+        c.mode = 'sit'; c.sleep_on_icon = False; c.next_think = 999.0
+    bowl = w.place_bowl('treats', 760, 610)
+    assert bowl.kind == 'treat'
+    assert any(c.mode == 'to_food' and c.bowl_id == bowl.id for c in w.cats), 'на вкусняшки должны среагировать'
+    for _ in range(14 * 60):
+        w.update(1 / 60, QPointF(800, 450))
+    assert bowl.amount < 0.9
+    before = bowl.amount
+    w.refill_bowl(bowl)
+    assert bowl.amount > before
+    assert w.bowl_at(QPointF(bowl.x, bowl.y - 18)) is bowl
+
+
+def test_tanya_praise_phrases_are_used_in_speech_bubbles():
+    from malyshata.speech import TANYA_PRAISE
+    assert len(TANYA_PRAISE) >= 20 and len(set(TANYA_PRAISE)) == len(TANYA_PRAISE)
+    assert all(any(form in phrase for form in ('Таня', 'Таню', 'Таней')) for phrase in TANYA_PRAISE)
+    w = make_world(cat_count=2)
+    w.next_praise_at = 0.0
+    run(w, 0.5)
+    texts = [p.text for p in w.particles if p.kind == 'text']
+    assert any(text in TANYA_PRAISE for text in texts), texts
+
+
+def test_gift_text_is_warm_and_complete():
+    from malyshata.gift_dialog import GIFT_TEXT, GIFT_TITLE
+    assert GIFT_TITLE == 'Подарочек от Артура'
+    for part in ('Дорогая Татьяна и моя любимая семья.', 'Хочу поздравить вас от всей души',
+                 'наступающим новым годом', 'я очень сильно их люблю и мне дико их не хватает',
+                 'Сашку (ее младшую сестру), Мишу (их отчима) и маму.'):
+        assert part in GIFT_TEXT
+
+
+def test_dock_has_new_buttons_and_keeps_music_active_separately():
+    from malyshata.dock import DockWindow
+    dlg = DockWindow()
+    assert {'treats', 'music', 'gift', 'quit'}.issubset(dlg.buttons)
+    assert dlg.buttons['treats'].geometry().x() == dlg.buttons['food'].geometry().x() + 65
+    dlg.set_active_key('treats')
+    dlg.set_music_active(True)
+    assert dlg.buttons['treats'].active and dlg.buttons['music'].active
+    dlg.set_active_key(None)
+    assert dlg.buttons['music'].active, 'музыка не должна выключаться при смене инструмента'
+    dlg.close()
+
+
+def test_music_asset_and_installer_files_are_present():
+    from pathlib import Path
+    from malyshata.config import asset_path
+    music = asset_path('music/columbina_lullaby.mp3')
+    assert music.is_file() and music.stat().st_size > 1_000_000
+    root = Path(__file__).resolve().parent.parent
+    assert (root / 'Установить Малышат.bat').is_file()
+    assert (root / 'install.ps1').is_file()

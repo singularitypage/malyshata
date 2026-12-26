@@ -12,6 +12,7 @@ from .cat_style import CatStyle, STYLES, style_for_key, style_for_slot
 
 
 from .moments import MOMENTS, ROMANTIC_QUOTES
+from .speech import CALL_LINES, JOY_LINES, PET_SOUNDS, TANYA_PRAISE
 
 CARD_W = 420.0
 CARD_H = 552.0
@@ -143,6 +144,7 @@ class World:
         self._next_id = 1
         self.cats: list[Cat] = []
         self.bowls: list[Bowl] = []
+        self._bowl_reminders: list[tuple[float, int]] = []
         self.particles: list[Particle] = []
         self.card: CardState | None = None
         names = list(icon_names) if icon_names is not None else []
@@ -181,6 +183,7 @@ class World:
         self._setup_cats(self.initial_population)
         self.next_curiosity_at = 8.0
         self.next_icon_drag_at = (self.rng.uniform(65.0, 105.0) if self.icon_mischief > 0 else 1e12)
+        self.next_praise_at = self.rng.uniform(4.0, 7.5)
 
     # ------------------------------------------------------------------ bounds
     @property
@@ -368,10 +371,12 @@ class World:
             self._update_cat(cat, dt)
         self._separate_cats()
         self._update_bowls(dt)
+        self._update_bowl_reminders(dt)
         self._update_card(dt)
         self._update_particles(dt)
         self._autoplay_tick()
         self._auto_card_tick()
+        self._praise_tick()
         self._icon_curiosity_tick()
         self._icon_mischief_tick()
 
@@ -903,9 +908,9 @@ class World:
             cat.x = tx
             cat.y = ty
             cat.facing = 1 if cat.bowl_side < 0 else -1
-            cat.mode = 'eat' if bowl.kind == 'food' else 'drink'
+            cat.mode = 'drink' if bowl.kind == 'water' else 'eat'
             cat.state_t = 0.0
-            cat.state_dur = 4.6 if bowl.kind == 'food' else 3.8
+            cat.state_dur = 3.8 if bowl.kind == 'water' else (4.6 if bowl.kind == 'food' else 3.2)
             cat.hop_offset = 0.0
             bowl.last_used = self.t
             self._burst_sparkles(bowl.x, bowl.y - 34, 4)
@@ -915,21 +920,22 @@ class World:
         if bowl is None or bowl.amount <= 0.002:
             self._enter_sit(cat, self.rng.uniform(1.5, 3.0))
             return
-        rate = 0.080 if bowl.kind == 'food' else 0.055
+        rate = 0.055 if bowl.kind == 'water' else (0.080 if bowl.kind == 'food' else 0.125)
         bowl.amount = max(0.0, bowl.amount - rate * dt)
         bowl.last_used = self.t
         cat.phase += dt * 6.0
         # редкие крошки / капельки
-        if self.rng.random() < dt * (13.0 if bowl.kind == 'food' else 8.0):
-            if bowl.kind == 'food':
-                self.add_particle('crumb', bowl.x + self.rng.uniform(-18, 18), bowl.y - 15,
-                                  vx=self.rng.uniform(-16, 16), vy=self.rng.uniform(-30, -8),
-                                  life=0.5, size=self.rng.uniform(2.5, 4.2), color=self.rng.choice(("#b77a45", "#8d5835", "#e0ac70")),
-                                  gravity=150, rot=self.rng.uniform(0, 90), vr=self.rng.uniform(-200, 200))
-            else:
+        if self.rng.random() < dt * (8.0 if bowl.kind == 'water' else 13.0):
+            if bowl.kind == 'water':
                 self.add_particle('drop', bowl.x + self.rng.uniform(-14, 14), bowl.y - 23,
                                   vx=self.rng.uniform(-20, 20), vy=self.rng.uniform(-45, -16),
                                   life=0.55, size=self.rng.uniform(3.5, 6.0), color="#7cc4e8", gravity=170)
+            else:
+                colors = ("#b77a45", "#8d5835", "#e0ac70") if bowl.kind == 'food' else ("#f2bd62", "#fff0b4", "#e39b47")
+                self.add_particle('crumb', bowl.x + self.rng.uniform(-18, 18), bowl.y - 15,
+                                  vx=self.rng.uniform(-16, 16), vy=self.rng.uniform(-30, -8),
+                                  life=0.5, size=self.rng.uniform(2.5, 4.2), color=self.rng.choice(colors),
+                                  gravity=150, rot=self.rng.uniform(0, 90), vr=self.rng.uniform(-200, 200))
         if cat.state_t >= cat.state_dur or bowl.amount <= 0.003:
             self._burst_hearts(cat.x + cat.facing * 22, cat.y - 80 * cat.scale, 3)
             self._enter_sit(cat, self.rng.uniform(2.0, 4.2))
@@ -986,7 +992,7 @@ class World:
         cat.curious_icon = None
         cat.next_joy_heart = 0.0
         self._burst_hearts(cat.x, cat.y - 92.0 * cat.scale, 5)
-        self._say(cat, 'поймал!', 128.0)
+        self._say(cat, self.rng.choice(JOY_LINES), 128.0)
 
     def _update_joy(self, cat: Cat, dt: float) -> None:
         period = 0.64
@@ -999,6 +1005,16 @@ class World:
         if cat.state_t >= cat.state_dur:
             cat.hop_offset = 0.0
             self._enter_sit(cat, self.rng.uniform(2.0, 4.0))
+
+    def _praise_tick(self) -> None:
+        if self.t < self.next_praise_at:
+            return
+        self.next_praise_at = self.t + self.rng.uniform(7.0, 14.0)
+        cats = [c for c in self.cats if c.mode not in ('sleep', 'wake', 'fetch_card', 'pull_card')]
+        if not cats:
+            return
+        cat = self.rng.choice(cats)
+        self._say(cat, self.rng.choice(TANYA_PRAISE), 112.0)
 
     def _toy_target(self, cat: Cat) -> tuple[float, float]:
         offsets = ((-56, 32), (57, 30), (-62, -6), (62, -10), (-12, 58), (10, -48))
@@ -1100,6 +1116,7 @@ class World:
     def _remove_bowl(self, bowl: Bowl) -> None:
         if bowl in self.bowls:
             self.bowls.remove(bowl)
+        self._bowl_reminders = [entry for entry in self._bowl_reminders if entry[2] != bowl.id]
         for cat in self.cats:
             if cat.bowl_id == bowl.id:
                 self._enter_sit(cat, self.rng.uniform(1.0, 2.2))
@@ -1130,7 +1147,7 @@ class World:
         return x, y
 
     def place_bowl(self, kind: str, x: float, y: float) -> Bowl:
-        kind = 'water' if kind == 'water' else 'food'
+        kind = 'water' if kind == 'water' else ('treat' if kind in ('treat', 'treats') else 'food')
         x, y = self._adjust_bowl_position(x, y)
         same = [b for b in self.bowls if b.kind == kind]
         while len(same) >= 3:
@@ -1141,7 +1158,8 @@ class World:
         self.bowls.append(bowl)
         self._burst_sparkles(x, y - 26, 6)
         self._puff(x, y - 6, 3, "#fff1e6")
-        self._assign_bowl(bowl, limit=2)
+        self._assign_bowl(bowl, limit=1)
+        self._queue_bowl_reminder(bowl)
         return bowl
 
     def refill_bowl(self, bowl: Bowl) -> None:
@@ -1150,47 +1168,94 @@ class World:
         bowl.last_used = self.t
         bowl.pop = 0.8
         self._burst_sparkles(bowl.x, bowl.y - 28, 6)
-        self._assign_bowl(bowl, limit=2)
+        self._assign_bowl(bowl, limit=1)
+        self._queue_bowl_reminder(bowl)
 
-    def _assign_bowl(self, bowl: Bowl, limit: int = 2) -> int:
+    def _bowl_side_in_use(self, bowl: Bowl, side: int) -> bool:
+        return any(c.bowl_id == bowl.id and c.bowl_side == side and c.mode in ('to_food', 'to_water', 'eat', 'drink')
+                   for c in self.cats)
+
+    def _eligible_for_bowl(self, cat: Cat, bowl: Bowl) -> bool:
+        return (cat.mode not in ('fetch_card', 'pull_card', 'wake', 'curious', 'sniff_icon', 'drag_icon')
+                and not (cat.mode == 'walk' and cat.pending in ('curious', 'drag'))
+                and not (cat.mode in ('chase_cursor', 'chase_toy') and cat.chase_kind == 'call')
+                and not (cat.bowl_id == bowl.id and cat.mode in ('to_food', 'to_water', 'eat', 'drink'))
+                and not (self.card is not None and self.card.carrier_id == cat.id
+                         and self.card.phase in ('fetch', 'pulling')))
+
+    def _send_cat_to_bowl(self, cat: Cat, bowl: Bowl, side: int) -> None:
+        cat.mode = 'to_water' if bowl.kind == 'water' else 'to_food'
+        cat.bowl_id = bowl.id
+        cat.bowl_side = side
+        cat.target_x = bowl.x + side * 58.0
+        cat.target_y = bowl.y + 5.0
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.pending = ''
+        cat.hop_offset = 0.0
+        cat.groom_until = -1.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.sleep_until = 0.0
+        cat.next_think = 0.0
+        cat.curious_icon = None
+        cat.carrying_icon = None
+
+    def _queue_bowl_reminder(self, bowl: Bowl) -> None:
+        """Не все малышата бегут к миске сразу: кто-то замечает её позже."""
+        # Берём конкретных котиков (не того, кто уже побежал): часть придёт позже,
+        # а кто-то может и не заинтересоваться.
+        candidates = [c for c in self.cats if self._eligible_for_bowl(c, bowl)
+                      and not any(cid == c.id and bid == bowl.id for _, cid, bid in self._bowl_reminders)]
+        if not candidates:
+            return
+        self.rng.shuffle(candidates)
+        if self.rng.random() < 0.18:
+            return  # сегодня этот значок никому не приглянулся
+        n = 1 + (1 if len(candidates) >= 2 and self.rng.random() < 0.40 else 0)
+        n = min(n, len(candidates))
+        for i, cat in enumerate(candidates[:n]):
+            when = self.t + self.rng.uniform(4.5, 11.5) + i * self.rng.uniform(2.5, 5.5)
+            self._bowl_reminders.append((when, cat.id, bowl.id))
+
+    def _update_bowl_reminders(self, dt: float) -> None:
+        if not self._bowl_reminders:
+            return
+        keep: list[tuple[float, int, int]] = []
+        for when, cid, bid in self._bowl_reminders:
+            if when > self.t:
+                keep.append((when, cid, bid))
+                continue
+            bowl = self._bowl_by_id(bid)
+            cat = next((c for c in self.cats if c.id == cid), None)
+            if bowl is None or bowl.amount <= 0.02 or cat is None:
+                continue
+            if not self._eligible_for_bowl(cat, bowl):
+                if cat.bowl_id == bowl.id and cat.mode in ('to_food', 'to_water', 'eat', 'drink'):
+                    continue
+                keep.append((self.t + 2.0, cid, bid))
+                continue
+            side = next((s for s in (-1, 1) if not self._bowl_side_in_use(bowl, s)), None)
+            if side is None:
+                keep.append((self.t + 2.0, cid, bid))
+                continue
+            self._send_cat_to_bowl(cat, bowl, side)
+        self._bowl_reminders = keep
+
+    def _assign_bowl(self, bowl: Bowl, limit: int = 1) -> int:
         assigned = 0
-        # кто уже ест из этой же миски
         for side in (-1, 1):
             if assigned >= limit:
                 break
-            in_use = any(c.bowl_id == bowl.id and c.bowl_side == side and c.mode in ('to_food', 'to_water', 'eat', 'drink')
-                         for c in self.cats)
-            if in_use:
+            if self._bowl_side_in_use(bowl, side):
                 continue
             target_x = bowl.x + side * 58.0
             target_y = bowl.y + 5.0
-            candidates = [c for c in self.cats
-                          if c.mode not in ('fetch_card', 'pull_card', 'wake', 'curious', 'sniff_icon', 'drag_icon')
-                          and not (c.mode == 'walk' and c.pending in ('curious', 'drag'))
-                          and not (c.mode in ('chase_cursor', 'chase_toy') and c.chase_kind == 'call')
-                          and not (c.bowl_id == bowl.id and c.mode in ('to_food', 'to_water', 'eat', 'drink'))
-                          and not (self.card is not None and self.card.carrier_id == c.id and self.card.phase in ('fetch', 'pulling'))]
+            candidates = [c for c in self.cats if self._eligible_for_bowl(c, bowl)]
             if not candidates:
                 break
             candidates.sort(key=lambda c: _dist(c.x, c.y, target_x, target_y))
-            cat = candidates[0]
-            if cat.mode in ('eat', 'drink') and cat.bowl_id != bowl.id:
-                # переключается на свежую миску — ничего страшного
-                pass
-            cat.mode = 'to_food' if bowl.kind == 'food' else 'to_water'
-            cat.bowl_id = bowl.id
-            cat.bowl_side = side
-            cat.target_x = target_x
-            cat.target_y = target_y
-            cat.state_t = 0.0
-            cat.state_dur = 0.0
-            cat.pending = ''
-            cat.hop_offset = 0.0
-            cat.groom_until = -1.0
-            cat.sleep_on_icon = False
-            cat.sleep_key = None
-            cat.sleep_until = 0.0
-            cat.next_think = 0.0
+            self._send_cat_to_bowl(candidates[0], bowl, side)
             assigned += 1
         return assigned
 
@@ -1256,8 +1321,9 @@ class World:
             cat.groom_until = -1.0
             cat.state_t = 0.0
         self._burst_hearts(cat.x + self.rng.uniform(-18, 18), cat.y - 102 * cat.scale, 5)
-        if self.rng.random() < 0.72:
-            self._say(cat, self.rng.choice(("мур-р-р", "мур!", "ещё!")), 132.0)
+        if self.rng.random() < 0.82:
+            lines = tuple(TANYA_PRAISE) + tuple(PET_SOUNDS)
+            self._say(cat, self.rng.choice(lines), 132.0)
         return 'petted'
 
     def call_cats(self) -> int:
@@ -1271,7 +1337,7 @@ class World:
             self._burst_sparkles(cat.x, cat.y - 95 * cat.scale, 3)
             count += 1
         if count:
-            self._say(self.cats[0], "бежим!", 126.0)
+            self._say(self.cats[0], self.rng.choice(tuple(CALL_LINES) + tuple(TANYA_PRAISE)), 126.0)
         return count
 
     def set_fishing(self, active: bool) -> None:

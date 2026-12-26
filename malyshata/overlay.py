@@ -245,7 +245,7 @@ class Overlay(QWidget):
 
     # ------------------------------------------------------------------ режимы
     def start_placement(self, kind: str) -> None:
-        if kind not in ('food', 'water'):
+        if kind not in ('food', 'water', 'treats'):
             return
         if self.world.fishing:
             self.world.set_fishing(False)
@@ -374,8 +374,10 @@ class Overlay(QWidget):
             self._click_through = None
             if kind == 'food':
                 self.world.show_toast("Ням-ням! Котики уже бегут к корму.", 3.3)
-            else:
+            elif kind == 'water':
                 self.world.show_toast("Водичка налита — мяу-мяу!", 3.1)
+            else:
+                self.world.show_toast("Вкусняшки рассыпаны! Ням-ням… ♥", 3.1)
             self.placed_bowl.emit(bowl)
             self._update_hover(pos)
             self.update()
@@ -412,9 +414,11 @@ class Overlay(QWidget):
         if bowl is not None:
             self.world.refill_bowl(bowl)
             if bowl.kind == 'food':
-                self.world.show_toast("Досыпала вкусняшек — приятного аппетита!", 2.6)
-            else:
+                self.world.show_toast("Досыпала корма — приятного аппетита!", 2.6)
+            elif bowl.kind == 'water':
                 self.world.show_toast("Водички долила — мяу!", 2.6)
+            else:
+                self.world.show_toast("Ещё вкусняшек! Хрум-хрум ♥", 2.6)
             self._update_hover(pos)
             self.update()
             event.accept()
@@ -493,7 +497,9 @@ class Overlay(QWidget):
             start = QPointF(card.x + max(6.0, 10.0 * card.w / 420.0), card.y + card.h * 0.61)
         else:
             start = QPointF(card.x + card.w - max(6.0, 10.0 * card.w / 420.0), card.y + card.h * 0.61)
-        end = QPointF(cat.x + cat.facing * 24.0 * cat.scale, cat.y - 66.0 * cat.scale + cat.hop_offset)
+        # Поводок от открытки — прямо в зубки: конец верёвочки в точке рта
+        # (у поднятой вперёд головы в позе pull_card).
+        end = QPointF(cat.x + cat.facing * 31.0 * cat.scale, cat.y - 88.0 * cat.scale + cat.hop_offset * 0.25)
         path = QPainterPath()
         path.moveTo(start)
         ctrl = QPointF((start.x() + end.x()) / 2.0, (start.y() + end.y()) / 2.0 + 18.0 + math.sin(self.world.t * 7.0) * 2.0)
@@ -505,19 +511,25 @@ class Overlay(QWidget):
         p.drawPath(path)
         # бантик-сердечко на краю открытки
         draw_heart(p, QPointF(start.x(), start.y() + 2.0), 16.0, '#ff97b1', INK, 2.0, rotation=card.side * 8.0)
-        draw_heart(p, QPointF(end.x(), end.y() - 2.0), 12.0, '#ffd179', INK, 1.8, rotation=-card.side * 7.0)
+        # Маленький узелок-петелька у самых зубок, чтобы было видно, что котик держит поводок.
+        p.setBrush(QColor('#ffd179'))
+        p.setPen(_pen(INK, 1.8))
+        p.drawEllipse(QRectF(end.x() - 3.4, end.y() - 3.0, 6.8, 6.8))
 
     def _paint_placement(self, p: QPainter) -> None:
         w = self.world
         pos = self._pointer
-        ghost = SimpleNamespace(kind=self.placement, x=pos.x(), y=pos.y(), amount=0.95, pop=0.0,
+        ghost_kind = 'treat' if self.placement == 'treats' else self.placement
+        ghost = SimpleNamespace(kind=ghost_kind, x=pos.x(), y=pos.y(), amount=0.95, pop=0.0,
                                 ripple_phase=w.t * 3.0 + 1.2, id=99999, born=w.t, last_used=w.t)
         p.save()
         p.setOpacity(0.76)
         paint_bowl(p, ghost, w.t)
         p.restore()
         # пунктирная подсказка-плашка возле курсора
-        text = "Клик — поставить миску  ·  Esc — отмена"
+        text = {'food': "Клик — поставить миску с кормом  ·  Esc — отмена",
+                'water': "Клик — налить водички  ·  Esc — отмена",
+                'treats': "Клик — насыпать вкусняшек  ·  Esc — отмена"}.get(self.placement, "Клик — поставить  ·  Esc — отмена")
         f = font(13.5, QFont.Weight.DemiBold)
         fm = QFontMetricsF(f)
         tw = fm.horizontalAdvance(text)
@@ -531,7 +543,8 @@ class Overlay(QWidget):
         p.setBrush(QColor(255, 252, 246, 244))
         p.setPen(_pen(QColor('#e5c1cf'), 1.8))
         p.drawRoundedRect(QRectF(bx, by, bw, bh), 15, 15)
-        paint_ui_icon(p, self.placement, bx + 20.0, by + bh / 2.0, 21.0, accent='#ff93ad' if self.placement == 'food' else '#76bfe8')
+        placement_accent = {'food': '#ff93ad', 'water': '#76bfe8', 'treats': '#e2a43f'}.get(self.placement, '#ff93ad')
+        paint_ui_icon(p, self.placement, bx + 20.0, by + bh / 2.0, 21.0, accent=placement_accent)
         p.setFont(f)
         p.setPen(QColor('#5c3d52'))
         p.drawText(QPointF(bx + 36.0, by + bh / 2.0 + fm.ascent() * 0.36), text)

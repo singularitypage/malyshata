@@ -11,9 +11,9 @@ from .config import asset_path
 from .theme import INK, INK_SOFT, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
 
-OUTER_W = 706
+OUTER_W = 945
 OUTER_H = 124
-PANEL_RECT = QRectF(18, 8, 670, 102)
+PANEL_RECT = QRectF(18, 8, 909, 102)
 
 
 def _pen(color, width: float):
@@ -34,6 +34,7 @@ class DockButton(QWidget):
         self.active = False
         self._hover = False
         self._pressed = False
+        self.label_size = 12.2
         self._lift = 0.0
         self.setToolTip(tooltip)
         self.setAccessibleName(label or tooltip)
@@ -106,14 +107,15 @@ class DockButton(QWidget):
             p.setBrush(QColor(255, 247, 242, 240) if not self._pressed else QColor(255, 235, 232, 245))
             p.drawRoundedRect(draw_rect.adjusted(0, 0, 0, -1), 19, 19)
         # маленькая цветная подушечка под иконкой
+        cx = self.width() / 2.0
         icon_cy = 28.0 - (1.5 if self._hover and not self._pressed else 0.0)
         if self.active:
             p.setBrush(QColor(255, 255, 255, 160))
             p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QPointF(31, icon_cy + 0.5), 23.0, 22.0)
-        paint_ui_icon(p, self.icon_name, 31.0, icon_cy, 35.0, accent=self.accent, active=self.active)
+            p.drawEllipse(QPointF(cx, icon_cy + 0.5), 23.0, 22.0)
+        paint_ui_icon(p, self.icon_name, cx, icon_cy, 35.0, accent=self.accent, active=self.active)
         # подпись
-        lf = font(12.2, QFont.Weight.DemiBold if self.active else QFont.Weight.Medium)
+        lf = font(self.label_size, QFont.Weight.DemiBold if self.active else QFont.Weight.Medium)
         p.setFont(lf)
         p.setPen(QColor('#5a3a50') if self.active else QColor('#735366'))
         text_rect = QRectF(0, 57.0, self.width(), 19.0)
@@ -121,7 +123,7 @@ class DockButton(QWidget):
         if self.active:
             p.setBrush(ac)
             p.setPen(Qt.PenStyle.NoPen)
-            p.drawRoundedRect(QRectF(25, 75.0, 12, 3.0), 1.5, 1.5)
+            p.drawRoundedRect(QRectF(cx - 6.0, 75.0, 12, 3.0), 1.5, 1.5)
         p.end()
 
 
@@ -141,9 +143,12 @@ class DockWindow(QWidget):
         self._logo = QPixmap(str(asset_path('app_icon.png')))
         self._dragging = False
         self._drag_offset = QPoint()
+        self._mode_key: str | None = None
+        self._music_active = False
         self.buttons: dict[str, DockButton] = {}
         specs = (
             ('food', 'Корм', 'food', 'Покормить: поставить миску с кормом', '#ff93ad'),
+            ('treats', 'Вкусняшки', 'treats', 'Угостить вкусняшками: насыпать лакомство', '#f0ad46'),
             ('water', 'Вода', 'water', 'Поставить водичку', '#76bfe8'),
             ('rod', 'Удочка', 'rod', 'Удочка с рыбкой: котики будут за ней бегать', '#ffa283'),
             ('call', 'Позвать', 'call', 'Позвать всех котиков к курсору', '#f3b553'),
@@ -154,30 +159,59 @@ class DockWindow(QWidget):
             b.move(234 + i * 65, 20)
             b.clicked.connect(self._on_button)
             self.buttons[key] = b
+        gift = DockButton('gift', 'Подарочек от Артура', 'gift',
+                          'Подарочек от Артура — тёплое новогоднее письмо',
+                          accent='#e77d9c', parent=self)
+        gift.setFixedSize(122, 82)
+        gift.label_size = 11.0
+        gift.move(626, 20)
+        gift.clicked.connect(self._on_button)
+        self.buttons['gift'] = gift
+        b_music = DockButton('music', 'Музыка', 'music',
+                             'Включить или выключить музыку · средняя громкость',
+                             accent='#b28adf', compact=True, parent=self)
+        self.buttons['treats'].label_size = 11.0
+        b_music.move(756, 42)
+        b_music.clicked.connect(self._on_button)
+        self.buttons['music'] = b_music
         b_update = DockButton('update', 'Обновить игру', 'update',
                               'Обновить игру — проверить новую версию и установить её',
                               accent='#e7bb69', compact=True, parent=self)
-        b_update.move(570, 42)
+        b_update.move(788, 42)
         b_update.clicked.connect(self._on_button)
         self.buttons['update'] = b_update
         b_gear = DockButton('settings', 'Настройки', 'gear', 'Настройки: котики, значки, забота и уют',
                             accent='#e7bb69', compact=True, parent=self)
-        b_gear.move(602, 42)
+        b_gear.move(820, 42)
         b_gear.clicked.connect(self._on_button)
         self.buttons['settings'] = b_gear
         b_hide = DockButton('hide', 'Спрятать панель', 'hide', 'Спрятать панель в трей (котики останутся на столе)',
                             accent='#e7bb69', compact=True, parent=self)
-        b_hide.move(634, 42)
+        b_hide.move(852, 42)
         b_hide.clicked.connect(self._on_button)
         self.buttons['hide'] = b_hide
+        b_leave = DockButton('quit', 'Отпустить гулять', 'leave',
+                             'Отпустить малышат погулять (закрыть приложение)',
+                             accent='#e7bb69', compact=True, parent=self)
+        b_leave.move(884, 42)
+        b_leave.clicked.connect(self._on_button)
+        self.buttons['quit'] = b_leave
         self.set_active_key(None)
 
     def _on_button(self, key: str) -> None:
         self.action.emit(key)
 
-    def set_active_key(self, key: str | None) -> None:
+    def _refresh_active(self) -> None:
         for k, b in self.buttons.items():
-            b.set_active(k == key)
+            b.set_active(k == self._mode_key or (k == 'music' and self._music_active))
+
+    def set_active_key(self, key: str | None) -> None:
+        self._mode_key = key
+        self._refresh_active()
+
+    def set_music_active(self, active: bool) -> None:
+        self._music_active = bool(active)
+        self._refresh_active()
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
@@ -222,7 +256,7 @@ class DockWindow(QWidget):
         p.setPen(QPen(line_grad, 1.6))
         p.drawLine(QPointF(224, 29), QPointF(224, 89))
         # декоративное сердечко на бортике (справа под кнопками)
-        draw_heart(p, QPointF(589, 94), 12.0, QColor(255, 176, 196, 170), rotation=-8)
+        draw_heart(p, QPointF(752, 94), 10.0, QColor(255, 176, 196, 170), rotation=-8)
         p.end()
 
     # --- перетаскивание панели

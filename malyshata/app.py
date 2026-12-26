@@ -13,9 +13,11 @@ from . import __version__
 from .card_art import prepare_photo_cover
 from .config import (APP_NAME, APP_TITLE, asset_path, data_dir, is_autostart_enabled, load_settings,
                      save_settings, set_autostart)
+from .gift_dialog import GiftDialog
 from .icon_bridge import DesktopIconBridge
 from .moments import MOMENTS
 from .dock import DockWindow
+from .music import MusicPlayer
 from .overlay import Overlay
 from .settings_dialog import SettingsDialog
 from .theme import font
@@ -40,7 +42,7 @@ def _set_windows_app_id() -> None:
     if os.name == 'nt':
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Artisha StudioStudio.Malyshata.1')
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('ArtishaStudio.Malyshata.1')
         except Exception:
             pass
 
@@ -88,6 +90,12 @@ class MalyshataApp:
         self._update_dialog_open = False
         self._update_check_thread = None
         self._pending_restart = False
+        self._gift_open = False
+
+        self.music = MusicPlayer(str(asset_path('music/columbina_lullaby.mp3')))
+        if self.settings.get('music_on', False) and not self.music.play():
+            self.settings['music_on'] = False
+        self.dock.set_music_active(self.music.is_playing())
 
         self._build_tray()
         self.overlay.show()
@@ -141,6 +149,9 @@ class MalyshataApp:
         self.act_feed = QAction('Покормить…', self.tray_menu)
         self.act_feed.triggered.connect(lambda: self._tray_action('food'))
         self.tray_menu.addAction(self.act_feed)
+        self.act_treats = QAction('Дать вкусняшки…', self.tray_menu)
+        self.act_treats.triggered.connect(lambda: self._tray_action('treats'))
+        self.tray_menu.addAction(self.act_treats)
         self.act_water = QAction('Поставить водичку…', self.tray_menu)
         self.act_water.triggered.connect(lambda: self._tray_action('water'))
         self.tray_menu.addAction(self.act_water)
@@ -148,12 +159,19 @@ class MalyshataApp:
         self.act_rod.setCheckable(True)
         self.act_rod.triggered.connect(lambda: self._tray_action('rod'))
         self.tray_menu.addAction(self.act_rod)
+        self.act_music = QAction('Музыка (включить / выключить)', self.tray_menu)
+        self.act_music.setCheckable(True)
+        self.act_music.triggered.connect(lambda: self._toggle_music())
+        self.tray_menu.addAction(self.act_music)
         self.act_call = QAction('Позвать котиков', self.tray_menu)
         self.act_call.triggered.connect(lambda: self._tray_action('call'))
         self.tray_menu.addAction(self.act_call)
         self.act_card = QAction('Романтическая открытка', self.tray_menu)
         self.act_card.triggered.connect(lambda: self._tray_action('photo'))
         self.tray_menu.addAction(self.act_card)
+        self.act_gift = QAction('Подарочек от Артура', self.tray_menu)
+        self.act_gift.triggered.connect(lambda: self.open_gift_dialog())
+        self.tray_menu.addAction(self.act_gift)
         self.act_restore_icons = QAction('Вернуть значки на место', self.tray_menu)
         self.act_restore_icons.triggered.connect(lambda: self.restore_desktop_icons())
         self.tray_menu.addAction(self.act_restore_icons)
@@ -169,7 +187,7 @@ class MalyshataApp:
         self.act_toggle_cats.triggered.connect(self._toggle_cats)
         self.tray_menu.addAction(self.act_toggle_cats)
         self.tray_menu.addSeparator()
-        self.act_exit = QAction('Выход', self.tray_menu)
+        self.act_exit = QAction('Отпустить малышат погулять (закрыть приложение)', self.tray_menu)
         self.act_exit.triggered.connect(self.quit)
         self.tray_menu.addAction(self.act_exit)
 
@@ -188,6 +206,8 @@ class MalyshataApp:
         self.act_show_dock.setText('Скрыть панель' if self.dock.isVisible() else 'Показать панель')
         self.act_toggle_cats.setText('Скрыть котиков' if self._cats_visible else 'Показать котиков')
         self.act_rod.setChecked(bool(self.world.fishing))
+        if hasattr(self, 'act_music'):
+            self.act_music.setChecked(self.music.is_playing())
 
     def _on_mode_changed(self, mode) -> None:
         self.dock.set_active_key(mode)
@@ -248,7 +268,7 @@ class MalyshataApp:
 
     # ------------------------------------------------------------------ действия панели
     def _on_dock_action(self, key: str) -> None:
-        if key in ('food', 'water'):
+        if key in ('food', 'water', 'treats'):
             if self.overlay.placement == key:
                 self.overlay.cancel_placement_only()
                 return
@@ -260,8 +280,10 @@ class MalyshataApp:
             self._sync_tray()
             if key == 'food':
                 self.world.show_toast("Кликни по рабочему столу — поставлю миску с кормом. Esc — отмена.", 5.2)
-            else:
+            elif key == 'water':
                 self.world.show_toast("Кликни по рабочему столу — налью водички. Esc — отмена.", 5.2)
+            else:
+                self.world.show_toast("Кликни по рабочему столу — насыплю вкусняшек. Esc — отмена.", 5.2)
             return
         if key == 'rod':
             if not self._cats_visible:
@@ -294,6 +316,66 @@ class MalyshataApp:
         if key == 'hide':
             self.hide_dock()
             return
+        if key == 'music':
+            self._toggle_music()
+            return
+        if key == 'gift':
+            self.open_gift_dialog()
+            return
+        if key == 'quit':
+            self.quit()
+            return
+
+    def _toggle_music(self) -> None:
+        if self.music.is_playing():
+            self.music.pause()
+            now = False
+        else:
+            now = bool(self.music.play())
+            if not now:
+                self.world.show_toast('Не получилось включить музыку: ' + (self.music.last_error or 'проверь файл'), 3.4)
+                self.dock.set_music_active(False)
+                self.act_music.setChecked(False)
+                return
+        self.settings['music_on'] = now
+        save_settings(self.settings)
+        self.dock.set_music_active(now)
+        self.act_music.setChecked(now)
+        self._sync_tray()
+        if now:
+            self.world.show_toast('Музыка зазвучала — средняя громкость ♥', 2.6)
+        else:
+            self.world.show_toast('Музыка выключена', 2.2)
+
+    def open_gift_dialog(self) -> None:
+        if self._gift_open or self._settings_open or self._update_dialog_open or self._quitting:
+            return
+        self._gift_open = True
+        dock_was_visible = self.dock.isVisible()
+        cats_were_visible = self._cats_visible
+        self.overlay.cancel_tool()
+        self.overlay.hide()
+        self.dock.hide()
+        self._sync_tray()
+        try:
+            dlg = GiftDialog()
+            dlg.adjustSize()
+            avail = self.primary.availableGeometry()
+            dlg.move(avail.center().x() - dlg.width() // 2, avail.center().y() - dlg.height() // 2)
+            dlg.exec()
+            dlg.deleteLater()
+        finally:
+            self._gift_open = False
+            self.dock.set_active_key(None)
+            if cats_were_visible:
+                self._cats_visible = True
+                self.overlay.show()
+                self.overlay.raise_()
+            if dock_was_visible:
+                self.dock.show()
+                self.dock.raise_()
+                self._dock_visible = True
+            self._sync_tray()
 
     def _on_dock_moved(self, pos: QPoint) -> None:
         self.settings['dock_pos'] = [int(pos.x()), int(pos.y())]
@@ -312,7 +394,7 @@ class MalyshataApp:
 
     # ------------------------------------------------------------------ обновления
     def _auto_check_updates(self) -> None:
-        if self._quitting or self._settings_open or self._update_dialog_open:
+        if self._quitting or self._settings_open or self._update_dialog_open or self._gift_open:
             return
         if self._update_check_thread is not None:
             return
@@ -329,7 +411,7 @@ class MalyshataApp:
             self.open_update_dialog(info)
 
     def open_update_dialog(self, info=None) -> None:
-        if self._update_dialog_open or self._quitting:
+        if self._update_dialog_open or self._quitting or self._gift_open or self._settings_open:
             return
         self._update_dialog_open = True
         dock_was_visible = self.dock.isVisible()
@@ -465,6 +547,10 @@ class MalyshataApp:
             pass
         try:
             self.icon_bridge.restore_all()
+        except Exception:
+            pass
+        try:
+            self.music.close()
         except Exception:
             pass
         try:

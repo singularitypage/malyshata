@@ -42,8 +42,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_3_0_everywhere():
-    assert __version__ == config.APP_VERSION == '1.3.0'
+def test_version_is_1_4_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.4.0'
 
 
 def test_resources_are_found():

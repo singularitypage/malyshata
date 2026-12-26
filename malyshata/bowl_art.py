@@ -21,9 +21,13 @@ def paint_bowl(p: QPainter, bowl, t: float) -> None:
     amount = _clamp(float(bowl.amount))
     pop = _clamp(float(getattr(bowl, 'pop', 0.0)))
     is_food = bowl.kind == 'food'
-    accent = QColor('#ff9db6') if is_food else QColor('#84c4ea')
-    accent_dark = QColor('#d96f8b') if is_food else QColor('#579fcb')
-    inner_color = QColor('#ead6c7') if is_food else QColor('#b8e4f6')
+    is_treat = bowl.kind == 'treat'
+    if is_treat:
+        accent, accent_dark, inner_color = QColor('#ffca72'), QColor('#d8933e'), QColor('#f7e2b3')
+    elif is_food:
+        accent, accent_dark, inner_color = QColor('#ff9db6'), QColor('#d96f8b'), QColor('#ead6c7')
+    else:
+        accent, accent_dark, inner_color = QColor('#84c4ea'), QColor('#579fcb'), QColor('#b8e4f6')
 
     # Мягкая тень на «полу» (не прыгает вместе с анимацией появления)
     p.save()
@@ -133,6 +137,31 @@ def paint_bowl(p: QPainter, bowl, t: float) -> None:
             p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(QRectF(-17, cy - 3.2, 34, 6.5))
             draw_heart(p, QPointF(0, cy + 0.5), 7.5, QColor('#e6b7c6'))
+    elif is_treat:
+        # Вкусняшки: золотистое печенье с шоколадными капельками.
+        if amount > 0.015:
+            treats = ((-23, -2.0, 5.6, -14), (-10, -7.0, 6.4, 8), (4, -7.0, 5.9, -5), (18, -3.0, 5.7, 13),
+                      (-16, 1.0, 4.9, 4), (-1, -1.0, 5.3, -9), (12, 1.0, 5.0, 7), (25, 0.5, 4.4, -4))
+            n = max(1, min(len(treats), int(round(amount * 8))))
+            for tx, ty, rr, rot in treats[:n]:
+                p.save()
+                p.translate(tx, cy + ty - 1.5)
+                p.rotate(rot)
+                p.setBrush(QColor('#ffd489'))
+                p.setPen(_pen(INK, 2.0))
+                p.drawEllipse(QRectF(-rr, -rr * 0.72, rr * 2.0, rr * 1.44))
+                p.setBrush(QColor(255, 255, 255, 95))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.drawEllipse(QRectF(-rr * 0.58, -rr * 0.52, rr * 0.85, rr * 0.40))
+                p.setBrush(QColor('#b97855'))
+                p.drawEllipse(QRectF(-rr * 0.35, -rr * 0.08, rr * 0.34, rr * 0.34))
+                p.drawEllipse(QRectF(rr * 0.15, rr * 0.05, rr * 0.28, rr * 0.28))
+                p.restore()
+        else:
+            p.setBrush(QColor('#ecd9c6'))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QRectF(-17, cy - 3.0, 34, 6.0))
+            draw_heart(p, QPointF(0, cy + 0.5), 7.0, QColor('#f0caa2'))
     else:
         # Водичка
         p.save()
