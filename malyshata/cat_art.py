@@ -1,10 +1,10 @@
-"""Векторная мультяшная анимация белых малышат в стиле референсов."""
+"""Векторная мультяшная анимация пухлых малышат с разными шубками."""
 from __future__ import annotations
 
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPainterPathStroker, QPen
 
 from .cat_style import CatStyle
 from .theme import draw_heart, draw_sparkle, draw_star_path, lighten
@@ -34,7 +34,7 @@ def _no_pen(p: QPainter) -> None:
 # ---------------------------------------------------------------------------
 
 def _ear_outer(width: float, length: float, bend: float) -> QPainterPath:
-    """Короткое округлое ушко-треугольничек, как у белых котиков с референсов."""
+    """Короткое округлое ушко-треугольничек в стиле референсов."""
     w, h = width, length
     path = QPainterPath()
     path.moveTo(-w * 0.48, 3)
@@ -83,9 +83,169 @@ def _head_path() -> QPainterPath:
 
 
 def _face_patch(style: CatStyle) -> QPainterPath:
-    # На референсах котики чисто белые, без цветных пятен.
+    # Цветные пятна теперь рисуются отдельными узорами ниже.
     return QPainterPath()
 
+
+def _crescent_path(cx: float, cy: float, r: float) -> QPainterPath:
+    outer = QPainterPath()
+    outer.addEllipse(_ellipse(cx, cy, r, r))
+    cut = QPainterPath()
+    cut.addEllipse(_ellipse(cx + r * 0.40, cy - r * 0.30, r * 0.86, r * 0.86))
+    return outer.subtracted(cut)
+
+
+def _draw_head_pattern(p: QPainter, style: CatStyle) -> None:
+    """Узор шубки на мордочке. Вызывается внутри клипа головы, до глаз и носа."""
+    kind = style.pattern
+    if kind == 'none':
+        return
+    pc, pc2 = QColor(style.pattern_color), QColor(style.pattern_color2)
+    p.save()
+    p.setOpacity(1.0)
+    if kind == 'tabby':
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(pc, 4.0, 205))
+        for xt, xb in ((-12.0, -8.0), (0.0, 0.0), (12.0, 8.0)):
+            path = QPainterPath()
+            path.moveTo(xt, -34.0)
+            path.cubicTo(xt, -28.0, xb, -24.0, xb, -14.0)
+            p.drawPath(path)
+        for sign in (-1, 1):
+            for yy in (-8.0, 0.0, 8.0):
+                path = QPainterPath()
+                path.moveTo(sign * 40.0, yy - 1.0)
+                path.quadTo(sign * 33.0, yy + 1.0, sign * 25.0, yy + 3.0)
+                p.drawPath(path)
+    elif kind == 'spots':
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(pc)
+        for cx, cy, rx, ry in ((-21.0, -20.0, 8.5, 7.8), (17.0, -24.0, 7.2, 6.0),
+                              (-5.0, -29.0, 3.8, 3.2), (29.0, -4.0, 5.0, 5.5),
+                              (-29.0, 7.0, 4.5, 4.0), (22.0, 17.0, 4.0, 3.5)):
+            p.drawEllipse(_ellipse(cx, cy, rx, ry))
+        p.setBrush(pc2)
+        for cx, cy, rx, ry in ((-30.0, -9.0, 2.6, 2.4), (9.0, -29.0, 2.4, 2.2), (31.0, 16.0, 2.8, 2.6)):
+            p.drawEllipse(_ellipse(cx, cy, rx, ry))
+    elif kind == 'patches':
+        p.setBrush(pc)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(_ellipse(-20.0, -19.0, 18.0, 16.5))
+        p.drawEllipse(_ellipse(26.0, 7.0, 9.0, 8.5))
+        p.setBrush(pc2)
+        p.drawEllipse(_ellipse(-29.0, 17.0, 5.5, 4.5))
+    elif kind == 'tuxedo':
+        # Белая манишка-мордочка и маленькая звёздочка на лбу.
+        p.setBrush(pc)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(_ellipse(0.0, 23.0, 25.5, 17.0))
+        p.drawEllipse(_ellipse(0.0, 10.0, 9.0, 13.5))
+        p.drawEllipse(_ellipse(-21.0, -24.0, 5.7, 7.4))
+    elif kind == 'calico':
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(pc)
+        p.drawEllipse(_ellipse(-21.0, -22.0, 17.0, 15.0))
+        p.drawEllipse(_ellipse(24.0, 18.0, 8.0, 7.0))
+        p.setBrush(pc2)
+        p.drawEllipse(_ellipse(20.0, -24.0, 15.0, 12.0))
+        p.drawEllipse(_ellipse(-27.0, 12.0, 6.0, 5.0))
+    elif kind == 'moons':
+        p.setBrush(pc)
+        p.setPen(Qt.PenStyle.NoPen)
+        for cx, cy, rr in ((-19.0, -18.0, 8.8), (17.0, -22.0, 5.8), (27.0, 7.0, 3.8), (-29.0, 10.0, 3.1)):
+            p.drawPath(_crescent_path(cx, cy, rr))
+        p.setBrush(pc2)
+        for cx, cy, rr in ((-31.0, -8.0, 1.7), (4.0, -29.0, 1.9), (29.0, -8.0, 1.5)):
+            p.drawEllipse(_ellipse(cx, cy, rr, rr))
+    p.restore()
+
+
+def _draw_body_pattern(p: QPainter, style: CatStyle, cx: float, cy: float, rx: float, ry: float) -> None:
+    """Узор на туловище (вызывается внутри клипа тела)."""
+    kind = style.pattern
+    if kind == 'none' or rx <= 0 or ry <= 0:
+        return
+    pc, pc2 = QColor(style.pattern_color), QColor(style.pattern_color2)
+    p.save()
+    p.setOpacity(1.0)
+    if kind == 'tabby':
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(pc, 4.2, 180))
+        for i in range(4):
+            yy = cy - ry * 0.45 + ry * 0.30 * i
+            path = QPainterPath()
+            path.moveTo(cx - rx * 1.15, yy + ry * 0.05)
+            path.cubicTo(cx - rx * 0.42, yy - ry * 0.22, cx + rx * 0.22, yy + ry * 0.20, cx + rx * 1.15, yy - ry * 0.03)
+            p.drawPath(path)
+    elif kind == 'spots':
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(pc)
+        for fx, fy, sw, sh in ((-0.56, -0.24, 0.18, 0.18), (0.12, -0.55, 0.16, 0.15),
+                               (-0.05, 0.30, 0.22, 0.17), (0.55, 0.12, 0.15, 0.14),
+                               (-0.55, 0.43, 0.09, 0.09)):
+            p.drawEllipse(_ellipse(cx + rx * fx, cy + ry * fy, rx * sw, ry * sh))
+    elif kind == 'patches':
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(pc)
+        p.drawEllipse(_ellipse(cx - rx * 0.45, cy - ry * 0.20, rx * 0.50, ry * 0.56))
+        p.drawEllipse(_ellipse(cx + rx * 0.33, cy + ry * 0.24, rx * 0.24, ry * 0.30))
+        p.setBrush(pc2)
+        p.drawEllipse(_ellipse(cx + rx * 0.52, cy - ry * 0.38, rx * 0.16, ry * 0.19))
+    elif kind == 'tuxedo':
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(pc)
+        p.drawEllipse(_ellipse(cx + rx * 0.32, cy + ry * 0.10, rx * 0.44, ry * 0.62))
+        p.drawEllipse(_ellipse(cx + rx * 0.05, cy - ry * 0.16, rx * 0.25, ry * 0.32))
+    elif kind == 'calico':
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(pc)
+        p.drawEllipse(_ellipse(cx - rx * 0.42, cy - ry * 0.16, rx * 0.50, ry * 0.52))
+        p.drawEllipse(_ellipse(cx + rx * 0.15, cy + ry * 0.33, rx * 0.24, ry * 0.25))
+        p.setBrush(pc2)
+        p.drawEllipse(_ellipse(cx + rx * 0.26, cy + ry * 0.02, rx * 0.34, ry * 0.44))
+    elif kind == 'moons':
+        p.setBrush(pc)
+        p.setPen(Qt.PenStyle.NoPen)
+        for fx, fy, rr in ((-0.35, -0.05, 0.30), (0.30, -0.35, 0.20), (0.28, 0.35, 0.15)):
+            p.drawPath(_crescent_path(cx + rx * fx, cy + ry * fy, rr * min(rx, ry)))
+    p.restore()
+
+
+def _draw_tail_pattern(p: QPainter, path: QPainterPath, style: CatStyle, width: float) -> None:
+    """Полоски/пятнышки прямо на хвосте, не выходящие за контур."""
+    kind = style.pattern
+    if kind == 'none' or path.isEmpty():
+        return
+    pc, pc2 = QColor(style.pattern_color), QColor(style.pattern_color2)
+    stroker = QPainterPathStroker()
+    stroker.setWidth(max(4.0, width - 2.5))
+    stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+    p.save()
+    p.setClipPath(stroker.createStroke(path))
+    p.setOpacity(1.0)
+    if kind == 'tabby':
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(pc, 3.8, 205))
+        for t in (0.30, 0.49, 0.68, 0.86):
+            pt = path.pointAtPercent(t)
+            a = path.pointAtPercent(max(0.0, t - 0.02))
+            b = path.pointAtPercent(min(1.0, t + 0.02))
+            p.save()
+            p.translate(pt)
+            p.rotate(math.degrees(math.atan2(b.y() - a.y(), b.x() - a.x())))
+            p.drawLine(QPointF(0.0, -width * 0.8), QPointF(0.0, width * 0.8))
+            p.restore()
+    else:
+        p.setPen(Qt.PenStyle.NoPen)
+        for i, t in enumerate((0.28, 0.50, 0.72, 0.90)):
+            pt = path.pointAtPercent(t)
+            if kind == 'moons':
+                p.setBrush(pc)
+                p.drawPath(_crescent_path(pt.x(), pt.y(), width * 0.28))
+            else:
+                p.setBrush(pc if i % 2 == 0 else pc2) if kind == 'calico' else p.setBrush(pc)
+                p.drawEllipse(_ellipse(pt.x(), pt.y(), width * 0.30, width * 0.28))
+    p.restore()
 
 def _draw_eye(p: QPainter, cx: float, cy: float, state: str, style: CatStyle,
               near: bool = True) -> None:
@@ -187,7 +347,7 @@ def _draw_charm(p: QPainter, style: CatStyle, cx: float, cy: float, size: float 
 
 
 def _draw_bandana(p: QPainter, style: CatStyle, cx: float, cy: float, scale: float = 1.0) -> None:
-    # Референсы — чистые белые котики; шейные платочки убраны.
+    # Шейные платочки убраны: узор шубки говорит сам за себя.
     return
 
 
@@ -229,6 +389,8 @@ def draw_head(p: QPainter, style: CatStyle, *, cx: float, cy: float, t: float, s
     p.setBrush(QColor(style.shade))
     p.drawEllipse(_ellipse(-6.5, 13.0, 6.6, 5.7))
     p.drawEllipse(_ellipse(6.5, 13.0, 6.6, 5.7))
+    p.setOpacity(1.0)
+    _draw_head_pattern(p, style)
     p.restore()
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(_pen(INK, 3.15))
@@ -341,6 +503,7 @@ def _stroke_tail(p: QPainter, path: QPainterPath, style: CatStyle, tip: QPointF,
     p.drawPath(path)
     p.setPen(_pen(QColor(style.base), width))
     p.drawPath(path)
+    _draw_tail_pattern(p, path, style, width)
     p.setBrush(QColor(style.patch))
     p.setPen(_pen(INK, 2.5))
     p.drawEllipse(_ellipse(tip.x(), tip.y(), width * 0.53, width * 0.56))
@@ -434,6 +597,7 @@ def _draw_quadruped(p: QPainter, style: CatStyle, t: float, seed: float, mode: s
     p.setOpacity(1.0)
     p.setBrush(QColor(255, 255, 255, 95 if style.key != "tofu" else 70))
     p.drawEllipse(_ellipse(14, body_cy + 9, 22, 14))
+    _draw_body_pattern(p, style, 0.0, body_cy, 37.0, 26.0)
     p.restore()
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(_pen(INK, 3.2))
@@ -485,6 +649,7 @@ def _draw_eating(p: QPainter, style: CatStyle, t: float, seed: float, mode: str,
     p.setBrush(QColor(style.shade))
     p.setOpacity(0.6)
     p.drawEllipse(_ellipse(-2, -22.0 + bob, 36.0, 12.0))
+    _draw_body_pattern(p, style, -3.0, -43.0 + bob, 35.0, 24.0)
     p.restore()
     p.setOpacity(1.0)
     p.setBrush(Qt.BrushStyle.NoBrush)
@@ -558,6 +723,7 @@ def _draw_sitting(p: QPainter, style: CatStyle, t: float, seed: float, mode: str
     p.setOpacity(1.0)
     p.setBrush(QColor(255, 255, 255, 100 if style.key != "tofu" else 70))
     p.drawEllipse(_ellipse(20, -33, 16, 28))
+    _draw_body_pattern(p, style, 7.0, -44.0 + bob * 0.5, 30.5, 37.5)
     p.restore()
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(_pen(INK, 3.2))
@@ -640,10 +806,7 @@ def _draw_sleep(p: QPainter, style: CatStyle, t: float, seed: float, on_icon: bo
     p.setOpacity(1.0)
     p.setBrush(QColor(255, 255, 255, 70))
     p.drawEllipse(QRectF(-40, -53, 42, 13))
-    # пятнышко на спинке
-    p.setBrush(QColor(style.patch))
-    p.setOpacity(0.82)
-    p.drawEllipse(_ellipse(-27, -38, 15, 13))
+    _draw_body_pattern(p, style, -7.0, -31.0, 50.0, 28.0)
     p.setOpacity(1.0)
     p.restore()
     p.setBrush(Qt.BrushStyle.NoBrush)
@@ -796,7 +959,7 @@ class QFontFactory:
 # ---------------------------------------------------------------------------
 
 def paint_cat_head_icon(p: QPainter, rect: QRectF, style: CatStyle, *, happy: bool = True) -> None:
-    """Портрет белого малыша для иконки приложения и логотипа панели."""
+    """Портрет малыша для иконки приложения и логотипа панели."""
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     size = min(rect.width(), rect.height())

@@ -66,6 +66,24 @@ def paint_ui_icon(p: QPainter, name: str, cx: float, cy: float, size: float, *,
         p.setPen(_pen(QColor(255, 169, 145, 230), 2.0))
         steam = QPainterPath(); steam.moveTo(8, -12); steam.cubicTo(11, -14, 6, -15, 9, -18)
         p.drawPath(steam)
+    elif name == 'treats':
+        # Печенюшка с сердечком и шоколадными капельками — кнопка «Вкусняшки».
+        biscuit = QRadialGradient(-5.0, -6.0, 22.0)
+        biscuit.setColorAt(0.0, QColor('#ffe7a6'))
+        biscuit.setColorAt(0.55, QColor('#f7c66d'))
+        biscuit.setColorAt(1.0, QColor('#e7a349'))
+        p.setBrush(biscuit)
+        p.setPen(_pen(INK, 2.7))
+        p.drawEllipse(QRectF(-14.0, -14.0, 28.0, 28.0))
+        p.setBrush(QColor(255, 255, 255, 70))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QRectF(-10.5, -11.2, 12.0, 5.0))
+        p.setBrush(QColor('#94552f'))
+        for cx, cy, rx, ry in ((-8.0, -4.5, 1.9, 1.7), (7.0, -6.0, 1.7, 1.5),
+                                (7.3, 7.2, 2.1, 1.9), (-7.0, 7.4, 1.7, 1.5)):
+            p.drawEllipse(QRectF(cx - rx, cy - ry, rx * 2.0, ry * 2.0))
+        draw_heart(p, QPointF(0.0, 1.0), 10.5, '#ff91ad', INK, 1.5)
+        draw_sparkle(p, QPointF(13.0, -12.5), 5.0, '#fff0ad', 12)
     elif name == 'water':
         bowl = QPainterPath()
         bowl.moveTo(-15, 4)

@@ -3,13 +3,12 @@ from __future__ import annotations
 import math
 from types import SimpleNamespace
 
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QColor, QImage
 from PySide6.QtWidgets import QApplication
 
-from malyshata.cat_style import style_for_slot
+from malyshata.cat_style import STYLES, style_for_slot
 from malyshata.config import asset_path, default_photo_path
-from malyshata.pixel_art import (_PAL_BYTES, BLUSH, DEEP, INK, PINK, SHADE, SPRITE_H, SPRITE_W,
-                                 WHITE, PixelCatArt)
+from malyshata.pixel_art import INK, SPRITE_H, SPRITE_W, PixelCatArt, style_palette
 
 
 def proxy(mode='sit', phase=0.0, **kw):
@@ -28,7 +27,8 @@ def test_all_cat_states_generate_clean_2x_pixel_sprites():
     bank = PixelCatArt()
     cases = [('sit', 0.25), ('sleep', 0.3), ('walk', 0.0), ('chase_cursor', 0.0),
              ('eat', 0.1), ('drink', 0.1), ('wake', 0.2), ('pull_card', 0.0)]
-    allowed = set(_PAL_BYTES) | {(INK.red(), INK.green(), INK.blue())}
+    style0 = style_for_slot(0)
+    allowed = set(style_palette(style0)) | {(INK.red(), INK.green(), INK.blue())}
     for mode, tv in cases:
         c = proxy(mode, phase=1.2)
         pm = bank.sprite(c, tv)
@@ -51,20 +51,30 @@ def test_all_cat_states_generate_clean_2x_pixel_sprites():
                 assert col.alpha() == 255
                 colors.add((col.red(), col.green(), col.blue()))
         assert colors <= allowed, f'{mode}: лишние цвета {colors - allowed}'
-        assert (WHITE.red(), WHITE.green(), WHITE.blue()) in colors
-        assert (INK.red(), INK.green(), INK.blue()) in colors
+        base = QColor(style0.base)
+        assert (base.red(), base.green(), base.blue()) in colors
+        dark = {(INK.red(), INK.green(), INK.blue()), (QColor(style0.eye).red(), QColor(style0.eye).green(), QColor(style0.eye).blue())}
+        assert dark & colors
         assert len(colors) >= 4
 
 
-def test_white_blush_pink_ears_are_present_in_sit_sprite():
+def test_six_distinct_coats_and_patterns_are_rendered():
+    assert len(STYLES) == 6
+    assert len({s.base for s in STYLES}) == 6, 'у всех шести котиков разный базовый окрас'
+    assert len({s.pattern for s in STYLES}) == 6, 'у всех шести котиков свой узор'
+    assert all(s.pattern != 'none' for s in STYLES)
     bank = PixelCatArt()
-    im = opaque_image(bank.sprite(proxy('sit'), 0.4))
-    colors = {(im.pixelColor(x, y).red(), im.pixelColor(x, y).green(), im.pixelColor(x, y).blue())
-              for y in range(0, SPRITE_H, 2) for x in range(0, SPRITE_W, 2)
-              if im.pixelColor(x, y).alpha() > 0}
-    assert (PINK.red(), PINK.green(), PINK.blue()) in colors
-    assert (BLUSH.red(), BLUSH.green(), BLUSH.blue()) in colors
-    assert (SHADE.red(), SHADE.green(), SHADE.blue()) in colors
+    keys = {bank.sprite(proxy('sit', style=s), 0.4).cacheKey() for s in STYLES}
+    assert len(keys) == 6, 'спрайты разных окрасов не должны переиспользовать один кэш'
+    for style in STYLES:
+        im = opaque_image(bank.sprite(proxy('sit', style=style), 0.4))
+        colors = {(im.pixelColor(x, y).red(), im.pixelColor(x, y).green(), im.pixelColor(x, y).blue())
+                  for y in range(0, SPRITE_H, 2) for x in range(0, SPRITE_W, 2)
+                  if im.pixelColor(x, y).alpha() > 0}
+        palette = set(style_palette(style))
+        assert len(colors & palette) >= 4
+        ear = QColor(style.ear_inner)
+        assert (ear.red(), ear.green(), ear.blue()) in colors
 
 
 def test_idle_animation_changes_frames_and_reuses_cache():

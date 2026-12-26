@@ -39,21 +39,33 @@ _INK_RGB = (INK.red(), INK.green(), INK.blue())
 PIXEL_STYLE = STYLES[0]
 
 
-def _nearest_color(r: int, g: int, b: int) -> tuple[int, int, int]:
-    if r + g + b < 322:
-        return _INK_RGB
-    best = 0
+def style_palette(style: CatStyle) -> list[tuple[int, int, int]]:
+    """Своя маленькая палитра для окраса: основа, тень, узор, ушки, глаза."""
+    out: list[tuple[int, int, int]] = []
+    for raw in (style.base, style.shade, style.patch, style.pattern_color, style.pattern_color2,
+                style.ear_inner, style.accent, style.eye, style.white):
+        c = QColor(raw)
+        rgb = (c.red(), c.green(), c.blue())
+        if rgb not in out:
+            out.append(rgb)
+    if _INK_RGB not in out:
+        out.append(_INK_RGB)
+    return out
+
+
+def _nearest_color(r: int, g: int, b: int, palette: list[tuple[int, int, int]]) -> tuple[int, int, int]:
+    best = palette[-1]
     bd = 10 ** 9
-    for i, (pr, pg, pb) in enumerate(_PAL_BYTES):
+    for pr, pg, pb in palette:
         d = (r - pr) ** 2 + (g - pg) ** 2 + (b - pb) ** 2
         if d < bd:
             bd = d
-            best = i
-    return _PAL_BYTES[best]
+            best = (pr, pg, pb)
+    return best
 
 
-def _quantize(small: QImage) -> QImage:
-    """Превращает уменьшенный кадр в честный пиксель-арт из 6 цветов."""
+def _quantize(small: QImage, palette: list[tuple[int, int, int]]) -> QImage:
+    """Превращает уменьшенный кадр в пиксель-арт в палитре окраса этого котика."""
     img = small.convertToFormat(QImage.Format.Format_RGBA8888)
     w, h = img.width(), img.height()
     src = img.constBits().tobytes()
@@ -66,7 +78,7 @@ def _quantize(small: QImage) -> QImage:
         key = (src[i] << 16) | (src[i + 1] << 8) | src[i + 2]
         rgb = cache.get(key)
         if rgb is None:
-            rgb = _nearest_color(src[i], src[i + 1], src[i + 2])
+            rgb = _nearest_color(src[i], src[i + 1], src[i + 2], palette)
             cache[key] = rgb
         out[i] = rgb[0]; out[i + 1] = rgb[1]; out[i + 2] = rgb[2]; out[i + 3] = 255
     return QImage(bytes(out), w, h, w * 4, QImage.Format.Format_RGBA8888).copy()
@@ -75,7 +87,7 @@ def _quantize(small: QImage) -> QImage:
 class PixelCatArt:
     """Кадры всех состояний. Спрайт печётся один раз и затем только блитится."""
 
-    def __init__(self, max_entries: int = 260):
+    def __init__(self, max_entries: int = 420):
         self._cache: OrderedDict[tuple, QPixmap] = OrderedDict()
         self.max_entries = max_entries
         self.hits = 0
@@ -159,8 +171,9 @@ class PixelCatArt:
         pp.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
         pp.translate(ART_ORIGIN_X, ART_ORIGIN_Y)
         pp.scale(ART_SCALE * STRETCH_X, ART_SCALE)
+        style = spec.get('style', PIXEL_STYLE)
         proxy = SimpleNamespace(
-            style=PIXEL_STYLE, seed=1.37, x=0.0, y=0.0, scale=1.0, facing=1,
+            style=style, seed=1.37, x=0.0, y=0.0, scale=1.0, facing=1,
             mode=spec['mode'], phase=spec.get('phase', 0.0), hop_offset=0.0,
             state_t=0.2, state_dur=0.34,
             pet_until=999.0 if spec.get('pet') else -1.0,
@@ -170,7 +183,7 @@ class PixelCatArt:
         )
         paint_cat(pp, proxy, spec['t'], draw_shadow=False)
         pp.end()
-        q = _quantize(small)
+        q = _quantize(small, style_palette(style))
         big = q.scaled(SPRITE_W, SPRITE_H, Qt.AspectRatioMode.IgnoreAspectRatio,
                        Qt.TransformationMode.FastTransformation)
         pm = QPixmap.fromImage(big)
@@ -178,10 +191,14 @@ class PixelCatArt:
         return pm
 
     def sprite(self, cat, t: float) -> QPixmap:
+        style = getattr(cat, 'style', PIXEL_STYLE)
         key, spec = self._frame(cat, t)
+        key = (style.key, key)
         pm = self._cache.get(key)
         if pm is None:
             self.misses += 1
+            spec = dict(spec)
+            spec['style'] = style
             pm = self._build(spec)
             self._cache[key] = pm
             if len(self._cache) > self.max_entries:

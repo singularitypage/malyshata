@@ -250,3 +250,15 @@ def test_music_asset_and_installer_files_are_present():
     root = Path(__file__).resolve().parent.parent
     assert (root / 'Установить Малышат.bat').is_file()
     assert (root / 'install.ps1').is_file()
+
+
+def test_treats_ui_icon_draws_picture():
+    from PySide6.QtGui import QImage, QPainter
+    from malyshata.ui_icons import paint_ui_icon
+    im = QImage(80, 80, QImage.Format.Format_ARGB32_Premultiplied)
+    im.fill(0)
+    p = QPainter(im)
+    paint_ui_icon(p, 'treats', 40, 40, 72.0, accent='#f0ad46')
+    p.end()
+    painted = sum(1 for y in range(80) for x in range(80) if im.pixelColor(x, y).alpha() > 0)
+    assert painted > 600, 'на кнопке «Вкусняшки» должна быть нарисована картинка'
