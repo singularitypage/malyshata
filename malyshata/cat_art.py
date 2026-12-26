@@ -375,7 +375,7 @@ def _draw_quadruped(p: QPainter, style: CatStyle, t: float, seed: float, mode: s
                     phase: float, *, pet: bool = False, sparkle_eyes: bool = False,
                     tongue: bool = False, happy_eyes: bool = False) -> None:
     fast = mode in ("flee", "chase_cursor", "chase_toy", "fetch_card")
-    walking = mode in ("walk", "to_food", "to_water", "pull_card") or fast
+    walking = mode in ("walk", "to_food", "to_water", "pull_card", "drag_icon") or fast
     if fast:
         amp, lift_amp, step_w = 20.0, 12.0, 1.0
     elif walking:
@@ -443,15 +443,16 @@ def _draw_quadruped(p: QPainter, style: CatStyle, t: float, seed: float, mode: s
     _draw_bandana(p, style, 25.0, body_cy - 11.5, 1.0)
 
     # Голова (наклон вперёд, когда тянет открытку)
-    lean = -6.0 if mode == "pull_card" else (5.0 if fast else 0.0)
+    lean = -6.0 if mode == "pull_card" else (5.0 if (fast or mode == "drag_icon") else 0.0)
     head_tilt = (lean + 4.0 * math.sin(t * 1.6 + seed)) if walking else 2.5 * math.sin(t * 1.2 + seed) * 0.5
-    eyes = "wide" if fast else ("happy" if (pet or happy_eyes) else "open")
+    # Бег: обычные круглые глазки с бликами — никаких безумных «широких» глаз.
+    eyes = "happy" if (pet or happy_eyes) else "open"
     if mode == "pull_card":
         eyes = "open"  # упорно тянет, глаза открыты
     ear_l, ear_r, ear_len = (-30.0, -15.0, 55.0) if fast else ((-12.0, 6.0, 56.0) if mode == "pull_card" else (-10.0, 8.0, 56.0))
     if pet:
         ear_l, ear_r = -6.0, 6.0
-    open_mouth = bool(tongue or (fast and math.sin(t * 6 + seed) > 0.45))
+    open_mouth = bool(tongue)
     mouth = "open" if open_mouth else "closed"
     draw_head(
         p, style, cx=30.0 + (1.0 if fast else 0.0), cy=-99.0 + bob + (1.5 if fast else 0.0),
@@ -517,7 +518,7 @@ def _draw_eating(p: QPainter, style: CatStyle, t: float, seed: float, mode: str,
 
 def _draw_sitting(p: QPainter, style: CatStyle, t: float, seed: float, mode: str,
                   *, pet: bool = False, sparkle_eyes: bool = False, groom: bool = False,
-                  wake_progress: float = -1.0) -> None:
+                  wake_progress: float = -1.0, curious: bool = False) -> None:
     # Поза для пробуждения тоже сидячая, но с широко распахнутыми глазами
     breath = math.sin(t * 1.9 + seed)
     bob = 0.8 * breath
@@ -575,8 +576,11 @@ def _draw_sitting(p: QPainter, style: CatStyle, t: float, seed: float, mode: str
 
     # Голова
     eyes = "wide" if mode == "wake" else ("happy" if (pet or groom or sparkle_eyes) else "open")
-    head_tilt = 2.0 * math.sin(t * 1.1 + seed)
+    head_tilt = (4.5 * math.sin(t * 1.25 + seed * 0.7) + 2.0 if curious
+                 else 2.0 * math.sin(t * 1.1 + seed))
     ear_l, ear_r = -10.0, 8.0
+    if curious:
+        ear_l, ear_r = -12.0, 9.5
     if mode == "wake":
         ear_l, ear_r = -3.0, 2.5
     elif pet:
@@ -740,9 +744,13 @@ def paint_cat(p: QPainter, cat, t: float, *, draw_shadow: bool = True) -> None:
         _draw_sleep(p, style, t, seed, bool(getattr(cat, "sleep_on_icon", False)))
     elif mode in ("eat", "drink"):
         _draw_eating(p, style, t, seed, mode, getattr(cat, "phase", 0.0), pet)
-    elif mode in ("sit", "wake"):
+    elif mode in ("sit", "wake", "curious"):
         _draw_sitting(p, style, t, seed, mode, pet=pet, sparkle_eyes=sparkle_eyes,
-                      groom=groom, wake_progress=getattr(cat, "state_t", 0.0) if mode == "wake" else -1.0)
+                      groom=groom, curious=(mode == "curious"),
+                      wake_progress=getattr(cat, "state_t", 0.0) if mode == "wake" else -1.0)
+    elif mode == "joy":
+        _draw_quadruped(p, style, t, seed, mode, getattr(cat, "phase", 0.0),
+                        pet=True, sparkle_eyes=sparkle_eyes, happy_eyes=True)
     else:
         _draw_quadruped(p, style, t, seed, mode, getattr(cat, "phase", 0.0),
                         pet=pet, sparkle_eyes=sparkle_eyes, tongue=(mode == "drink"))

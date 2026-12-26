@@ -11,13 +11,10 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QSystemTrayIco
 
 from . import __version__
 from .card_art import prepare_photo_cover
-from pathlib import Path
-
-from .config import (APP_NAME, APP_TITLE, asset_path, copy_user_photo, data_dir, default_photo_path,
-                     is_autostart_enabled, load_settings, photo_path_for, reset_user_photo, save_settings,
-                     set_autostart)
+from .config import (APP_NAME, APP_TITLE, asset_path, data_dir, is_autostart_enabled, load_settings,
+                     save_settings, set_autostart)
+from .icon_bridge import DesktopIconBridge
 from .moments import MOMENTS
-from .desktop_icons import fallback_icon_anchors, query_desktop_icon_anchors
 from .dock import DockWindow
 from .overlay import Overlay
 from .settings_dialog import SettingsDialog
@@ -43,7 +40,7 @@ def _set_windows_app_id() -> None:
     if os.name == 'nt':
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Artisha.Malyshata.1')
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('Artisha StudioStudio.Malyshata.1')
         except Exception:
             pass
 
@@ -60,14 +57,19 @@ class MalyshataApp:
         self.W = float(self.avail.width())
         self.H = float(self.avail.height())
 
-        anchors = self._desktop_icon_anchors()
+        self.dpr = float(self.primary.devicePixelRatio() or 1.0)
+        self.icon_bridge = DesktopIconBridge(self.W, self.H, self.avail.x(), self.avail.y(), self.dpr)
         self.world = World(
-            width=self.W, height=self.H, icon_anchors=anchors,
+            width=self.W, height=self.H, icon_anchors=self.icon_bridge.anchors,
+            icon_names=self.icon_bridge.names,
+            icon_curiosity=int(self.settings.get('icon_curiosity', 55)),
+            icon_mischief=int(self.settings.get('icon_mischief', 4)),
             cat_count=int(self.settings.get('cat_count', 3)),
             rng_seed=int(time.time()) & 0x7fffffff,
             cursor_chase=bool(self.settings.get('cursor_chase', True)),
             auto_cards=bool(self.settings.get('auto_cards', True)),
         )
+        self.icon_bridge.attach_world(self.world)
         self.photo_covers = self._build_photo_covers()
         self.photo_cover = self.photo_covers[0]
         self.overlay = Overlay(self.world, self.photo_covers, self.avail.topLeft(), self.avail.size())
@@ -108,14 +110,7 @@ class MalyshataApp:
         self._update_timer.start()
 
     def _build_photo_covers(self) -> list:
-        """Шесть встроенных фото либо одно выбранное своё — для всех открыток."""
-        custom = self.settings.get('photo') or ''
-        if custom:
-            path = photo_path_for(self.settings)
-            if Path(path).resolve() != default_photo_path().resolve():
-                cover = prepare_photo_cover(path, width=372, height=350, dpr=2.0)
-                if cover is not None and not cover.isNull():
-                    return [cover] * len(MOMENTS)
+        """Только встроенная галерея из шести фотографий."""
         covers = []
         fallback = prepare_photo_cover(str(asset_path('default_photo.png')), width=372, height=350, dpr=2.0)
         for moment in MOMENTS:
@@ -124,25 +119,6 @@ class MalyshataApp:
                 cover = fallback
             covers.append(cover)
         return covers
-
-    def _desktop_icon_anchors(self) -> list[tuple[float, float]]:
-        raw = query_desktop_icon_anchors()
-        dpr = float(self.primary.devicePixelRatio()) if self.primary else 1.0
-        origin = self.avail.topLeft()
-        mapped: list[tuple[float, float]] = []
-        for px, py in raw:
-            lx = px / dpr - origin.x()
-            ly = py / dpr - origin.y()
-            if 56 <= lx <= self.W - 56 and 90 <= ly <= self.H - 116:
-                mapped.append((lx, ly))
-        # убираем слишком близкие дубли
-        unique: list[tuple[float, float]] = []
-        for p in mapped:
-            if all(abs(p[0] - q[0]) + abs(p[1] - q[1]) > 24 for q in unique):
-                unique.append(p)
-        if len(unique) < 4:
-            unique.extend(fallback_icon_anchors(self.W, self.H))
-        return unique
 
     def _show_first_run_toast(self) -> None:
         self.world.show_toast(
@@ -153,7 +129,7 @@ class MalyshataApp:
     # ------------------------------------------------------------------ трей
     def _build_tray(self) -> None:
         self.tray = QSystemTrayIcon(QIcon(str(asset_path('app_icon.ico'))), self.app)
-        self.tray.setToolTip('Малышата — пушистые котики от Artisha')
+        self.tray.setToolTip('Малышата — пушистые котики от Artisha Studio')
         self.tray_menu = __import__('PySide6.QtWidgets', fromlist=['QMenu']).QMenu()
         self.tray_menu.setToolTipsVisible(True)
 
@@ -178,6 +154,9 @@ class MalyshataApp:
         self.act_card = QAction('Романтическая открытка', self.tray_menu)
         self.act_card.triggered.connect(lambda: self._tray_action('photo'))
         self.tray_menu.addAction(self.act_card)
+        self.act_restore_icons = QAction('Вернуть значки на место', self.tray_menu)
+        self.act_restore_icons.triggered.connect(lambda: self.restore_desktop_icons())
+        self.tray_menu.addAction(self.act_restore_icons)
         self.tray_menu.addSeparator()
 
         self.act_update = QAction('Проверить обновления…', self.tray_menu)
@@ -320,6 +299,17 @@ class MalyshataApp:
         self.settings['dock_pos'] = [int(pos.x()), int(pos.y())]
         save_settings(self.settings)
 
+    def restore_desktop_icons(self, announce: bool = True) -> int:
+        """Кнопка «Вернуть значки на место» и уборка при выходе."""
+        try:
+            restored = int(self.icon_bridge.restore_all())
+        except Exception:
+            restored = 0
+        if announce:
+            text = 'Готово: значки снова на своих местах ♥' if restored else 'Значки уже на своих местах ♥'
+            self.world.show_toast(text, 2.8)
+        return restored
+
     # ------------------------------------------------------------------ обновления
     def _auto_check_updates(self) -> None:
         if self._quitting or self._settings_open or self._update_dialog_open:
@@ -397,7 +387,7 @@ class MalyshataApp:
         self._sync_tray()
         try:
             names = [c.name for c in self.world.cats]
-            dlg = SettingsDialog(self.settings, names)
+            dlg = SettingsDialog(self.settings, names, restore_callback=self.restore_desktop_icons)
             # центрируем на экране
             dlg.adjustSize()
             avail = self.primary.availableGeometry()
@@ -422,18 +412,6 @@ class MalyshataApp:
     def _apply_settings_dialog(self, dlg: SettingsDialog) -> None:
         vals = dlg.result_values()
         errors: list[str] = []
-        photo_changed = False
-        if vals['photo_changed']:
-            if vals['new_photo_source']:
-                try:
-                    self.settings['photo'] = copy_user_photo(vals['new_photo_source'])
-                    photo_changed = True
-                except Exception as exc:
-                    errors.append(f'Не удалось сохранить фото: {exc}')
-            else:
-                reset_user_photo(self.settings)
-                self.settings['photo'] = ''
-                photo_changed = True
         self.settings['cursor_chase'] = bool(vals['cursor_chase'])
         self.settings['auto_cards'] = bool(vals['auto_cards'])
         self.world.cursor_chase = bool(vals['cursor_chase'])
@@ -451,20 +429,17 @@ class MalyshataApp:
         if new_count != len(self.world.cats):
             self.world.set_cat_count(new_count)
         self.settings['cat_count'] = new_count
+        curiosity = int(vals.get('icon_curiosity', self.settings.get('icon_curiosity', 55)))
+        mischief = int(vals.get('icon_mischief', self.settings.get('icon_mischief', 4)))
+        self.settings['icon_curiosity'] = curiosity
+        self.settings['icon_mischief'] = mischief
+        self.world.configure_icon_behavior(curiosity, mischief)
         try:
             if bool(vals['autostart']) != is_autostart_enabled():
                 set_autostart(bool(vals['autostart']))
         except Exception as exc:
             errors.append(f'Не удалось изменить автозапуск: {exc}')
         save_settings(self.settings)
-        if photo_changed:
-            self.photo_covers = self._build_photo_covers()
-            self.photo_cover = self.photo_covers[0]
-            self.overlay.photo_covers = self.photo_covers
-            self.overlay.photo_cover = self.photo_cover
-            if self.world.card is not None:
-                self.world.card.flip_t = 0.42
-                self.world.card.bounce = 0.0
         if errors:
             QMessageBox.warning(self.dock, 'Малышата', '\n'.join(errors))
 
@@ -486,6 +461,10 @@ class MalyshataApp:
                 self.settings['dock_pos'] = [int(p.x()), int(p.y())]
             self.settings['cat_count'] = len(self.world.cats)
             save_settings(self.settings)
+        except Exception:
+            pass
+        try:
+            self.icon_bridge.restore_all()
         except Exception:
             pass
         try:
@@ -519,7 +498,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_TITLE)
-    app.setOrganizationName('Artisha')
+    app.setOrganizationName('Artisha Studio')
     app.setApplicationVersion(__version__)
     app.setQuitOnLastWindowClosed(False)
     app.setStyle('Fusion')

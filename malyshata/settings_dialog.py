@@ -1,335 +1,356 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
-import os
-from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                               QMessageBox, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtCore import QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
-from .card_art import prepare_photo_cover
-from .config import (asset_path, default_photo_path, is_autostart_enabled, photo_path_for)
-from .theme import INK, INK_SOFT, font, handwritten
-
-
-class CountStepper(QWidget):
-    """Аккуратный счётчик с кнопками «−» и «+»."""
-
-    valueChanged = Signal(int)
-
-    def __init__(self, value: int = 3, minimum: int = 1, maximum: int = 6, parent=None):
-        super().__init__(parent)
-        self._minimum = minimum
-        self._maximum = maximum
-        self._value = max(minimum, min(maximum, int(value)))
-        self.setFixedHeight(40)
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(5)
-        self.minus = QPushButton('−', self)
-        self.minus.setObjectName('StepButton')
-        self.minus.setFixedSize(38, 38)
-        self.minus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.minus.setAccessibleName('Уменьшить количество котиков')
-        self.minus.clicked.connect(lambda: self._step(-1))
-        self.value_label = QLabel(str(self._value), self)
-        self.value_label.setObjectName('StepValue')
-        self.value_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.value_label.setFixedSize(52, 38)
-        self.plus = QPushButton('+', self)
-        self.plus.setObjectName('StepButton')
-        self.plus.setFixedSize(38, 38)
-        self.plus.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.plus.setAccessibleName('Увеличить количество котиков')
-        self.plus.clicked.connect(lambda: self._step(1))
-        layout.addWidget(self.minus)
-        layout.addWidget(self.value_label)
-        layout.addWidget(self.plus)
-        self._refresh()
-
-    def _step(self, delta: int) -> None:
-        new = max(self._minimum, min(self._maximum, self._value + delta))
-        if new != self._value:
-            self._value = new
-            self._refresh()
-            self.valueChanged.emit(new)
-
-    def _refresh(self) -> None:
-        self.value_label.setText(str(self._value))
-        self.minus.setEnabled(self._value > self._minimum)
-        self.plus.setEnabled(self._value < self._maximum)
-
-    def value(self) -> int:
-        return self._value
+from . import __version__
+from .cat_style import STYLES
+from .config import asset_path
+from .theme import font
 
 
-class PhotoPreview(QWidget):
-    def __init__(self, path: str, parent=None):
-        super().__init__(parent)
-        self.setFixedSize(132, 124)
-        self._pix = None
-        self._error = False
-        self.set_path(path)
+def _count_word(n: int) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        word = 'котик'
+    elif 2 <= n % 10 <= 4 and not (12 <= n % 100 <= 14):
+        word = 'котика'
+    else:
+        word = 'котиков'
+    return f'{n} {word}'
 
-    def set_path(self, path: str) -> None:
-        self._pix = prepare_photo_cover(path, width=132, height=124, dpr=1.6)
-        self._error = self._pix is None or self._pix.isNull()
-        self.update()
+
+def _curiosity_word(v: int) -> str:
+    if v <= 0:
+        return 'не смотрят'
+    if v <= 25:
+        return 'чуть-чуть'
+    if v <= 60:
+        return 'иногда'
+    if v <= 85:
+        return 'часто'
+    return 'очень часто'
+
+
+def _mischief_word(v: int) -> str:
+    if v <= 0:
+        return 'никогда'
+    if v <= 8:
+        return 'очень редко'
+    if v <= 30:
+        return 'редко'
+    if v <= 65:
+        return 'иногда'
+    return 'часто'
+
+
+class LozengeCheckBox(QCheckBox):
+    """Мягкий переключатель-пилюля вместо системного квадратика."""
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(text, parent)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFont(font(14.5, QFont.Weight.Medium))
+        self.setFixedHeight(36)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def sizeHint(self) -> QSize:
+        fm = QFontMetrics(self.font())
+        return QSize(fm.horizontalAdvance(self.text()) + 72, 36)
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        r = QRectF(1, 1, self.width() - 2, self.height() - 2)
-        clip = QPainterPath()
-        clip.addRoundedRect(r, 22, 22)
-        p.setClipPath(clip)
-        if self._pix is not None and not self._pix.isNull():
-            p.drawPixmap(r, self._pix, QRectF(0, 0, self._pix.width(), self._pix.height()))
+        checked = self.isChecked()
+        hover = self.underMouse()
+        track = QRectF(1.0, (self.height() - 25.0) / 2.0, 47.0, 25.0)
+        if checked:
+            p.setBrush(QColor('#ff8fa9') if not hover else QColor('#ff9fb6'))
+            p.setPen(QPen(QColor('#de6f8e'), 1.6))
         else:
-            p.fillRect(r, QColor('#f5d6df'))
-            p.setFont(font(13, QFont.Weight.DemiBold))
-            p.setPen(QColor('#8f657b'))
-            p.drawText(r, Qt.AlignmentFlag.AlignCenter, "Фото не\nзагрузилось")
-        p.setClipping(False)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor('#e4becd'), 2.2))
-        p.drawRoundedRect(r, 22, 22)
+            p.setBrush(QColor('#f7e6ec') if not hover else QColor('#f9dce6'))
+            p.setPen(QPen(QColor('#e6bfd0'), 1.6))
+        p.drawRoundedRect(track, 12.5, 12.5)
+        kx = track.right() - 12.8 if checked else track.left() + 12.8
+        p.setBrush(QColor('#fffdf9'))
+        p.setPen(QPen(QColor('#e8b8c8'), 1.3))
+        p.drawEllipse(QRectF(kx - 9.2, track.center().y() - 9.2, 18.4, 18.4))
+        p.setFont(self.font())
+        p.setPen(QColor('#5a3a50'))
+        p.drawText(QRectF(59.0, 0, self.width() - 60.0, self.height()),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
         p.end()
 
 
-class SettingsDialog(QDialog):
-    """Аккуратное окно настроек. Не меняет файлы, пока пользователь не нажал «Сохранить»."""
+class SliderRow(QWidget):
+    """Заголовок, нежная подсказка, значение-облачко и ползунок."""
 
-    def __init__(self, settings: dict, cat_names: list[str], parent=None):
+    def __init__(self, title: str, subtitle: str, minimum: int, maximum: int, value: int,
+                 formatter, ends: tuple[str, str], parent=None):
+        super().__init__(parent)
+        self._formatter = formatter
+        self._minimum = minimum
+        self._maximum = maximum
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        title_label = QLabel(title, self)
+        title_label.setFont(font(16.0, QFont.Weight.DemiBold))
+        title_label.setStyleSheet('color: #54354a;')
+        head.addWidget(title_label)
+        head.addStretch(1)
+        self.badge = QLabel(self)
+        self.badge.setObjectName('ValueBadge')
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.badge.setMinimumHeight(28)
+        head.addWidget(self.badge)
+        lay.addLayout(head)
+        if subtitle:
+            sub = QLabel(subtitle, self)
+            sub.setObjectName('MutedLabel')
+            sub.setFont(font(12.8))
+            sub.setWordWrap(True)
+            lay.addWidget(sub)
+        self.slider = QSlider(Qt.Orientation.Horizontal, self)
+        self.slider.setObjectName('RomanticSlider')
+        self.slider.setRange(minimum, maximum)
+        self.slider.setSingleStep(1)
+        self.slider.setPageStep(max(1, (maximum - minimum) // 6 or 1))
+        self.slider.setValue(value)
+        self.slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.slider.valueChanged.connect(self._changed)
+        lay.addWidget(self.slider)
+        ends_row = QHBoxLayout()
+        for i, text in enumerate(ends):
+            lab = QLabel(text, self)
+            lab.setObjectName('TinyLabel')
+            ends_row.addWidget(lab)
+            if i == 0:
+                ends_row.addStretch(1)
+        lay.addLayout(ends_row)
+        self._changed(value)
+
+    def _changed(self, value: int) -> None:
+        self.badge.setText(self._formatter(int(value)))
+
+    def value(self) -> int:
+        return int(self.slider.value())
+
+
+class SettingsDialog(QDialog):
+    """Романтичное окно настроек: ползунки, мягкие переключатели, без лишнего."""
+
+    def __init__(self, settings: dict, cat_names: list[str] | None = None, parent=None,
+                 restore_callback=None):
         super().__init__(parent)
         self._settings = dict(settings)
-        self._initial_photo = photo_path_for(settings) if settings.get('photo') else str(default_photo_path())
-        self._preview_path = photo_path_for(settings)
-        self.photo_changed = False
-        self.new_photo_source: str | None = None  # None = сбросить на встроенный портрет
+        self._restore_callback = restore_callback
         self.setWindowTitle('Настройки Малышат')
         self.setWindowIcon(QIcon(str(asset_path('app_icon.ico'))))
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setModal(True)
-        self.setMinimumWidth(820)
+        self.setMinimumWidth(900)
         self.setFont(font(14))
         self.setStyleSheet(STYLE)
-        self._build(cat_names)
+        self._build()
         self.adjustSize()
-        # не выше экрана
-        self.setMaximumHeight(760)
+        self.setMaximumHeight(980)
 
-    def _card(self) -> QFrame:
-        f = QFrame(self)
-        f.setObjectName('Card')
-        return f
-
-    def _label(self, text: str, *, muted: bool = False, size: float | None = None,
+    def _label(self, text: str, *, object_name: str | None = None, size: float | None = None,
                weight: QFont.Weight | None = None, wrap: bool = True) -> QLabel:
         lab = QLabel(text, self)
-        if muted:
-            lab.setObjectName('MutedLabel')
+        if object_name:
+            lab.setObjectName(object_name)
         if size is not None or weight is not None:
-            f = lab.font()
-            if size is not None: f.setPixelSize(int(size))
-            if weight is not None: f.setWeight(weight)
+            f = font(size or 14, weight or QFont.Weight.Normal)
             lab.setFont(f)
         lab.setWordWrap(wrap)
         return lab
 
-    def _build(self, cat_names: list[str]) -> None:
+    def _card(self, parent=None) -> QFrame:
+        frame = QFrame(parent or self)
+        frame.setObjectName('Card')
+        return frame
+
+    def _build(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(30, 24, 30, 24)
+        root.setContentsMargins(26, 22, 26, 22)
         root.setSpacing(14)
 
-        # ---- шапка
-        head = QHBoxLayout()
-        head.setSpacing(14)
-        icon_label = QLabel(self)
-        icon_label.setFixedSize(62, 62)
+        # ---- шапка-открытка
+        hero = QFrame(self)
+        hero.setObjectName('Hero')
+        hh = QHBoxLayout(hero)
+        hh.setContentsMargins(22, 16, 24, 16)
+        hh.setSpacing(16)
+        icon_label = QLabel(hero)
+        icon_label.setFixedSize(68, 68)
         icon_label.setPixmap(QPixmap(str(asset_path('app_icon.png'))).scaled(
-            62, 62, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
-        head.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignTop)
+            68, 68, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        hh.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
         titles = QVBoxLayout()
-        titles.setSpacing(1)
-        t = self._label('Настройки Малышат', size=27, weight=QFont.Weight.Bold, wrap=False)
-        t.setObjectName('Title')
-        titles.addWidget(t)
-        titles.addWidget(self._label('Маленькие радости для рабочего стола — по-твоему вкусу', muted=True, size=14, wrap=False))
-        head.addLayout(titles, 1)
-        root.addLayout(head)
+        titles.setSpacing(2)
+        title = QLabel('Настройки Малышат', hero)
+        title.setObjectName('Title')
+        titles.addWidget(title)
+        sub = QLabel('Тёплый уют и немного волшебства для рабочего стола', hero)
+        sub.setObjectName('HeroSub')
+        titles.addWidget(sub)
+        hh.addLayout(titles, 1)
+        heart = QLabel('♡', hero)
+        heart.setObjectName('HeroHeart')
+        hh.addWidget(heart, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
+        ver = QLabel(f'Малышата · {__version__}', hero)
+        ver.setObjectName('VersionPill')
+        hh.addWidget(ver, 0, Qt.AlignmentFlag.AlignBottom)
+        root.addWidget(hero)
 
-        # ---- фото
-        photo_card = self._card()
-        pc = QHBoxLayout(photo_card)
-        pc.setContentsMargins(20, 18, 20, 18)
-        pc.setSpacing(18)
-        self.photo_preview = PhotoPreview(self._preview_path, photo_card)
-        pc.addWidget(self.photo_preview, 0, Qt.AlignmentFlag.AlignVCenter)
-        pv = QVBoxLayout()
-        pv.setSpacing(6)
-        pv.addWidget(self._label('Фото для романтической открытки', size=17, weight=QFont.Weight.DemiBold))
-        pv.addWidget(self._label('Встроенная галерея: 6 личных фотографий с тёплыми подписями. Своё фото заменит их во всех открытках.', muted=True, size=13))
-        self.photo_name_label = self._label('', muted=True, size=12, wrap=False)
-        self.photo_name_label.setStyleSheet('color: #b394a5;')
-        pv.addWidget(self.photo_name_label)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.btn_choose = QPushButton('Выбрать своё фото…', photo_card)
-        self.btn_choose.setObjectName('SoftButton')
-        self.btn_choose.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_choose.clicked.connect(self._choose_photo)
-        self.btn_reset = QPushButton('Вернуть галерею', photo_card)
-        self.btn_reset.setObjectName('SoftButton')
-        self.btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_reset.clicked.connect(self._reset_photo)
-        row.addWidget(self.btn_choose)
-        row.addWidget(self.btn_reset)
-        row.addStretch(1)
-        pv.addLayout(row)
-        pc.addLayout(pv, 1)
-        root.addWidget(photo_card)
-        self._update_photo_name()
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(14)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
 
-        # ---- характер и котики
-        cat_card = self._card()
-        cc = QVBoxLayout(cat_card)
-        cc.setContentsMargins(22, 16, 22, 16)
-        cc.setSpacing(8)
-        crow = QHBoxLayout()
-        crow.setSpacing(12)
-        cl = QVBoxLayout()
-        cl.setSpacing(0)
-        cl.addWidget(self._label('Котиков на прогулке', size=16, weight=QFont.Weight.DemiBold, wrap=False))
-        cl.addWidget(self._label('От 1 до 6. Сейчас: ' + ', '.join(cat_names), muted=True, size=12.5, wrap=False))
-        crow.addLayout(cl, 1)
-        self.count_stepper = CountStepper(int(self._settings.get('cat_count', 3)), 1, 6, cat_card)
-        crow.addWidget(self.count_stepper, 0, Qt.AlignmentFlag.AlignVCenter)
-        cc.addLayout(crow)
-        line = QFrame(cat_card)
-        line.setObjectName('Line')
-        line.setFixedHeight(1)
-        cc.addWidget(line)
-        self.chk_chase = QCheckBox('Иногда бегать за курсором мышки', cat_card)
+        # ---- кошачья компания
+        company = self._card()
+        cv = QVBoxLayout(company)
+        cv.setContentsMargins(20, 16, 20, 16)
+        cv.setSpacing(7)
+        cv.addWidget(self._label('Кошачья компания', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
+        names = ' · '.join(style.name for style in STYLES)
+        cv.addWidget(self._label('Имена: ' + names, object_name='MutedLabel', size=12.4))
+        count = max(1, min(6, int(self._settings.get('cat_count', 3))))
+        self.count_row = SliderRow('Сколько малышат гуляет?',
+                                   'Один сонный котик — уютно, шестеро — целая пушистая банда',
+                                   1, 6, count, _count_word, ('1', '6'), company)
+        cv.addWidget(self.count_row)
+        grid.addWidget(company, 0, 0)
+
+        # ---- характер и забота
+        character = self._card()
+        chv = QVBoxLayout(character)
+        chv.setContentsMargins(20, 16, 20, 16)
+        chv.setSpacing(4)
+        chv.addWidget(self._label('Характер и забота', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
+        self.chk_chase = LozengeCheckBox('Иногда бегать за курсором', character)
         self.chk_chase.setChecked(bool(self._settings.get('cursor_chase', True)))
-        self.chk_chase.setToolTip('Если двигать мышкой, один из котиков может начать охотиться. Отключи, если это мешает работе.')
-        cc.addWidget(self.chk_chase)
-        self.chk_cards = QCheckBox('Иногда приносить романтическую открытку', cat_card)
+        self.chk_chase.setToolTip('Если двигать мышкой, один из котиков иногда начинает охоту')
+        chv.addWidget(self.chk_chase)
+        self.chk_cards = LozengeCheckBox('Приносить романтические открытки', character)
         self.chk_cards.setChecked(bool(self._settings.get('auto_cards', True)))
-        self.chk_cards.setToolTip('Раз в несколько минут котики сами принесут открытку с тёплыми словами.')
-        cc.addWidget(self.chk_cards)
-        self.chk_autostart = QCheckBox('Запускать Малышат вместе с Windows', cat_card)
-        self.chk_autostart.setChecked(is_autostart_enabled())
-        self.chk_autostart.setToolTip('Добавит ярлык в автозагрузку текущего пользователя. Изменение применится после «Сохранить».')
-        cc.addWidget(self.chk_autostart)
-        root.addWidget(cat_card)
+        self.chk_cards.setToolTip('Иногда котик приносит открытку с тёплыми словами')
+        chv.addWidget(self.chk_cards)
+        self.chk_autostart = LozengeCheckBox('Запускать Малышат вместе с Windows', character)
+        self.chk_autostart.setChecked(bool(self._settings.get('autostart', False)))
+        self.chk_autostart.setToolTip('Добавляет приложение в автозагрузку текущего пользователя')
+        chv.addWidget(self.chk_autostart)
+        chv.addStretch(1)
+        grid.addWidget(character, 0, 1)
 
-        # ---- подсказка
-        hint_card = self._card()
-        hint_card.setStyleSheet('QFrame#Card { background-color: #fff3ef; }')
-        hc = QVBoxLayout(hint_card)
-        hc.setContentsMargins(22, 13, 22, 13)
-        hc.setSpacing(2)
-        h_title = self._label('Как играть', size=14, weight=QFont.Weight.DemiBold)
-        h_title.setStyleSheet('color: #8c5e7a;')
-        hc.addWidget(h_title)
-        h_text = self._label('Клик по сонному котику — он проснётся и убежит. Клик по проснувшемуся — погладить. Клик по миске — досыпать. Esc отменяет режим удочки или расстановки.', muted=True, size=12.5)
-        hc.addWidget(h_text)
-        root.addWidget(hint_card)
+        # ---- любопытство и значки
+        curious = self._card()
+        qv = QVBoxLayout(curious)
+        qv.setContentsMargins(20, 16, 20, 16)
+        qv.setSpacing(8)
+        qv.addWidget(self._label('Любопытство и маленькие шалости', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
+        qv.addWidget(self._label('Котята поглядывают на значки рабочего стола, а иногда (очень редко) пытаются утащить значок в зубах. После выхода из игры всё вернётся на места.', object_name='MutedLabel', size=12.8))
+        sliders = QHBoxLayout()
+        sliders.setSpacing(24)
+        self.curiosity_row = SliderRow('Любопытство',
+                                       'Как часто малышата разглядывают значки',
+                                       0, 100, max(0, min(100, int(self._settings.get('icon_curiosity', 55)))),
+                                       _curiosity_word, ('0', '100'), curious)
+        self.mischief_row = SliderRow('Озорство',
+                                      'Попытки перетащить значок — очень редко',
+                                      0, 100, max(0, min(100, int(self._settings.get('icon_mischief', 4)))),
+                                      _mischief_word, ('0', '100'), curious)
+        sliders.addWidget(self.curiosity_row, 1)
+        sliders.addWidget(self.mischief_row, 1)
+        qv.addLayout(sliders)
+        rr = QHBoxLayout()
+        rr.setSpacing(12)
+        self.btn_restore = QPushButton('↩  Вернуть значки на место', curious)
+        self.btn_restore.setObjectName('SoftButton')
+        self.btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_restore.clicked.connect(self._restore_icons)
+        rr.addWidget(self.btn_restore)
+        self.restore_status = QLabel('', curious)
+        self.restore_status.setObjectName('MutedLabel')
+        rr.addWidget(self.restore_status, 1)
+        qv.addLayout(rr)
+        grid.addWidget(curious, 1, 0, 1, 2)
+        root.addLayout(grid)
 
-        # ---- кнопки
+        # ---- нижняя строка
         bottom = QHBoxLayout()
+        bottom.setSpacing(10)
+        sign = QLabel('сделано с любовью · Artisha Studio', self)
+        sign.setObjectName('TinyLabel')
+        bottom.addWidget(sign)
         bottom.addStretch(1)
         cancel = QPushButton('Отмена', self)
         cancel.setObjectName('GhostButton')
         cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel.clicked.connect(self.reject)
-        ok = QPushButton('Сохранить', self)
+        ok = QPushButton('Сохранить ♥', self)
         ok.setObjectName('PrimaryButton')
         ok.setCursor(Qt.CursorShape.PointingHandCursor)
         ok.setDefault(True)
-        ok.clicked.connect(self._accept)
+        ok.clicked.connect(self.accept)
         bottom.addWidget(cancel)
         bottom.addWidget(ok)
         root.addLayout(bottom)
 
-    def _update_photo_name(self) -> None:
-        default = os.path.normcase(os.path.abspath(str(default_photo_path())))
-        current = os.path.normcase(os.path.abspath(self._preview_path)) if self._preview_path else ''
-        if current == default or not self._preview_path:
-            self.photo_name_label.setText('Сейчас: встроенная галерея из 6 фотографий')
-        else:
-            name = os.path.basename(self._preview_path)
-            self.photo_name_label.setText(f'Сейчас: {name}')
-
-    def _choose_photo(self) -> None:
-        start = os.path.dirname(self._preview_path) if self._preview_path else ''
-        path, _ = QFileDialog.getOpenFileName(
-            self, 'Выбери своё фото для открыток', start,
-            'Изображения (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff);;Все файлы (*.*)')
-        if not path:
+    def _restore_icons(self) -> None:
+        if self._restore_callback is None:
+            self.restore_status.setText('Кнопка доступна в приложении')
             return
-        test = prepare_photo_cover(path, width=132, height=124, dpr=1.0)
-        if test is None or test.isNull():
-            QMessageBox.warning(self, 'Не получилось', 'Не удалось открыть это изображение. Попробуй PNG или JPG.')
-            return
-        self._preview_path = path
-        self.photo_preview.set_path(path)
-        self.photo_changed = True
         try:
-            self.new_photo_source = path
+            n = int(self._restore_callback(False))
         except Exception:
-            pass
-        self._update_photo_name()
-
-    def _reset_photo(self) -> None:
-        default = str(default_photo_path())
-        self._preview_path = default
-        self.photo_preview.set_path(default)
-        self.photo_changed = True
-        self.new_photo_source = None
-        self._update_photo_name()
-
-    def _accept(self) -> None:
-        # Проверяем, что выбранное фото всё ещё читается.
-        if self.photo_changed and self.new_photo_source:
-            test = prepare_photo_cover(self.new_photo_source, width=64, height=64, dpr=1.0)
-            if test is None or test.isNull():
-                QMessageBox.warning(self, 'Не получилось', 'Выбранное фото больше не читается. Выбери другое изображение.')
-                return
-        self.accept()
+            n = 0
+        self.restore_status.setText('Готово: значки снова на своих местах ♥' if n
+                                    else 'Все значки уже на своих местах ♥')
 
     def result_values(self) -> dict:
         return {
             'cursor_chase': self.chk_chase.isChecked(),
             'auto_cards': self.chk_cards.isChecked(),
-            'cat_count': int(self.count_stepper.value()),
+            'cat_count': self.count_row.value(),
             'autostart': self.chk_autostart.isChecked(),
-            'photo_changed': bool(self.photo_changed),
-            'new_photo_source': self.new_photo_source,
+            'icon_curiosity': self.curiosity_row.value(),
+            'icon_mischief': self.mischief_row.value(),
         }
 
 
 STYLE = """
 QDialog { background-color: #fff8f0; color: #4b3346; }
 QLabel { color: #4b3346; background: transparent; }
-QLabel#Title { color: #4b3346; }
+QLabel#Title { color: #493045; font-size: 30px; font-weight: 700; }
 QLabel#MutedLabel { color: #91788a; }
-QFrame#Card { background-color: #fffcf7; border: 1.5px solid #eed9df; border-radius: 20px; }
-QFrame#line, QFrame#Line { background-color: #f1dfe5; border: none; max-height: 1px; min-height: 1px; }
+QLabel#TinyLabel { color: #b193a3; font-size: 12px; }
+QLabel#HeroSub { color: #916e83; font-size: 14px; }
+QLabel#HeroHeart { color: #ff8fa9; font-size: 40px; }
+QLabel#VersionPill { color: #8e6279; background-color: #fffaf5; border: 1.4px solid #efd2db; border-radius: 13px; padding: 5px 12px; font-size: 12px; }
+QLabel#ValueBadge { color: #71475d; background-color: #fff0f4; border: 1.3px solid #f0c8d5; border-radius: 13px; padding: 2px 12px; font-size: 13px; font-weight: 600; }
+QLabel#CardTitle { color: #54354a; }
+QFrame#Hero { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #fff0e1, stop:0.55 #ffe3e9, stop:1 #f0e7fb); border: 1.5px solid #f0cdd8; border-radius: 24px; }
+QFrame#Card { background-color: #fffcf8; border: 1.5px solid #eed9df; border-radius: 20px; }
 QPushButton { font-family: 'Segoe UI'; font-size: 14px; font-weight: 600; padding: 9px 18px; border-radius: 14px; }
 QPushButton#PrimaryButton { background-color: #ff8fa9; color: #fffdf9; border: 1.5px solid #e27794; padding: 10px 26px; }
 QPushButton#PrimaryButton:hover { background-color: #ff9fb6; }
 QPushButton#PrimaryButton:pressed { background-color: #ef7c99; }
 QPushButton#SoftButton { background-color: #fff3f1; color: #6e4a60; border: 1.5px solid #e7c4ce; }
 QPushButton#SoftButton:hover { background-color: #ffe8e8; border-color: #e5aebf; }
-QPushButton#StepButton { background-color: #fff3f1; color: #6e4a60; border: 1.5px solid #e7c4ce; border-radius: 19px; padding: 0; font-size: 21px; font-weight: 600; }
-QPushButton#StepButton:hover { background-color: #ffe8e8; border-color: #e5aebf; }
-QPushButton#StepButton:disabled { color: #d3bdc8; background-color: #fbf4f1; border-color: #f0e1e5; }
-QLabel#StepValue { background-color: #fffdf8; color: #4b3346; border: 1.5px solid #e4c5d0; border-radius: 12px; font-size: 18px; font-weight: 600; }
 QPushButton#GhostButton { background-color: transparent; color: #866579; border: 1.5px solid transparent; }
-QPushButton#GhostButton:hover { background-color: #fff0eb; border-color: #efd5dc; }
-QCheckBox { color: #5a3d52; font-size: 14.5px; spacing: 10px; padding: 4px 0; }
-QCheckBox::indicator { width: 20px; height: 20px; }
-QToolTip { background-color: #fffaf3; color: #4b3346; border: 1px solid #e5c7d2; padding: 6px 8px; }
+QPushButton#GhostButton:hover { background-color: #fff0f0; border-color: #f0d2dc; }
+QSlider#RomanticSlider::groove:horizontal { height: 10px; border-radius: 5px; background-color: #f4e1e8; }
+QSlider#RomanticSlider::sub-page:horizontal { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffb9c8, stop:1 #f18fa9); border-radius: 5px; }
+QSlider#RomanticSlider::add-page:horizontal { background-color: #f5e3e9; border-radius: 5px; }
+QSlider#RomanticSlider::handle:horizontal { width: 23px; height: 23px; margin: -9px 0; border-radius: 12px; border: 2.4px solid #e9809c; background-color: #fffdf9; }
+QSlider#RomanticSlider::handle:horizontal:hover { border-color: #df6388; background-color: #fff3f7; }
+QSlider#RomanticSlider::handle:horizontal:pressed { background-color: #ffe5ee; }
 """

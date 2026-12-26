@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QImage, QPainter
+
+import malyshata.cat_art as cat_art
+from malyshata.cat_style import style_for_slot
+from malyshata.settings_dialog import SettingsDialog
+from malyshata.world import World
+
+
+ANCHORS = [(300, 300), (400, 370), (500, 440), (600, 510), (700, 300), (800, 370), (900, 440),
+           (1000, 510), (1100, 300)]
+NAMES = ['Фото', 'Музыка', 'Заметки', 'Котики', 'Документы', 'Рисунки', 'Видео', 'Игры', 'Архив']
+
+
+def make_world(**kw):
+    data = dict(width=1600, height=900, icon_anchors=ANCHORS, icon_names=NAMES, cat_count=3,
+                rng_seed=17, cursor_chase=False, auto_cards=False, icon_curiosity=0, icon_mischief=0)
+    data.update(kw)
+    return World(**data)
+
+
+def run(w, seconds, cursor=None):
+    cur = cursor or QPointF(800, 450)
+    for _ in range(int(round(seconds * 60))):
+        w.update(1 / 60, cur)
+
+
+def test_cats_curiously_look_at_desktop_icons():
+    w = make_world(icon_curiosity=100, icon_mischief=0)
+    for c in w.cats:
+        c.mode = 'sit'; c.sleep_on_icon = False; c.next_think = 999.0
+    w.next_curiosity_at = 0.0
+    cat = None
+    for _ in range(900):
+        run(w, 1 / 60)
+        found = [c for c in w.cats if c.mode == 'curious']
+        if found:
+            cat = found[0]
+            break
+    assert cat is not None, 'котик должен подойти к значку и заинтересоваться'
+    assert cat.curious_icon is not None
+    ix, iy = w.icon_anchors[cat.curious_icon]
+    assert cat.facing == (1 if ix >= cat.x else -1)
+    assert abs(cat.y - min(w.max_y, iy + 96)) < 2.0
+    # любопытство заканчивается, котик возвращается к обычной жизни
+    run(w, 5.5)
+    assert cat.mode != 'curious'
+
+
+def test_very_rare_icon_drag_moves_icon_in_mouth_and_can_be_restored():
+    w = make_world(icon_mischief=100, icon_curiosity=0)
+    for c in w.cats:
+        c.mode = 'sit'; c.sleep_on_icon = False; c.next_think = 999.0
+    initial = list(w.icon_anchors)
+    events = []
+    w.on_icon_moved = lambda i, x, y: events.append((i, x, y))
+    w.next_icon_drag_at = 0.0
+    seen = set()
+    carried_idx = None
+    for _ in range(1800):
+        run(w, 1 / 60)
+        seen.update(c.mode for c in w.cats)
+        for c in w.cats:
+            if c.carrying_icon is not None:
+                carried_idx = c.carrying_icon
+        if 'drag_icon' in seen and all(c.carrying_icon is None for c in w.cats):
+            break
+    assert 'sniff_icon' in seen and 'drag_icon' in seen
+    assert carried_idx is not None
+    assert events, 'перенос значка должен менять его координаты'
+    assert w.icon_anchors[carried_idx] != initial[carried_idx]
+    assert not any(c.carrying_icon is not None for c in w.cats)
+    w.reset_icon_activity(initial)
+    assert w.icon_anchors == initial
+    assert all(c.curious_icon is None and c.carrying_icon is None for c in w.cats)
+
+
+def test_icon_sliders_disable_task_and_configure_behaviour():
+    w = make_world(icon_curiosity=0, icon_mischief=0)
+    w.configure_icon_behavior(75, 0)
+    assert w.icon_curiosity == 75 and w.icon_mischief == 0
+    assert w.next_icon_drag_at > w.t + 1000
+    w.configure_icon_behavior(0, 30)
+    assert w.icon_mischief == 30 and w.next_icon_drag_at < w.t + 300
+
+
+def test_catching_cursor_starts_joy_jumps_then_settles():
+    w = make_world(cat_count=1)
+    w.cats[0].mode = 'wake'; w.cats[0].state_t = 0; w.cats[0].state_dur = 99; w.cats[0].mode = 'sit'
+    cat = w.cats[0]
+    cat.mode = 'sit'; cat.x = 700.0; cat.y = 500.0; cat.next_think = 999.0
+    w.cursor = QPointF(900, 450); w.prev_cursor = QPointF(900, 450)
+    w._start_chase_cursor(cat, 'play', 5.0, (-62.0, 22.0))
+    for _ in range(480):
+        run(w, 1 / 60, QPointF(900, 450))
+        if cat.mode == 'joy':
+            break
+    assert cat.mode == 'joy', 'догнав мышку, котик должен прыгать от радости'
+    hops = []
+    for _ in range(90):
+        run(w, 1 / 60, QPointF(900, 450))
+        hops.append(cat.hop_offset)
+    assert min(hops) < -12.0, 'радость должна выглядеть как настоящие прыжки'
+    assert max(hops) >= -0.1
+    assert any(p.kind == 'heart' for p in w.particles)
+    run(w, 4.0, QPointF(900, 450))
+    assert cat.mode != 'joy'
+
+
+def test_running_cats_have_normal_round_eyes_not_wild_wide_eyes(monkeypatch):
+    img = QImage(500, 500, QImage.Format.Format_ARGB32_Premultiplied)
+    p = QPainter(img)
+    seen_eyes = []
+    orig = cat_art.draw_head
+    def spy(*args, **kwargs):
+        seen_eyes.append(kwargs.get('eyes'))
+        return orig(*args, **kwargs)
+    monkeypatch.setattr(cat_art, 'draw_head', spy)
+    for mode in ('chase_cursor', 'chase_toy', 'flee', 'fetch_card'):
+        seen_eyes.clear()
+        cat = SimpleNamespace(style=style_for_slot(0), seed=1.3, x=0.0, y=0.0, scale=1.0, facing=1,
+                              mode=mode, phase=0.4, hop_offset=0.0, state_t=0.2, state_dur=1.0,
+                              pet_until=-1.0, sparkle_until=-1.0, groom_until=-1.0, sleep_on_icon=False)
+        cat_art.paint_cat(p, cat, 0.3)
+        assert seen_eyes and seen_eyes[-1] == 'open', f'{mode}: глаза должны быть обычными'
+    seen_eyes.clear()
+    cat.mode = 'joy'
+    cat_art.paint_cat(p, cat, 0.3)
+    assert seen_eyes and seen_eyes[-1] == 'happy'
+    p.end()
+
+
+def test_settings_sliders_and_no_custom_photo_ui():
+    settings = {'cat_count': 3, 'cursor_chase': True, 'auto_cards': True, 'autostart': False,
+                'icon_curiosity': 55, 'icon_mischief': 4}
+    dlg = SettingsDialog(settings, ['Мия', 'Луна', 'Тофу'])
+    assert not hasattr(dlg, 'photo_preview') and not hasattr(dlg, 'btn_choose')
+    assert dlg.count_row.value() == 3 and dlg.count_row.slider.minimum() == 1
+    assert dlg.curiosity_row.slider.value() == 55
+    assert dlg.mischief_row.slider.value() == 4
+    dlg.count_row.slider.setValue(5)
+    dlg.curiosity_row.slider.setValue(80)
+    dlg.mischief_row.slider.setValue(0)
+    vals = dlg.result_values()
+    assert vals['cat_count'] == 5 and vals['icon_curiosity'] == 80 and vals['icon_mischief'] == 0
+    assert 'photo_changed' not in vals
+    dlg.close()

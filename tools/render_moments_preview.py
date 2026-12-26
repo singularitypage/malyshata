@@ -35,5 +35,5 @@ for i,moment in enumerate(MOMENTS):
     p.setBrush(QColor('#ff96ad')); p.setPen(Qt.PenStyle.NoPen); p.drawRoundedRect(QRectF(x+16,y+425,58,34),15,15)
     p.setPen(QColor('#fffef9')); p.setFont(font(17, weight=700)); p.drawText(QRectF(x+16,y+425,58,34),Qt.AlignmentFlag.AlignCenter,num)
 
-p.setFont(font(17)); p.setPen(QColor('#9a7e8b')); p.drawText(QPointF(72,H-40),'Малышата · моменты от Artisha · 6 из 6')
+p.setFont(font(17)); p.setPen(QColor('#9a7e8b')); p.drawText(QPointF(72,H-40),'Малышата · моменты от Artisha Studio · 6 из 6')
 p.end(); paper.save(os.path.join(ROOT,'screenshots','moments_cards.png')); print('saved moments_cards.png')

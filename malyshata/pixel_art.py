@@ -101,6 +101,10 @@ class PixelCatArt:
             idx = int(t * 8.0) % 32
             return ('sit', idx), {'mode': 'sit', 't': idx / 8.0, 'phase': 0.0}
 
+        if mode == 'curious':
+            idx = int(t * 8.0) % 32
+            return ('curious', idx), {'mode': 'curious', 't': idx / 8.0, 'phase': 0.0}
+
         if mode == 'sleep':
             idx = int(t * 4.0) % 12
             return ('sleep', idx), {'mode': 'sleep', 't': idx / 4.0, 'phase': 0.0}
@@ -122,6 +126,20 @@ class PixelCatArt:
             idx = int(t * 8.0) % 8
             return (mode, idx), {'mode': mode, 'phase': idx * tau / 8.0,
                                   't': 0.14 + idx * 0.077}
+
+        if mode == 'joy':
+            idx = int(t * 12.0) % 8
+            return ('joy', idx), {'mode': 'joy', 'phase': idx * tau / 8.0, 't': 0.22 + idx * 0.09}
+
+        if mode == 'sniff_icon':
+            idx = int(t * 8.0) % 8
+            return ('sniff_icon', idx), {'mode': 'sniff_icon', 'phase': 0.0, 't': idx / 8.0}
+
+        if mode == 'drag_icon':
+            u = (getattr(cat, 'phase', 0.0) % tau) / tau
+            idx = int(u * 8.0 + 0.5) % 8
+            return ('drag_icon', idx), {'mode': 'drag_icon', 'phase': idx * tau / 8.0,
+                                         't': 0.22 + idx * 0.10}
 
         if mode == 'wake':
             return ('wake',), {'mode': 'wake', 'phase': 0.0, 't': 0.41}

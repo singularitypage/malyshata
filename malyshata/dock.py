@@ -11,9 +11,9 @@ from .config import asset_path
 from .theme import INK, INK_SOFT, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
 
-OUTER_W = 676
+OUTER_W = 706
 OUTER_H = 124
-PANEL_RECT = QRectF(18, 8, 640, 102)
+PANEL_RECT = QRectF(18, 8, 670, 102)
 
 
 def _pen(color, width: float):
@@ -151,23 +151,23 @@ class DockWindow(QWidget):
         )
         for i, (key, label, icon, tip, accent) in enumerate(specs):
             b = DockButton(key, label, icon, tip, accent=accent, parent=self)
-            b.move(204 + i * 65, 20)
+            b.move(234 + i * 65, 20)
             b.clicked.connect(self._on_button)
             self.buttons[key] = b
         b_update = DockButton('update', 'Обновить игру', 'update',
                               'Обновить игру — проверить новую версию и установить её',
                               accent='#e7bb69', compact=True, parent=self)
-        b_update.move(540, 42)
+        b_update.move(570, 42)
         b_update.clicked.connect(self._on_button)
         self.buttons['update'] = b_update
-        b_gear = DockButton('settings', 'Настройки', 'gear', 'Настройки: котики, фото для открытки, автозапуск',
+        b_gear = DockButton('settings', 'Настройки', 'gear', 'Настройки: котики, значки, забота и уют',
                             accent='#e7bb69', compact=True, parent=self)
-        b_gear.move(572, 42)
+        b_gear.move(602, 42)
         b_gear.clicked.connect(self._on_button)
         self.buttons['settings'] = b_gear
         b_hide = DockButton('hide', 'Спрятать панель', 'hide', 'Спрятать панель в трей (котики останутся на столе)',
                             accent='#e7bb69', compact=True, parent=self)
-        b_hide.move(604, 42)
+        b_hide.move(634, 42)
         b_hide.clicked.connect(self._on_button)
         self.buttons['hide'] = b_hide
         self.set_active_key(None)
@@ -210,19 +210,19 @@ class DockWindow(QWidget):
         p.setFont(tf)
         p.setPen(QColor('#4b3346'))
         p.drawText(QPointF(92, 57), 'МАЛЫШАТА')
-        p.setFont(font(10.8, QFont.Weight.Medium))
+        p.setFont(font(10.2, QFont.Weight.Medium))
         p.setPen(QColor('#a07e92'))
-        p.drawText(QPointF(93, 76), 'малышата · Artisha')
-        # разделитель
-        line_grad = QLinearGradient(194, 28, 194, 90)
+        p.drawText(QPointF(93, 76), 'малышата · Artisha Studio')
+        # разделитель (с запасом под название и подпись студии)
+        line_grad = QLinearGradient(224, 28, 224, 90)
         line_grad.setColorAt(0.0, QColor(231, 197, 209, 0))
         line_grad.setColorAt(0.3, QColor(231, 197, 209, 210))
         line_grad.setColorAt(0.7, QColor(231, 197, 209, 210))
         line_grad.setColorAt(1.0, QColor(231, 197, 209, 0))
         p.setPen(QPen(line_grad, 1.6))
-        p.drawLine(QPointF(194, 29), QPointF(194, 89))
+        p.drawLine(QPointF(224, 29), QPointF(224, 89))
         # декоративное сердечко на бортике (справа под кнопками)
-        draw_heart(p, QPointF(559, 94), 12.0, QColor(255, 176, 196, 170), rotation=-8)
+        draw_heart(p, QPointF(589, 94), 12.0, QColor(255, 176, 196, 170), rotation=-8)
         p.end()
 
     # --- перетаскивание панели

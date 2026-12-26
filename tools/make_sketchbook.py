@@ -266,7 +266,7 @@ def make_concept_sheet(path: str) -> None:
     draw_heart(p, QPointF(820, 330), 20, '#ffb4c8', rotation=-14)
     draw_heart(p, QPointF(1682, 742), 17, '#ffb4c8', rotation=12)
 
-    dtext(p, 1714, 153, 'малышата от Artisha  ·  лист 1 / 3', handwritten(18), SOFT, 'right')
+    dtext(p, 1714, 153, 'малышата от Artisha Studio  ·  лист 1 / 3', handwritten(18), SOFT, 'right')
     p.end()
     img.save(path)
     print('concept:', path)
@@ -329,7 +329,7 @@ def _cursor_arrow(p: QPainter, x: float, y: float, s: float = 1.15) -> None:
 def _sheet_header(p: QPainter, w: int, title: str, subtitle: str, sheet: str) -> None:
     dtext(p, 84, 106, title, handwritten(55), INK)
     dtext(p, 86, 145, subtitle, font(22, QFont.Weight.Medium), SOFT)
-    dtext(p, 1714, 143, f'малышата от Artisha  ·  лист {sheet}', handwritten(18), SOFT, 'right')
+    dtext(p, 1714, 143, f'малышата от Artisha Studio  ·  лист {sheet}', handwritten(18), SOFT, 'right')
     p.setPen(_pen(QColor('#d3baa4'), 2.0)); p.drawLine(QPointF(82, 164), QPointF(1718, 164))
     draw_heart(p, QPointF(1732, 76), 24, '#ff95b0', INK, 2.0, rotation=10)
 

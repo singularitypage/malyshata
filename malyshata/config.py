@@ -9,7 +9,7 @@ from pathlib import Path
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.2.0'
+APP_VERSION = '1.3.0'
 
 DEFAULTS: dict = {
     'cursor_chase': True,
@@ -17,7 +17,8 @@ DEFAULTS: dict = {
     'cat_count': 3,
     'disabled': False,
     'dock_pos': None,
-    'photo': '',
+    'icon_curiosity': 55,
+    'icon_mischief': 4,
     'first_run': True,
 }
 
@@ -75,8 +76,11 @@ def load_settings() -> dict:
     settings['auto_cards'] = bool(settings.get('auto_cards', True))
     settings['disabled'] = bool(settings.get('disabled', False))
     settings['first_run'] = bool(settings.get('first_run', True))
-    if not isinstance(settings.get('photo'), str):
-        settings['photo'] = ''
+    for key in ('icon_curiosity', 'icon_mischief'):
+        try:
+            settings[key] = max(0, min(100, int(settings.get(key, DEFAULTS[key]))))
+        except (TypeError, ValueError):
+            settings[key] = DEFAULTS[key]
     pos = settings.get('dock_pos')
     if not (isinstance(pos, (list, tuple)) and len(pos) == 2 and all(isinstance(v, (int, float)) for v in pos)):
         settings['dock_pos'] = None
@@ -93,48 +97,6 @@ def save_settings(settings: dict) -> None:
 def default_photo_path() -> Path:
     # Первая фотография встроенной галереи (старый рисунок остаётся запасным).
     return asset_path('moments/moment_01.jpg')
-
-
-def photo_path_for(settings: dict) -> str:
-    """Путь к фото для открытки: пользовательское, если оно есть, иначе встроенный портрет."""
-    custom = settings.get('photo') or ''
-    if custom:
-        p = Path(custom)
-        if not p.is_absolute():
-            p = data_dir() / p
-        if p.is_file():
-            return str(p)
-    return str(default_photo_path())
-
-
-def copy_user_photo(src: str) -> str:
-    """Копирует выбранное фото в профиль приложения и возвращает путь для settings['photo']."""
-    source = Path(src)
-    if not source.is_file():
-        raise FileNotFoundError(src)
-    suffix = source.suffix.lower()
-    if suffix not in ('.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.tif', '.tiff'):
-        suffix = '.png'
-    target_name = f'photo{suffix}'
-    target = data_dir() / target_name
-    # Удаляем предыдущие пользовательские фото с другими расширениями.
-    for old in data_dir().glob('photo.*'):
-        try:
-            if old.resolve() != target.resolve():
-                old.unlink()
-        except OSError:
-            pass
-    shutil.copyfile(source, target)
-    return target_name
-
-
-def reset_user_photo(settings: dict) -> None:
-    settings['photo'] = ''
-    for old in data_dir().glob('photo.*'):
-        try:
-            old.unlink()
-        except OSError:
-            pass
 
 
 def autostart_command() -> str:

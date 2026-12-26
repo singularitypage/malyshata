@@ -16,7 +16,7 @@ Copy-Item (Join-Path $root 'CHANGELOG.md') (Join-Path $release 'CHANGELOG.md') -
 Get-ChildItem $root -Filter '*.bat' -File | Copy-Item -Destination $release -Force
 if (Test-Path (Join-Path $release 'screenshots')) { Remove-Item (Join-Path $release 'screenshots') -Recurse -Force }
 Copy-Item (Join-Path $root 'screenshots') (Join-Path $release 'screenshots') -Recurse
-$zip = Join-Path $releaseParent 'Malyshata-1.2.0-win64.zip'
+$zip = Join-Path $releaseParent 'Malyshata-1.3.0-win64.zip'
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $release -DestinationPath $zip -CompressionLevel Optimal -Force
 Write-Output ('Built: ' + (Join-Path $release 'Malyshata.exe'))

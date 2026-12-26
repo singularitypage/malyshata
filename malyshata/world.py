@@ -58,10 +58,13 @@ class Cat:
     pounce_until: float = -99.0
     toy_cd: float = -99.0
     next_dust: float = 0.0
+    next_joy_heart: float = 0.0
     walk_speed: float = 66.0
     alert_until: float = 0.0
     last_say: float = -99.0
     last_pet: float = -99.0
+    curious_icon: int | None = None
+    carrying_icon: int | None = None
 
     @property
     def name(self) -> str:
@@ -129,7 +132,9 @@ class World:
 
     def __init__(self, *, width: float, height: float, icon_anchors: Iterable[tuple[float, float]] = (),
                  cat_count: int = 3, rng_seed: int | None = None,
-                 cursor_chase: bool = True, auto_cards: bool = True):
+                 cursor_chase: bool = True, auto_cards: bool = True,
+                 icon_names: Iterable[str] | None = None,
+                 icon_curiosity: int = 55, icon_mischief: int = 4):
         self.W = float(width)
         self.H = float(height)
         self.bounds = QRectF(0, 0, self.W, self.H)
@@ -140,10 +145,19 @@ class World:
         self.bowls: list[Bowl] = []
         self.particles: list[Particle] = []
         self.card: CardState | None = None
-        self.icon_anchors: list[tuple[float, float]] = [
-            (float(x), float(y)) for (x, y) in icon_anchors
-            if 56 <= x <= self.W - 56 and 90 <= y <= self.H - 116
-        ]
+        names = list(icon_names) if icon_names is not None else []
+        self.icon_anchors: list[tuple[float, float]] = []
+        self.icon_names: list[str] = []
+        for j, (x, y) in enumerate(icon_anchors):
+            if 56 <= x <= self.W - 56 and 90 <= y <= self.H - 116:
+                self.icon_anchors.append((float(x), float(y)))
+                self.icon_names.append(str(names[j]) if j < len(names) else '')
+        self._initial_icon_anchors = list(self.icon_anchors)
+        self.icon_curiosity = int(_clamp(icon_curiosity, 0, 100))
+        self.icon_mischief = int(_clamp(icon_mischief, 0, 100))
+        self._last_curious_icon = -1
+        self.on_icon_moved = None  # app подключает сюда перенос настоящего значка
+
         self.cursor = QPointF(self.W * 0.5, self.H * 0.55)
         self.prev_cursor = QPointF(self.cursor)
         self.cursor_speed = 0.0
@@ -165,6 +179,8 @@ class World:
         self.toast_until = -99.0
         self.initial_population = _clamp(int(cat_count), 1, len(STYLES))
         self._setup_cats(self.initial_population)
+        self.next_curiosity_at = 8.0
+        self.next_icon_drag_at = (self.rng.uniform(65.0, 105.0) if self.icon_mischief > 0 else 1e12)
 
     # ------------------------------------------------------------------ bounds
     @property
@@ -356,6 +372,8 @@ class World:
         self._update_particles(dt)
         self._autoplay_tick()
         self._auto_card_tick()
+        self._icon_curiosity_tick()
+        self._icon_mischief_tick()
 
     # ------------------------------------------------------------------ cat state helpers
     def _enter_sit(self, cat: Cat, delay: float | None = None) -> None:
@@ -369,6 +387,8 @@ class World:
         cat.sleep_on_icon = False
         cat.sleep_key = None
         cat.sleep_until = 0.0
+        cat.curious_icon = None
+        cat.carrying_icon = None
         cat.next_think = self.t + (delay if delay is not None else self.rng.uniform(2.4, 5.6))
 
     def _enter_sleep(self, cat: Cat) -> None:
@@ -423,6 +443,8 @@ class World:
             self._enter_sit(cat, self.rng.uniform(2.0, 4.0))
             return
         x, y, on_icon = spot
+        cat.curious_icon = None
+        cat.carrying_icon = None
         cat.mode = 'walk'
         cat.pending = 'sleep'
         cat.target_x, cat.target_y = x, y
@@ -462,6 +484,233 @@ class World:
             return x, y, False
         return None
 
+    # ------------------------------------------------------------------ значки рабочего стола
+    def configure_icon_behavior(self, curiosity: int, mischief: int) -> None:
+        was_mischief = self.icon_mischief
+        self.icon_curiosity = int(_clamp(curiosity, 0, 100))
+        self.icon_mischief = int(_clamp(mischief, 0, 100))
+        self.next_curiosity_at = self.t + 2.0
+        if self.icon_mischief <= 0:
+            self.next_icon_drag_at = 1e12
+        elif was_mischief <= 0 or self.next_icon_drag_at > self.t + 900.0:
+            # Только что включили озорство — дадим котику повод попробовать поскорее.
+            self.next_icon_drag_at = self.t + self.rng.uniform(6.0, 14.0)
+
+    def _curiosity_delay(self) -> float:
+        v = max(1, min(100, self.icon_curiosity))
+        return self.rng.uniform(7.5, 13.0) * (60.0 / v)
+
+    def _mischief_delay(self) -> float:
+        v = max(1, min(100, self.icon_mischief))
+        return self.rng.uniform(0.8, 1.3) * 1200.0 / v
+
+    def _icon_candidates(self, cat: Cat, *, for_drag: bool = False) -> list[int]:
+        out: list[int] = []
+        for i, (ix, iy) in enumerate(self.icon_anchors):
+            if i >= len(self.icon_names) or not self.icon_names[i]:
+                continue
+            if self._inside_card_zone(ix, iy, 48.0):
+                continue
+            if any(c.id != cat.id and c.curious_icon == i for c in self.cats):
+                continue
+            if any(c.id != cat.id and c.mode == 'sleep' and _dist(ix, iy, c.x, c.y) < 70 for c in self.cats):
+                continue
+            if for_drag and iy > self.max_y - 40:
+                continue
+            out.append(i)
+        return out
+
+    def _pick_icon_for_cat(self, cat: Cat, *, for_drag: bool = False) -> int | None:
+        pool = self._icon_candidates(cat, for_drag=for_drag)
+        if not pool:
+            return None
+        if len(pool) > 2 and self._last_curious_icon in pool:
+            pool = [i for i in pool if i != self._last_curious_icon]
+        pool.sort(key=lambda i: _dist(cat.x, cat.y, self.icon_anchors[i][0], self.icon_anchors[i][1]))
+        # Из ближайших восьми значков — случайный: котики разглядывают разные.
+        return self.rng.choice(pool[:min(8, len(pool))])
+
+    def _start_icon_approach(self, cat: Cat, idx: int, *, for_drag: bool = False) -> bool:
+        ix, iy = self.icon_anchors[idx]
+        if ix + 70 <= self.W - self.margin_x:
+            sx, facing = ix + 70.0, -1
+        elif ix - 70 >= self.margin_x:
+            sx, facing = ix - 70.0, 1
+        else:
+            return False
+        sy = _clamp(iy + 96.0, self.min_y, self.max_y)
+        cat.mode = 'walk'
+        cat.pending = 'drag' if for_drag else 'curious'
+        cat.curious_icon = idx
+        cat.carrying_icon = None
+        cat.target_x, cat.target_y = sx, sy
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.walk_speed = self.rng.uniform(48.0, 62.0)
+        cat.next_think = 0.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.sleep_until = 0.0
+        cat.groom_until = -1.0
+        cat.hop_offset = 0.0
+        cat.facing = facing
+        self._last_curious_icon = idx
+        return True
+
+    def _begin_icon_curious(self, cat: Cat) -> None:
+        if cat.curious_icon is None:
+            self._enter_sit(cat)
+            return
+        ix, iy = self.icon_anchors[cat.curious_icon]
+        cat.mode = 'curious'
+        cat.state_t = 0.0
+        cat.state_dur = self.rng.uniform(2.8, 4.4)
+        cat.pending = ''
+        cat.hop_offset = 0.0
+        cat.facing = 1 if ix >= cat.x else -1
+        self._say(cat, 'хм?', 114.0)
+        self._burst_sparkles(ix + 12, iy - 22, 2)
+
+    def _update_icon_curious(self, cat: Cat, dt: float) -> None:
+        if cat.state_t >= cat.state_dur:
+            self._enter_sit(cat, self.rng.uniform(1.6, 3.2))
+
+    def _begin_icon_sniff(self, cat: Cat) -> None:
+        if cat.curious_icon is None:
+            self._enter_sit(cat)
+            return
+        ix, iy = self.icon_anchors[cat.curious_icon]
+        cat.mode = 'sniff_icon'
+        cat.state_t = 0.0
+        cat.state_dur = self.rng.uniform(1.15, 1.7)
+        cat.walk_speed = 44.0
+        cat.hop_offset = 0.0
+        cat.facing = 1 if ix >= cat.x else -1
+        self._say(cat, 'хм?', 114.0)
+        self._burst_sparkles(ix + 12, iy - 22, 2)
+
+    def _update_icon_sniff(self, cat: Cat, dt: float) -> None:
+        if cat.state_t >= cat.state_dur:
+            self._begin_icon_drag(cat)
+
+    def _begin_icon_drag(self, cat: Cat) -> None:
+        idx = cat.curious_icon
+        if idx is None or not (0 <= idx < len(self.icon_anchors)):
+            self._enter_sit(cat)
+            return
+        cat.mode = 'drag_icon'
+        cat.carrying_icon = idx
+        cat.curious_icon = None
+        cat.pending = ''
+        cat.state_t = 0.0
+        cat.state_dur = 6.8
+        cat.phase = 0.0
+        cat.hop_offset = 0.0
+        # Тащит недалеко и в сторону, где есть место.
+        for _ in range(4):
+            s = self.rng.choice((-1, 1))
+            dx = s * self.rng.uniform(100.0, 185.0)
+            dy = self.rng.uniform(-26.0, 52.0)
+            tx = _clamp(cat.x + dx, self.margin_x + 12.0, self.W - self.margin_x - 12.0)
+            ty = _clamp(cat.y + dy, self.min_y + 6.0, self.max_y - 4.0)
+            if abs(tx - cat.x) > 78.0:
+                break
+        cat.target_x, cat.target_y = tx, ty
+        cat.walk_speed = 50.0
+        self._set_icon_anchor(idx, self._cat_mouth_x(cat), self._cat_mouth_y(cat), notify=True)
+        self._say(cat, 'м-м!', 120.0)
+
+    @staticmethod
+    def _cat_mouth_x(cat: Cat) -> float:
+        return cat.x + cat.facing * 31.0 * cat.scale
+
+    @staticmethod
+    def _cat_mouth_y(cat: Cat) -> float:
+        return cat.y - 92.0 * cat.scale + cat.hop_offset * 0.25
+
+    def _update_icon_drag(self, cat: Cat, dt: float) -> None:
+        idx = cat.carrying_icon
+        if idx is None or not (0 <= idx < len(self.icon_anchors)):
+            self._enter_sit(cat)
+            return
+        cat.phase += dt * 10.4
+        remaining = self._step_towards(cat, cat.target_x, cat.target_y, cat.walk_speed, dt)
+        if self.t >= cat.next_dust:
+            self._dust(cat)
+        self._set_icon_anchor(idx, self._cat_mouth_x(cat), self._cat_mouth_y(cat), notify=True)
+        if remaining <= 2.5 or cat.state_t >= cat.state_dur:
+            self._burst_hearts(cat.x + cat.facing * 22.0, cat.y - 96.0 * cat.scale, 3)
+            self._say(cat, 'фыр!', 118.0)
+            cat.carrying_icon = None
+            self._enter_sit(cat, self.rng.uniform(2.0, 4.2))
+
+    def _set_icon_anchor(self, idx: int, x: float, y: float, *, notify: bool = False) -> None:
+        if not (0 <= idx < len(self.icon_anchors)):
+            return
+        x = _clamp(x, 24.0, self.W - 24.0)
+        y = _clamp(y, 24.0, self.H - 30.0)
+        self.icon_anchors[idx] = (x, y)
+        if notify and self.on_icon_moved is not None:
+            try:
+                self.on_icon_moved(idx, x, y)
+            except Exception:
+                pass
+
+    def sync_icon_anchor(self, idx: int, x: float, y: float) -> None:
+        """Приложение сообщает фактическую позицию значка после привязки к сетке."""
+        if 0 <= idx < len(self.icon_anchors):
+            self.icon_anchors[idx] = (float(x), float(y))
+
+    def reset_icon_activity(self, anchors: Iterable[tuple[float, float]]):
+        """Кнопка «Вернуть значки на место»: прекращаем возню и берём исходные координаты."""
+        self.icon_anchors = [(float(x), float(y)) for x, y in anchors]
+        for cat in self.cats:
+            if (cat.mode in ('curious', 'sniff_icon', 'drag_icon') or
+                    (cat.mode == 'walk' and cat.pending in ('curious', 'drag'))):
+                self._enter_sit(cat, self.rng.uniform(1.2, 2.6))
+            cat.curious_icon = None
+            cat.carrying_icon = None
+        self._last_curious_icon = -1
+        self.next_curiosity_at = self.t + 3.0
+        self.next_icon_drag_at = (self.t + self.rng.uniform(60.0, 95.0) if self.icon_mischief > 0 else 1e12)
+
+    def _icon_curiosity_tick(self) -> None:
+        if self.t < self.next_curiosity_at:
+            return
+        if self.icon_curiosity <= 0 or not self.icon_anchors or self.card is not None:
+            self.next_curiosity_at = self.t + self._curiosity_delay()
+            return
+        cats = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until and self.t >= c.groom_until]
+        self.rng.shuffle(cats)
+        for cat in cats:
+            idx = self._pick_icon_for_cat(cat)
+            if idx is not None and self._start_icon_approach(cat, idx):
+                self.next_curiosity_at = self.t + self._curiosity_delay()
+                return
+        self.next_curiosity_at = self.t + 1.8
+
+    def _icon_mischief_tick(self) -> None:
+        if self.t < self.next_icon_drag_at:
+            return
+        if self.icon_mischief <= 0 or not self.icon_anchors:
+            self.next_icon_drag_at = 1e12
+            return
+        if self.card is not None:
+            self.next_icon_drag_at = self.t + 2.0
+            return
+        if any(c.mode in ('curious', 'sniff_icon', 'drag_icon') or c.carrying_icon is not None or
+               (c.mode == 'walk' and c.pending in ('curious', 'drag')) for c in self.cats):
+            self.next_icon_drag_at = self.t + 2.0
+            return
+        cats = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until and self.t >= c.groom_until]
+        self.rng.shuffle(cats)
+        for cat in cats:
+            idx = self._pick_icon_for_cat(cat, for_drag=True)
+            if idx is not None and self._start_icon_approach(cat, idx, for_drag=True):
+                self.next_icon_drag_at = self.t + self._mischief_delay()
+                return
+        self.next_icon_drag_at = self.t + 2.0
+
     def _choose_idle(self, cat: Cat) -> None:
         if self.t < cat.pet_until:
             cat.next_think = self.t + 0.8
@@ -493,6 +742,8 @@ class World:
 
     def _start_chase_cursor(self, cat: Cat, kind: str, duration: float,
                             offset: tuple[float, float]) -> None:
+        cat.curious_icon = None
+        cat.carrying_icon = None
         cat.mode = 'chase_cursor'
         cat.chase_kind = kind
         cat.chase_offset = offset
@@ -512,6 +763,8 @@ class World:
     def _start_chase_toy(self, cat: Cat) -> None:
         if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in ('fetch', 'pulling'):
             return
+        cat.curious_icon = None
+        cat.carrying_icon = None
         cat.mode = 'chase_toy'
         cat.state_t = 0.0
         cat.pending = ''
@@ -552,6 +805,14 @@ class World:
             self._update_chase_cursor(cat, dt)
         elif mode == 'chase_toy':
             self._update_chase_toy(cat, dt)
+        elif mode == 'joy':
+            self._update_joy(cat, dt)
+        elif mode == 'curious':
+            self._update_icon_curious(cat, dt)
+        elif mode == 'sniff_icon':
+            self._update_icon_sniff(cat, dt)
+        elif mode == 'drag_icon':
+            self._update_icon_drag(cat, dt)
         elif mode == 'fetch_card':
             self._update_fetch_card(cat, dt)
         elif mode == 'pull_card':
@@ -583,6 +844,10 @@ class World:
         if remaining <= 2.5 or cat.state_t > 26.0:
             if cat.pending == 'sleep':
                 self._enter_sleep(cat)
+            elif cat.pending == 'curious' and cat.curious_icon is not None:
+                self._begin_icon_curious(cat)
+            elif cat.pending == 'drag' and cat.curious_icon is not None:
+                self._begin_icon_sniff(cat)
             else:
                 self._enter_sit(cat)
 
@@ -689,6 +954,9 @@ class World:
         if self.t < cat.pounce_until:
             u = _clamp((self.t - cat.pounce_start) / 0.30, 0, 1)
             cat.hop_offset = -15.0 * math.sin(math.pi * u)
+        if cat.chase_kind == 'play' and remaining <= 14.0 and cursor_d < 104.0:
+            self._start_joy(cat)
+            return
         if cat.chase_kind == 'call':
             if remaining <= 10.0:
                 self._burst_hearts(cat.x, cat.y - 90 * cat.scale, 3)
@@ -706,6 +974,31 @@ class World:
                 self._say(cat, "ну ладно~", 115.0)
                 self._enter_sit(cat, self.rng.uniform(2.3, 4.5))
                 return
+
+    def _start_joy(self, cat: Cat) -> None:
+        """Догнал(а) мышку — прыгает от радости."""
+        cat.mode = 'joy'
+        cat.state_t = 0.0
+        cat.state_dur = self.rng.uniform(2.9, 4.1)
+        cat.pending = ''
+        cat.hop_offset = 0.0
+        cat.carrying_icon = None
+        cat.curious_icon = None
+        cat.next_joy_heart = 0.0
+        self._burst_hearts(cat.x, cat.y - 92.0 * cat.scale, 5)
+        self._say(cat, 'поймал!', 128.0)
+
+    def _update_joy(self, cat: Cat, dt: float) -> None:
+        period = 0.64
+        t_in = (cat.state_t % period) / period
+        cat.hop_offset = (-24.0 * math.sin(math.pi * t_in / 0.72)) if t_in < 0.72 else 0.0
+        cat.phase += dt * 6.4
+        if cat.state_t >= cat.next_joy_heart:
+            cat.next_joy_heart = cat.state_t + 0.55
+            self._burst_hearts(cat.x + self.rng.uniform(-20, 20), cat.y - 106.0 * cat.scale, 1)
+        if cat.state_t >= cat.state_dur:
+            cat.hop_offset = 0.0
+            self._enter_sit(cat, self.rng.uniform(2.0, 4.0))
 
     def _toy_target(self, cat: Cat) -> tuple[float, float]:
         offsets = ((-56, 32), (57, 30), (-62, -6), (62, -10), (-12, 58), (10, -48))
@@ -767,7 +1060,8 @@ class World:
 
     # ------------------------------------------------------------------ separate / bowls
     def _separate_cats(self) -> None:
-        blocked = {'sleep', 'eat', 'drink', 'wake', 'pull_card', 'fetch_card'}
+        blocked = {'sleep', 'eat', 'drink', 'wake', 'pull_card', 'fetch_card',
+                   'curious', 'sniff_icon', 'drag_icon'}
         for i, a in enumerate(self.cats):
             for b in self.cats[i + 1:]:
                 if a.mode in blocked or b.mode in blocked:
@@ -871,7 +1165,8 @@ class World:
             target_x = bowl.x + side * 58.0
             target_y = bowl.y + 5.0
             candidates = [c for c in self.cats
-                          if c.mode not in ('fetch_card', 'pull_card', 'wake')
+                          if c.mode not in ('fetch_card', 'pull_card', 'wake', 'curious', 'sniff_icon', 'drag_icon')
+                          and not (c.mode == 'walk' and c.pending in ('curious', 'drag'))
                           and not (c.mode in ('chase_cursor', 'chase_toy') and c.chase_kind == 'call')
                           and not (c.bowl_id == bowl.id and c.mode in ('to_food', 'to_water', 'eat', 'drink'))
                           and not (self.card is not None and self.card.carrier_id == c.id and self.card.phase in ('fetch', 'pulling'))]
@@ -919,7 +1214,7 @@ class World:
             cx, cy, rx, ry = cat.x, cat.y - 34 * s, 66 * s, 45 * s
         elif cat.mode in ('eat', 'drink'):
             cx, cy, rx, ry = cat.x + cat.facing * 18 * s, cat.y - 45 * s, 62 * s, 55 * s
-        elif cat.mode in ('sit', 'wake', 'groom'):
+        elif cat.mode in ('sit', 'wake', 'groom', 'curious'):
             cx, cy, rx, ry = cat.x, cat.y - 70 * s, 64 * s, 80 * s
         else:
             cx, cy, rx, ry = cat.x, cat.y - 70 * s, 58 * s, 82 * s
@@ -1014,7 +1309,7 @@ class World:
             return
         candidates = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until and self.t >= c.groom_until]
         if not candidates:
-            candidates = [c for c in self.cats if c.mode == 'walk' and c.pending != 'sleep']
+            candidates = [c for c in self.cats if c.mode == 'walk' and c.pending not in ('sleep', 'curious', 'drag')]
         if candidates and self.rng.random() < 0.78:
             cat = min(candidates, key=lambda c: _dist(c.x, c.y, self.cursor.x(), self.cursor.y()))
             side = -1 if cat.x < self.cursor.x() else 1
