@@ -9,7 +9,7 @@ from pathlib import Path
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.7.1'
+APP_VERSION = '1.7.2'
 
 DEFAULTS: dict = {
     'cursor_chase': True,

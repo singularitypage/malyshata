@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout)
 
 from .config import asset_path
 from .settings_dialog import STYLE
@@ -18,15 +18,11 @@ GIFT_LETTER = (
 GIFT_CLOSING = 'Я тебя очень-очень сильно люблю!'
 GIFT_TEXT = GIFT_GREETING + '\n\n' + GIFT_LETTER + '\n\n' + GIFT_CLOSING
 
-# Подарок: ПК-версия Artisha Connect и годовой подарочный аккаунт Artisha СБП.
+# Подарок: ПК-версия Artisha Connect.
 GIFT_PC_URL = ('https://github.com/singularitypage/ArtishaConnect-Desktop/releases/download/'
                'v1.3.1-beta/ArtishaConnect-Setup-1.3.1-beta.exe')
 GIFT_SITE_URL = 'https://artishavpn.hopto.org/'
 GIFT_CABINET_URL = 'https://artishavpn.hopto.org/cabinet'
-GIFT_ACCOUNT_EMAIL = 'tatyana.gift.artisha@gmail.com'
-GIFT_PLAN_UNTIL = '26 декабря 2027 года'
-# Личный ключ подписки подарочного аккаунта. Он уже активен и закреплён в окне подарка.
-GIFT_SUBSCRIPTION_URL = 'https://artishavpn.hopto.org:1488/JXYvYrDi/eeb1ea32-b0fa-4020-96e6-321b16856033'
 
 
 class GiftDialog(QDialog):
@@ -53,10 +49,6 @@ class GiftDialog(QDialog):
         label.setCursor(Qt.CursorShape.PointingHandCursor)
         label.setToolTip(href)
         return label
-
-    def _copy_subscription_key(self) -> None:
-        QApplication.clipboard().setText(GIFT_SUBSCRIPTION_URL)
-        self.copy_key_button.setText('Скопировано ♥')
 
     def _build(self) -> None:
         root = QVBoxLayout(self)
@@ -116,7 +108,7 @@ class GiftDialog(QDialog):
         cv.addWidget(sign)
         root.addWidget(card)
 
-        # ── Подарок: ПК-приложение и год Artisha СБП ──────────────────
+        # ── Подарок: ПК-версия Artisha Connect ────────────────────────
         present = QFrame(self)
         present.setObjectName('GiftPresent')
         pv = QVBoxLayout(present)
@@ -125,35 +117,10 @@ class GiftDialog(QDialog):
         pk = QLabel('♥   ТВОЙ ПОДАРОК   ♥', present)
         pk.setObjectName('GiftPresentKicker')
         pv.addWidget(pk)
-        pt = QLabel('Artisha Connect для ПК  +  целый год Artisha СБП', present)
+        pt = QLabel('Artisha Connect для ПК', present)
         pt.setObjectName('GiftPresentTitle')
         pt.setWordWrap(True)
         pv.addWidget(pt)
-        ps = QLabel(f'Подарочный аккаунт уже активен · безлимитный трафик · до {GIFT_PLAN_UNTIL}', present)
-        ps.setObjectName('GiftPresentSub')
-        ps.setWordWrap(True)
-        pv.addWidget(ps)
-        pa = QLabel(f'Подарочный аккаунт: {GIFT_ACCOUNT_EMAIL}', present)
-        pa.setObjectName('GiftPresentAccount')
-        pa.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        pv.addWidget(pa)
-        key_box = QFrame(present)
-        key_box.setObjectName('GiftKeyBox')
-        kb = QHBoxLayout(key_box)
-        kb.setContentsMargins(12, 7, 10, 7)
-        kb.setSpacing(10)
-        self.key_label = QLabel(f'Ключ подписки — уже активен: {GIFT_SUBSCRIPTION_URL}', key_box)
-        self.key_label.setObjectName('GiftSubscriptionKey')
-        self.key_label.setWordWrap(True)
-        self.key_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.key_label.setToolTip('Твой личный ключ подписки Artisha СБП. Скопируй его в приложение.')
-        kb.addWidget(self.key_label, 1)
-        self.copy_key_button = QPushButton('Скопировать ключ', key_box)
-        self.copy_key_button.setObjectName('GiftCopyButton')
-        self.copy_key_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.copy_key_button.clicked.connect(self._copy_subscription_key)
-        kb.addWidget(self.copy_key_button)
-        pv.addWidget(key_box)
         links = QHBoxLayout()
         links.setSpacing(16)
         pc = self._link(GIFT_PC_URL, '↓  Скачать Artisha Connect для ПК', present)
@@ -197,11 +164,5 @@ QLabel#GiftSign { color: #bf6587; font-family: 'Segoe Print'; font-size: 20px; }
 QFrame#GiftPresent { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #fff0d9, stop:0.52 #ffe3e6, stop:1 #eee6ff); border: 2px solid #f0cbbb; border-radius: 22px; }
 QLabel#GiftPresentKicker { color: #b67a53; font-size: 12px; letter-spacing: 2px; font-weight: 600; }
 QLabel#GiftPresentTitle { color: #4b3045; font-family: Georgia; font-size: 22px; font-weight: 700; }
-QLabel#GiftPresentSub { color: #7e5c6e; font-size: 13px; }
-QLabel#GiftPresentAccount { color: #8d7181; font-size: 12px; }
 QLabel#GiftLink { color: #a43f65; font-size: 14px; }
-QFrame#GiftKeyBox { background-color: #fffaf5; border: 1px solid #e6b8ca; border-radius: 14px; }
-QLabel#GiftSubscriptionKey { color: #5a3a50; font-family: 'Consolas'; font-size: 12px; }
-QPushButton#GiftCopyButton { background-color: #a43f65; color: #fffaf5; border: none; border-radius: 13px; padding: 7px 12px; font-size: 12px; font-weight: 600; }
-QPushButton#GiftCopyButton:hover { background-color: #8e3257; }
 """
