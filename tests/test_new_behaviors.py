@@ -211,16 +211,18 @@ def test_gift_text_is_warm_and_complete():
         assert gone not in GIFT_TEXT
 
 
-def test_gift_closing_and_pc_link_present():
+def test_gift_subscription_key_restored_from_existing_admin_config():
     from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QApplication, QLabel
     from malyshata.gift_dialog import (GIFT_CABINET_URL, GIFT_CLOSING, GIFT_PC_URL,
-                                       GIFT_SITE_URL, GIFT_TEXT, GiftDialog)
+                                       GIFT_SITE_URL, GIFT_SUBSCRIPTION_URL, GIFT_TEXT, GiftDialog)
     assert 'Я тебя очень-очень сильно люблю!' in GIFT_TEXT
     assert GIFT_PC_URL.startswith('https://github.com/singularitypage/ArtishaConnect-Desktop/releases/download/')
-    assert GIFT_PC_URL.endswith('ArtishaConnect-Setup-1.3.1-beta.exe')
+    assert GIFT_PC_URL.endswith('ArtishaConnect-Setup-1.3.5-beta.exe')
     assert GIFT_SITE_URL == 'https://artishavpn.hopto.org/'
     assert GIFT_CABINET_URL.endswith('/cabinet')
+    assert GIFT_SUBSCRIPTION_URL.startswith('https://artishavpn.hopto.org:1488/')
+    assert len(GIFT_SUBSCRIPTION_URL.split('?', 1)[0].rsplit('/', 1)[-1]) == 36
     dlg = GiftDialog()
     texts = [w.text() for w in dlg.findChildren(QLabel)]
     links = [w for w in dlg.findChildren(QLabel) if GIFT_PC_URL in w.text()]
@@ -228,12 +230,16 @@ def test_gift_closing_and_pc_link_present():
     assert links[0].openExternalLinks()
     assert links[0].textInteractionFlags() & Qt.TextInteractionFlag.LinksAccessibleByMouse
     assert any(GIFT_CLOSING in t for t in texts)
+    assert any(GIFT_SUBSCRIPTION_URL in t and 'Ключ подписки' in t for t in texts)
     all_text = chr(10).join(texts)
+    assert 'Ключ Артура' in all_text
     assert 'tatyana.gift' not in all_text
-    assert 'Ключ подписки' not in all_text
-    assert not hasattr(dlg, 'key_label')
-    assert not hasattr(dlg, 'copy_key_button')
+    assert dlg.key_label.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByMouse
+    dlg.copy_key_button.click()
+    assert QApplication.clipboard().text() == GIFT_SUBSCRIPTION_URL
+    assert dlg.copy_key_button.text() == 'Скопировано ♥'
     dlg.close()
+
 
 def test_dock_has_new_buttons_and_keeps_music_active_separately():
     from malyshata.dock import DockWindow
