@@ -40,8 +40,6 @@
     "eat_4",
     "eat_5",
     "eat_6",
-    "eat_7",
-    "eat_8",
     "jump",
     "land",
     "pull_1",
@@ -62,25 +60,21 @@
     "walk_3",
     "walk_4"
   ],
-  "eat_seconds": [
-    0.18,
-    0.12,
-    0.12,
-    0.18,
-    0.12,
-    0.12,
-    0.14,
-    0.14
+  "eat_frame_seconds": 0.14,
+  "eat_bite_seconds": 0.22,
+  "eat_finish_seconds": 0.14,
+  "eat_loop_frames": [
+    2,
+    3,
+    4,
+    5,
+    4,
+    5
   ],
-  "eat_shifts": [
-    0,
-    12,
-    26,
-    38,
-    28,
-    16,
-    20,
-    10
+  "eat_scale": 0.7,
+  "eat_mouth_src": [
+    48.0,
+    -4.0
   ],
   "pull_seconds": [
     0.18,

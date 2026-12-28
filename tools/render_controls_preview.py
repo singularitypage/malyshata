@@ -6,7 +6,8 @@ ROOT=os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path.inser
 from PySide6.QtCore import QPointF, QPoint, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient, QFont
 from PySide6.QtWidgets import QApplication
-from malyshata.world import World
+from malyshata.world import World, BOWL_FOOD_TOP
+from malyshata.pixel_art import EAT_MOUTH_DX, EAT_MOUTH_DY
 from malyshata.overlay import Overlay
 from malyshata.card_art import prepare_photo_cover
 from malyshata.dock import DockWindow, OUTER_W, OUTER_H
@@ -40,7 +41,7 @@ food=world.place_bowl('food',360,735); water=world.place_bowl('water',1430,770)
 # сон на значке
 c0.x=108; c0.y=430; c0.facing=1; c0.mode='sleep'; c0.sleep_on_icon=True; c0.sleep_key=(108,430); c0.sleep_until=99999; c0.pet_until=-1; c0.hop_offset=0
 # ест
-c1.mode='eat'; c1.bowl_id=food.id; c1.bowl_side=0; c1.x=food.x; c1.y=food.y+4; c1.facing=1; c1.state_t=0.45; c1.state_dur=99; c1.phase=2.2; c1.hop_offset=0; c1.pet_until=-1; c1.sparkle_until=-1; c1.groom_until=-1; food.amount=0.67
+c1.mode='eat'; c1.bowl_id=food.id; c1.bowl_side=-1; c1.x=food.x-EAT_MOUTH_DX; c1.y=food.y+BOWL_FOOD_TOP-EAT_MOUTH_DY; c1.facing=1; c1.state_t=0.35; c1.state_dur=99; c1.eat_finishing=False; c1.phase=2.2; c1.hop_offset=0; c1.pet_until=-1; c1.sparkle_until=-1; c1.groom_until=-1; food.amount=0.67
 # играет с рыбкой
 world.fishing=True; world.cursor=QPointF(1285,300); world.prev_cursor=QPointF(1285,300); world.fish_anchor=QPointF(1233,282); world.fish_pos=QPointF(1240,365); world.fish_vx=40; world.fish_vy=-10; world.fish_kick_until=-1
 c2.mode='chase_toy'; c2.x=1320; c2.y=520; c2.facing=-1; c2.state_t=0.7; c2.phase=2.1; c2.hop_offset=-10; c2.pounce_start=world.t-0.12; c2.pounce_until=world.t+0.3; c2.toy_stage='jump'; c2.toy_stage_start=world.t-0.22

@@ -29,7 +29,7 @@ for ri,(title,names,labs) in enumerate(rows):
         im=spr('persik',nm); x=i*cw+(cw-im.width)//2; yy=y+32; bg.paste(im,(x,yy),im)
         bb=im.getchannel('A').getbbox(); gy=yy+(bb[3] if bb else im.height)+2
         d.text((i*cw+24,y+245),lab,font=font(19,True),fill='#7a4d65')
-d.text((60,H-36),'6 окрасов × 34 кадра · assets/kittens/ · еда и перетягивание — в kitten_actions.png',font=font(18),fill='#8d7582')
+d.text((60,H-36),'6 окрасов × 32 кадра · assets/kittens/ · еда и перетягивание — в kitten_actions.png',font=font(18),fill='#8d7582')
 bg.save(Path(ROOT)/'screenshots'/'kitten_animations.png')
 # ---------- alpha check on light/dark backgrounds ----------
 W,H=1500,830; bg=Image.new('RGB',(W,H),'#fff8f2'); d=ImageDraw.Draw(bg)

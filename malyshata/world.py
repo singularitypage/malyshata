@@ -9,7 +9,8 @@ from typing import Iterable, Optional
 from PySide6.QtCore import QPointF, QRectF
 
 from .cat_style import CatStyle, STYLES, style_for_key, style_for_slot
-from .pixel_art import WALK_SPEED as KITTEN_WALK_SPEED
+from .pixel_art import (EAT_FINISH_SECONDS, EAT_MOUTH_DX, EAT_MOUTH_DY,
+                        WALK_SPEED as KITTEN_WALK_SPEED)
 
 
 from .moments import MOMENTS, ROMANTIC_QUOTES
@@ -20,6 +21,8 @@ CARD_H = 552.0
 PULL_GAP = 82.0
 PULL_STRAIN_SECONDS = 0.7
 CARD_ACTIVE_PHASES = ('fetch', 'straining', 'pulling')
+# Верх корма/печенья в центре существующей миски относительно bowl.y.
+BOWL_FOOD_TOP = -34.0
 TOY_CROUCH_SECONDS = 0.15
 TOY_JUMP_SECONDS = 0.30
 TOY_LAND_SECONDS = 0.22
@@ -66,6 +69,7 @@ class Cat:
     groom_until: float = -1.0
     bowl_id: int | None = None
     bowl_side: int = 0
+    eat_finishing: bool = False
     chase_offset: tuple[float, float] = (0.0, 0.0)
     chase_kind: str = "play"
     pending: str = ""
@@ -442,6 +446,7 @@ class World:
     # ------------------------------------------------------------------ cat state helpers
     def _enter_sit(self, cat: Cat, delay: float | None = None) -> None:
         cat.mode = 'sit'
+        cat.eat_finishing = False
         cat.state_t = 0.0
         cat.state_dur = 0.0
         cat.pending = ''
@@ -1041,22 +1046,34 @@ class World:
             self._enter_sit(cat, self.rng.uniform(1.2, 2.6))
             return
         cat.phase += dt * 14.0
-        front_eating = bowl.kind != 'water'
-        tx = bowl.x if front_eating else bowl.x + cat.bowl_side * 58.0
-        ty = bowl.y + 4.0 if front_eating else bowl.y + 5.0
+        eating = bowl.kind != 'water'
+        if eating:
+            # Лапы фиксируются на месте, а язык кадра 3 касается корма в центре миски.
+            tx = bowl.x + cat.bowl_side * EAT_MOUTH_DX
+            ty = bowl.y + BOWL_FOOD_TOP - EAT_MOUTH_DY
+        else:
+            tx = bowl.x + cat.bowl_side * 58.0
+            ty = bowl.y + 5.0
         remaining = self._step_towards(cat, tx, ty, 148.0, dt)
         if remaining <= 3.0 or cat.state_t > 16.0:
             cat.x = tx
             cat.y = ty
-            cat.facing = 1 if front_eating else (1 if cat.bowl_side < 0 else -1)
-            cat.mode = 'drink' if bowl.kind == 'water' else 'eat'
+            cat.facing = 1 if cat.bowl_side < 0 else -1
+            cat.mode = 'eat' if eating else 'drink'
             cat.state_t = 0.0
-            cat.state_dur = 3.8 if bowl.kind == 'water' else (4.6 if bowl.kind == 'food' else 3.2)
+            cat.state_dur = (4.6 if bowl.kind == 'food' else 3.2) if eating else 3.8
+            cat.eat_finishing = False
             cat.hop_offset = 0.0
             bowl.last_used = self.t
             self._burst_sparkles(bowl.x, bowl.y - 34, 4)
 
     def _update_eating(self, cat: Cat, dt: float) -> None:
+        if cat.mode == 'eat' and cat.eat_finishing:
+            # Кадр 6 (облизывает носик) показывается один раз, потом обычная поза.
+            if cat.state_t >= EAT_FINISH_SECONDS:
+                self._burst_hearts(cat.x + cat.facing * 22, cat.y - 80 * cat.scale, 3)
+                self._enter_sit(cat, self.rng.uniform(2.0, 4.2))
+            return
         bowl = self._bowl_by_id(cat.bowl_id)
         if bowl is None or bowl.amount <= 0.002:
             self._enter_sit(cat, self.rng.uniform(1.5, 3.0))
@@ -1078,8 +1095,14 @@ class World:
                                   life=0.5, size=self.rng.uniform(2.5, 4.2), color=self.rng.choice(colors),
                                   gravity=150, rot=self.rng.uniform(0, 90), vr=self.rng.uniform(-200, 200))
         if cat.state_t >= cat.state_dur or bowl.amount <= 0.003:
-            self._burst_hearts(cat.x + cat.facing * 22, cat.y - 80 * cat.scale, 3)
-            self._enter_sit(cat, self.rng.uniform(2.0, 4.2))
+            if cat.mode == 'eat':
+                cat.eat_finishing = True
+                cat.state_t = 0.0
+                cat.state_dur = EAT_FINISH_SECONDS
+                bowl.last_used = self.t
+            else:
+                self._burst_hearts(cat.x + cat.facing * 22, cat.y - 80 * cat.scale, 3)
+                self._enter_sit(cat, self.rng.uniform(2.0, 4.2))
 
     def _update_chase_cursor(self, cat: Cat, dt: float) -> None:
         cursor = self.cursor
@@ -1385,10 +1408,11 @@ class World:
             cat.target_x = bowl.x + side * 58.0
             cat.target_y = bowl.y + 5.0
         else:
-            cat.target_x = bowl.x
-            cat.target_y = bowl.y + 4.0
+            cat.target_x = bowl.x + side * EAT_MOUTH_DX
+            cat.target_y = bowl.y + BOWL_FOOD_TOP - EAT_MOUTH_DY
         cat.state_t = 0.0
         cat.state_dur = 0.0
+        cat.eat_finishing = False
         cat.pending = ''
         cat.hop_offset = 0.0
         cat.groom_until = -1.0
@@ -1447,8 +1471,11 @@ class World:
                 break
             if self._bowl_side_in_use(bowl, side):
                 continue
-            target_x = bowl.x + side * 58.0 if bowl.kind == 'water' else bowl.x
-            target_y = bowl.y + 5.0 if bowl.kind == 'water' else bowl.y + 4.0
+            if bowl.kind == 'water':
+                target_x, target_y = bowl.x + side * 58.0, bowl.y + 5.0
+            else:
+                target_x = bowl.x + side * EAT_MOUTH_DX
+                target_y = bowl.y + BOWL_FOOD_TOP - EAT_MOUTH_DY
             candidates = [c for c in self.cats if self._eligible_for_bowl(c, bowl)]
             if not candidates:
                 break
@@ -1852,4 +1879,5 @@ class World:
 
 
 __all__ = ["World", "Cat", "Bowl", "Particle", "CardState", "ROMANTIC_QUOTES", "MOMENTS",
-           "CARD_W", "CARD_H", "PULL_GAP", "PULL_STRAIN_SECONDS", "CARD_ACTIVE_PHASES", "STYLES", "style_for_key"]
+           "CARD_W", "CARD_H", "PULL_GAP", "PULL_STRAIN_SECONDS", "CARD_ACTIVE_PHASES",
+           "BOWL_FOOD_TOP", "STYLES", "style_for_key"]

@@ -44,7 +44,7 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
 
 
 def test_version_is_1_4_0_everywhere():
-    assert __version__ == config.APP_VERSION == '1.9.0'
+    assert __version__ == config.APP_VERSION == '1.10.0'
 
 
 def test_resources_are_found():

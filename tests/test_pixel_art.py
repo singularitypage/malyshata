@@ -27,7 +27,7 @@ def test_atlas_has_all_clean_transparent_frames_for_all_six_styles():
     required = {'sit_quarter', 'sit_front', 'sit_front_blink', 'sit_quarter_blink', 'sit_profile',
                 'walk_1', 'walk_2', 'walk_3', 'walk_4', 'sleep', 'sleep_breath_1', 'sleep_breath_2',
                 'crouch', 'jump', 'land', 'belly_1', 'belly_2', 'belly_3', 'belly_4', 'belly_5', 'belly_6',
-                'eat_1', 'eat_2', 'eat_3', 'eat_4', 'eat_5', 'eat_6', 'eat_7', 'eat_8',
+                'eat_1', 'eat_2', 'eat_3', 'eat_4', 'eat_5', 'eat_6',
                 'pull_1', 'pull_2', 'pull_3', 'pull_4'}
     for style in STYLES:
         for name in required:
@@ -112,41 +112,56 @@ def test_breathing_uses_sleep_frame_and_is_visually_distinct_but_subtle():
     assert 'sleep' in names and len(names) >= 2
 
 
-def test_eating_cycles_through_eight_frames_and_pull_uses_four_backpedal_frames():
-    from malyshata.pixel_art import EAT_SECONDS, PULL_SECONDS
-    assert len(EAT_SECONDS) == 8 and len(PULL_SECONDS) == 4
-    assert abs(sum(EAT_SECONDS) - 1.12) < 1e-6
-    bank = PixelCatArt()
-    c = proxy('eat')
-    st = 0.0
-    for i, dur in enumerate(EAT_SECONDS):
-        c.state_t = st + 0.001
-        assert bank.frame_name(c, 0.1) == f'eat_{i + 1}'
-        st += dur
-    c.state_t = st + 0.001
-    assert bank.frame_name(c, 0.1) == 'eat_1', 'цикл еды должен повторяться'
-    c = proxy('pull_card')
-    st = 0.0
+def test_eating_blinks_intro_then_loops_2_3_4_5_4_5_with_held_bite_and_final_lick():
+    from malyshata.pixel_art import (EAT_BITE_SECONDS, EAT_FINISH_SECONDS,
+                                     EAT_FRAME_SECONDS, EAT_LOOP_FRAMES)
+    assert EAT_FRAME_SECONDS == 0.14 and EAT_BITE_SECONDS == 0.22
+    assert EAT_FINISH_SECONDS == 0.14 and EAT_LOOP_FRAMES == (2, 3, 4, 5, 4, 5)
+    bank = PixelCatArt(); c = proxy('eat')
+    # 1 — взгляд на корм; затем 2→3→4→5→4→5, где кадр 3 держится 220 мс.
+    cases = [(0.0, 'eat_1'), (0.139, 'eat_1'), (0.141, 'eat_2'), (0.279, 'eat_2'),
+             (0.281, 'eat_3'), (0.499, 'eat_3'), (0.501, 'eat_4'), (0.639, 'eat_4'),
+             (0.641, 'eat_5'), (0.779, 'eat_5'), (0.781, 'eat_4'), (0.919, 'eat_4'),
+             (0.921, 'eat_5'), (1.059, 'eat_5'), (1.061, 'eat_2'), (1.25, 'eat_3'),
+             (1.721, 'eat_4')]
+    for st, expected in cases:
+        c.state_t = st
+        assert bank.frame_name(c, 0.1) == expected, (st, expected)
+    # Кадр 6 (облизывает носик) не входит в цикл: он показывается один раз в конце.
+    c.state_t = 0.42; assert bank.frame_name(c, 0.1) != 'eat_6'
+    c.eat_finishing = True
+    for st in (0.0, 0.07, 0.139):
+        c.state_t = st
+        assert bank.frame_name(c, 0.1) == 'eat_6'
+    c.eat_finishing = False
+    # Питьё и обнюхивание по-прежнему используют старую присевшую позу.
+    assert bank.frame_name(proxy('drink'), 0.1) == 'crouch'
+    assert bank.frame_name(proxy('sniff_icon'), 0.1) == 'crouch'
+
+
+def test_pull_uses_four_backpedal_frames():
+    from malyshata.pixel_art import PULL_SECONDS
+    assert len(PULL_SECONDS) == 4
+    bank = PixelCatArt(); c = proxy('pull_card'); st = 0.0
     for i, dur in enumerate(PULL_SECONDS):
         c.state_t = st + 0.001
         assert bank.frame_name(c, 0.1) == f'pull_{i + 1}'
         st += dur
     c.state_t = st + 0.001
     assert bank.frame_name(c, 0.1) == 'pull_1'
-    # Питьё и обнюхивание по-прежнему используют старую присевшую позу.
-    assert bank.frame_name(proxy('drink'), 0.1) == 'crouch'
-    assert bank.frame_name(proxy('sniff_icon'), 0.1) == 'crouch'
 
 
-def test_eating_frames_keep_bowl_still_and_move_the_head():
+def test_eating_frames_share_paw_pivot_and_show_six_distinct_poses():
     for style in STYLES:
         frames = [Image.open(asset_path('kittens') / style.key / f'eat_{i}.png').convert('RGBA')
-                  for i in range(1, 9)]
-        bottom = [im.crop((0, SPRITE_H - 42, SPRITE_W, SPRITE_H)).tobytes() for im in frames]
-        assert all(b == bottom[0] for b in bottom), f'{style.key}: миска и лапки должны быть неподвижны'
-        top = [im.crop((0, 0, SPRITE_W, SPRITE_H - 70)).tobytes() for im in frames]
-        assert len(set(top)) >= 5, f'{style.key}: голова должна заметно опускаться и подниматься'
-
+                  for i in range(1, 7)]
+        for i, im in enumerate(frames, 1):
+            bb = im.getchannel('A').getbbox()
+            assert bb is not None and pixel_art.PIVOT_Y - 1 <= bb[3] <= pixel_art.PIVOT_Y, \
+                f'{style.key}/eat_{i}: лапки на опорной линии'
+            assert bb[0] > 0 and bb[2] < SPRITE_W
+        poses = [im.crop((0, 0, SPRITE_W, SPRITE_H - 60)).tobytes() for im in frames]
+        assert len(set(poses)) == 6, f'{style.key}: все шесть кадров должны быть разными'
 
 def test_pull_frames_keep_rope_sticking_out_toward_the_load():
     for style in STYLES:

@@ -43,12 +43,6 @@ WS_EX_NOACTIVATE = 0x08000000
 VK_ESCAPE = 0x1B
 
 
-def bowls_for_scene(world):
-    """Миски, которые надо нарисовать отдельно: занятую едоком миску уже содержит его кадр."""
-    eating = {c.bowl_id for c in world.cats if c.mode == 'eat' and c.bowl_id is not None}
-    return [bowl for bowl in world.bowls if bowl.id not in eating]
-
-
 class Overlay(QWidget):
     mode_changed = Signal(object)  # 'food' | 'water' | 'rod' | None
     placed_bowl = Signal(object)
@@ -463,9 +457,8 @@ class Overlay(QWidget):
         for bed in w.beds:
             paint_bed(p, bed, t)
 
-        # 1. Миски на «полу». Если у миски ест котик, она уже нарисована в его кадре —
-        # второй экземпляр не показываем.
-        for bowl in bowls_for_scene(w):
+        # 1. Миски на «полу» — новые кадры еды рисуются без миски, поэтому она всегда видна.
+        for bowl in w.bowls:
             paint_bowl(p, bowl, t)
             if self._hover_bowl_id == bowl.id and self.placement is None:
                 paint_bowl_hint(p, bowl, t)

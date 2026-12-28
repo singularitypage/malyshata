@@ -422,35 +422,69 @@ def test_call_turns_kitten_three_quarter_idle_into_front_facing_pose():
     c.look_front_until = -1.0; assert bank.frame_name(c, w.t) == 'sit_quarter'
 
 
-def test_food_is_eaten_at_the_bowl_with_single_rendered_bowl_and_returns_to_sit():
-    from malyshata.overlay import bowls_for_scene
+def test_food_is_eaten_at_the_bowl_with_new_loop_final_lick_and_returns_to_sit():
+    from malyshata.pixel_art import EAT_MOUTH_DX, EAT_MOUTH_DY, PixelCatArt
+    from malyshata.world import BOWL_FOOD_TOP
     w = make_world(cat_count=3, rng_seed=5)
     for c in w.cats:
         c.mode = 'sit'; c.sleep_on_icon = False; c.next_think = 999.0; c.sleep_until = 0.0
     bowl = w.place_bowl('food', 760, 610)
     cat = next(c for c in w.cats if c.mode == 'to_food' and c.bowl_id == bowl.id)
+    side = cat.bowl_side
     for _ in range(60 * 15):
         w.update(1 / 60, QPointF(800, 450))
         if cat.mode == 'eat':
             break
     assert cat.mode == 'eat', 'котик должен подойти к миске и начать есть'
-    assert abs(cat.x - bowl.x) < 0.02 and abs(cat.y - (bowl.y + 4.0)) < 0.02
-    assert cat.facing == 1, 'кадр еды фронтальный'
-    assert [b.id for b in bowls_for_scene(w)] == [], 'миска в кадре еды рисуется один раз'
+    assert abs(cat.x - (bowl.x + side * EAT_MOUTH_DX)) < 0.05
+    assert abs(cat.y - (bowl.y + BOWL_FOOD_TOP - EAT_MOUTH_DY)) < 0.05
+    assert cat.facing == (1 if side < 0 else -1), 'котик развёрнут к миске'
+    # В кадре 3 язык находится ровно на корме в центре миски.
+    assert abs((cat.x + cat.facing * EAT_MOUTH_DX) - bowl.x) < 0.05
+    assert abs((cat.y + EAT_MOUTH_DY) - (bowl.y + BOWL_FOOD_TOP)) < 0.05
+    assert bowl in w.bowls, 'миска остаётся на сцене — новые кадры её не содержат'
     assert not any(c is not cat and c.bowl_id == bowl.id and c.mode in ('to_food', 'eat') for c in w.cats), \
         'за одной миской одновременно ест только один котик'
-    amount = bowl.amount
-    for _ in range(60):
-        w.update(1 / 60, QPointF(800, 450))
-    assert cat.mode == 'eat' and bowl.amount < amount, 'цикл еды продолжается, корм убывает'
-    assert not any(c is not cat and c.bowl_id == bowl.id and c.mode in ('to_food', 'eat') for c in w.cats)
-    for _ in range(60 * 5):
+    bank = PixelCatArt(); seq = []; x0, y0 = cat.x, cat.y
+    for _ in range(60 * 8):
         w.update(1 / 60, QPointF(800, 450))
         if cat.mode != 'eat':
             break
-    assert cat.mode == 'sit', 'после еды котик возвращается в обычную позу'
-    assert bowl in bowls_for_scene(w), 'обычная миска снова рисуется на сцене'
+        assert abs(cat.x - x0) < 1e-6 and abs(cat.y - y0) < 1e-6, 'лапы котика зафиксированы'
+        name = bank.frame_name(cat, w.t)
+        if not seq or seq[-1] != name:
+            seq.append(name)
+    assert seq[0] == 'eat_1', 'сначала котик смотрит на корм'
+    assert seq[1:8] == ['eat_2', 'eat_3', 'eat_4', 'eat_5', 'eat_4', 'eat_5', 'eat_2'], seq
+    assert seq[-1] == 'eat_6' and seq.count('eat_6') == 1, f'кадр 6 должен быть один раз: {seq}'
+    assert cat.mode == 'sit', 'после облизывания котик возвращается в обычную позу'
+    assert bowl.amount < 0.9, 'корм убывает во время еды'
 
+
+def test_eating_keeps_paws_fixed_and_aligns_frame3_mouth_with_food_for_both_sides():
+    from malyshata.pixel_art import EAT_MOUTH_DX, EAT_MOUTH_DY, EAT_SCALE
+    from malyshata.world import BOWL_FOOD_TOP
+    assert EAT_MOUTH_DX == 48.0 * EAT_SCALE and EAT_MOUTH_DY == -4.0 * EAT_SCALE
+    assert EAT_SCALE == 0.70 and BOWL_FOOD_TOP == -34.0
+    for side in (-1, 1):
+        w = make_world(cat_count=1, rng_seed=5)
+        cat = w.cats[0]
+        cat.mode = 'sit'; cat.sleep_on_icon = False; cat.next_think = 999.0; cat.sleep_until = 0.0
+        bowl = w.place_bowl('food', 760, 610)
+        w._bowl_reminders.clear()
+        w._send_cat_to_bowl(cat, bowl, side)
+        for _ in range(60 * 15):
+            w.update(1 / 60, QPointF(800, 450))
+            if cat.mode == 'eat':
+                break
+        assert cat.mode == 'eat'
+        assert cat.facing == (1 if side < 0 else -1)
+        assert abs(cat.x - (bowl.x + side * EAT_MOUTH_DX)) < 0.05
+        assert abs(cat.y - (bowl.y + BOWL_FOOD_TOP - EAT_MOUTH_DY)) < 0.05
+        mouth_x = cat.x + cat.facing * EAT_MOUTH_DX
+        mouth_y = cat.y + EAT_MOUTH_DY
+        assert abs(mouth_x - bowl.x) < 0.05
+        assert abs(mouth_y - (bowl.y + BOWL_FOOD_TOP)) < 0.05
 
 def test_photo_pull_hides_photo_while_straining_then_backpedals_looking_at_it():
     from malyshata.card_art import card_contains

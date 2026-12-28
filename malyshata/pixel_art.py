@@ -22,8 +22,15 @@ BELLY_ROLL_SECONDS = 0.8
 BELLY_FRAME_CUTS = (0.12, 0.24, 0.37, 0.50, 0.80)
 SLEEP_BREATH_PERIOD = 2.8
 FAST_FRAME_SECONDS = 0.06
-# Еда: 8 кадров с разной длительностью (опускает мордочку, берёт кусочек, жуёт).
-EAT_SECONDS = (0.18, 0.12, 0.12, 0.18, 0.12, 0.12, 0.14, 0.14)
+# Еда: кадр 1 — взгляд на корм, затем цикл 2→3→4→5→4→5; кадр 6 — один раз в конце.
+EAT_SCALE = 0.70
+EAT_MOUTH_SRC = (48.0, -4.0)  # кадр 3: язык правее опоры лап и на 4 px выше неё
+EAT_MOUTH_DX = EAT_MOUTH_SRC[0] * EAT_SCALE
+EAT_MOUTH_DY = EAT_MOUTH_SRC[1] * EAT_SCALE
+EAT_FRAME_SECONDS = 0.14
+EAT_BITE_SECONDS = 0.22
+EAT_FINISH_SECONDS = 0.14
+EAT_LOOP_FRAMES = (2, 3, 4, 5, 4, 5)
 # Перетягивание: 4 кадра короткого шага с наклоном и упором лапками.
 PULL_SECONDS = (0.18, 0.16, 0.18, 0.14)
 
@@ -65,7 +72,21 @@ class PixelCatArt:
         return f'{prefix}_{len(seconds)}'
 
     def _eat_frame(self, cat) -> str:
-        return self._cycle_frame(cat, 'eat', EAT_SECONDS)
+        # Финальный кадр 6 (облизывает носик) показывается один раз после еды.
+        if getattr(cat, 'eat_finishing', False):
+            return 'eat_6'
+        st = max(0.0, float(getattr(cat, 'state_t', 0.0)))
+        if st < EAT_FRAME_SECONDS:
+            return 'eat_1'
+        st -= EAT_FRAME_SECONDS
+        total = sum(EAT_BITE_SECONDS if f == 3 else EAT_FRAME_SECONDS for f in EAT_LOOP_FRAMES)
+        st %= total
+        for frame in EAT_LOOP_FRAMES:
+            dur = EAT_BITE_SECONDS if frame == 3 else EAT_FRAME_SECONDS
+            if st < dur:
+                return f'eat_{frame}'
+            st -= dur
+        return 'eat_5'
 
     def _pull_frame(self, cat) -> str:
         return self._cycle_frame(cat, 'pull', PULL_SECONDS)
@@ -230,4 +251,6 @@ def paint_pixel_heart(p: QPainter, cx: float, cy: float, size: float = 8.0, colo
 
 __all__ = ['PixelCatArt', 'draw_pixel_cat', 'pixel_cat_pixmap', 'paint_pixel_shadow',
            'paint_pixel_zzz', 'paint_pixel_heart', 'SPRITE_W', 'SPRITE_H', 'PIVOT_X', 'PIVOT_Y',
-           'WALK_FRAME_SECONDS', 'WALK_SPEED', 'BELLY_ROLL_SECONDS', 'EAT_SECONDS', 'PULL_SECONDS', 'INK']
+           'WALK_FRAME_SECONDS', 'WALK_SPEED', 'BELLY_ROLL_SECONDS', 'EAT_SCALE', 'EAT_MOUTH_SRC',
+           'EAT_MOUTH_DX', 'EAT_MOUTH_DY', 'EAT_FRAME_SECONDS', 'EAT_BITE_SECONDS',
+           'EAT_FINISH_SECONDS', 'EAT_LOOP_FRAMES', 'PULL_SECONDS', 'INK']

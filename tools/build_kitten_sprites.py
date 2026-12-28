@@ -173,32 +173,34 @@ def split_four(path: Path):
     return ordered
 
 
-def shift_head(img: Image.Image, dy: float) -> Image.Image:
-    """Опустить только голову: плавная маска по x/y, хвост и миска остаются на месте."""
-    if dy <= 0:
-        return img.copy()
-    arr = np.asarray(img).astype(np.float32); h, w = arr.shape[:2]
-    ys = np.arange(h, dtype=np.float32)[:, None]; xs = np.arange(w, dtype=np.float32)[None, :]
-    wx = np.clip((xs - 28.0) / 22.0, 0.0, 1.0)
-    wy = np.clip((122.0 - ys) / 38.0, 0.0, 1.0)
-    src_y = ys - dy * wx * wy
-    valid = src_y >= 0
-    y0 = np.clip(np.floor(src_y).astype(int), 0, h - 1)
-    y1 = np.clip(y0 + 1, 0, h - 1)
-    frac = np.clip(src_y - y0, 0.0, 1.0)[..., None]
-    # Premultiplied alpha: прозрачные соседи не дают тёмной каймы.
-    pre = arr.copy(); pre[..., :3] *= arr[..., 3:4] / 255.0
-    col = np.broadcast_to(xs.astype(int), (h, w))
-    out = pre[y0, col] * (1.0 - frac) + pre[y1, col] * frac
-    alpha = out[..., 3:4]
-    out[..., :3] = np.where(alpha > 0.5, out[..., :3] * 255.0 / np.maximum(alpha, 1.0), 0.0)
-    out[~valid] = 0.0
-    return Image.fromarray(np.clip(out, 0, 255).astype('uint8'), 'RGBA')
+def alpha_bands(mask: np.ndarray):
+    out, start = [], None
+    for i, on in enumerate(mask):
+        if on and start is None:
+            start = i
+        elif not on and start is not None:
+            out.append((start, i)); start = None
+    if start is not None:
+        out.append((start, len(mask)))
+    return out
 
 
-def bowl_anchor(img: Image.Image):
-    a = np.asarray(img)[:, :, 3] >= ALPHA_CUT; xs = np.where(a[-18:].any(axis=0))[0]
-    return (xs.min() + xs.max() + 1) / 2.0, float(img.height)
+def split_eat_sheet(path: Path):
+    """Лист еды 4×6: 4 строки-окраса, 6 кадров действия. Возвращает строки (кадр, anchor_x, anchor_y)."""
+    img = Image.open(path).convert('RGBA'); a = np.array(img); mask = a[..., 3] >= ALPHA_CUT
+    row_bands = alpha_bands(mask.any(axis=1)); assert len(row_bands) == 4, row_bands
+    rows = []; cell_w = img.width / 6.0
+    for y0, y1 in row_bands:
+        col_bands = alpha_bands(mask[y0:y1].any(axis=0)); assert len(col_bands) == 6, col_bands
+        row = []
+        for c, (x0, x1) in enumerate(col_bands):
+            ys = np.where(mask[y0:y1, x0:x1].any(axis=1))[0]
+            top, bottom = y0 + int(ys.min()), y0 + int(ys.max()) + 1
+            crop = Image.fromarray(a[top:bottom, x0:x1].copy(), 'RGBA')
+            # Клетки листа 256 px: общий центр клетки держит лапки на месте, низ — линия пола.
+            row.append((crop, (c + 0.5) * cell_w - x0, float(bottom - top)))
+        rows.append(row)
+    return rows
 
 
 def peachify(im: Image.Image) -> Image.Image:
@@ -222,21 +224,25 @@ def shift_canvas(img: Image.Image, dx: int, dy: int) -> Image.Image:
 
 
 ACTION_SCALE = 0.78
-EAT_SHIFTS = (0, 12, 26, 38, 28, 16, 20, 10)
-EAT_SECONDS = (0.18, 0.12, 0.12, 0.18, 0.12, 0.12, 0.14, 0.14)
+EAT_SCALE = 0.70
+# Кадр 3: кончик языка чуть правее опоры лап и на 4 исходных px выше её линии.
+EAT_MOUTH_SRC = (48.0, -4.0)
+EAT_FRAME_SECONDS = 0.14
+EAT_BITE_SECONDS = 0.22
+EAT_FINISH_SECONDS = 0.14
+EAT_LOOP_FRAMES = (2, 3, 4, 5, 4, 5)
 PULL_SHIFTS = ((0, 0), (3, 0), (5, -1), (2, 0))
 PULL_SECONDS = (0.18, 0.16, 0.18, 0.14)
 
 
 def build_action_frames():
-    eat = split_four(SRC / 'actions_eat.png'); pull = split_four(SRC / 'actions_pull.png')
-    # порядок в листах: TL рыжий, TR персиковый, BL чёрно-белый, BR белый.
+    eat_rows = split_eat_sheet(SRC / 'actions_eat.png'); pull = split_four(SRC / 'actions_pull.png')
+    # Строки листа еды сверху вниз: рыжий, персиковый, чёрно-белый, белый.
     eat_by = {}
-    for style, comp in zip(('persik', 'tofu', 'chernika', 'miya'), eat):
-        ax, ay = bowl_anchor(comp); out = {}
-        for i, dy in enumerate(EAT_SHIFTS):
-            f = comp if dy == 0 else shift_head(comp, dy)
-            out[f'eat_{i + 1}'] = normalised(f, ACTION_SCALE, ax, ay)
+    for style, row in zip(('persik', 'tofu', 'chernika', 'miya'), eat_rows):
+        out = {}
+        for i, (comp, ax, ay) in enumerate(row):
+            out[f'eat_{i + 1}'] = normalised(comp, EAT_SCALE, ax, ay)
         eat_by[style] = out
     pull_skin = {'persik': pull[0], 'chernika': pull[2], 'tofu': peachify(pull[0]), 'miya': whiteify(pull[0])}
     pull_by = {}
@@ -286,7 +292,9 @@ def main():
         'walk_speed_px_s': round(WALK_SPEED, 2), 'belly_roll_seconds': 0.8,
         'belly_frame_cuts': [0.12, 0.24, 0.37, 0.50, 0.80],
         'styles': {k: v for k, v in STYLE_SKIN.items()}, 'frames': sorted(all_names + list(eat_by['persik']) + list(pull_by['persik'])),
-        'eat_seconds': list(EAT_SECONDS), 'eat_shifts': list(EAT_SHIFTS),
+        'eat_frame_seconds': EAT_FRAME_SECONDS, 'eat_bite_seconds': EAT_BITE_SECONDS,
+        'eat_finish_seconds': EAT_FINISH_SECONDS, 'eat_loop_frames': list(EAT_LOOP_FRAMES),
+        'eat_scale': EAT_SCALE, 'eat_mouth_src': list(EAT_MOUTH_SRC),
         'pull_seconds': list(PULL_SECONDS), 'pull_shifts': list(PULL_SHIFTS), 'action_scale': ACTION_SCALE,
         'source_sheets': ['orange_12', 'orange_6', 'tuxedo_12', 'tuxedo_6', 'white_12', 'white_6', 'actions_eat', 'actions_pull'],
         'sources': 'tools/kitten_sources (утверждённые листы пользователя)',
