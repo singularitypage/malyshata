@@ -264,7 +264,7 @@ def test_sound_events_fire_for_pet_wake_and_steps():
 def test_sounds_assets_and_player_are_present_and_can_be_muted():
     from malyshata.config import asset_path
     from malyshata.sounds import CatSounds
-    for name in ('purr.mp3', 'meow.mp3', 'step_paw.wav'):
+    for name in ('purr.mp3', 'meow.mp3', 'step_grass.wav'):
         assert asset_path('sounds/' + name).is_file()
     sounds = CatSounds(asset_path('sounds'))
     sounds.set_enabled(False)
@@ -543,3 +543,21 @@ def test_photo_pull_hides_photo_while_straining_then_backpedals_looking_at_it():
         assert cat.facing == (1 if cat.x < card.x + card.w / 2 else -1), 'довольно смотрит на фото'
         final_center = QPointF(card.x + card.w / 2, card.y + card.h / 2)
         assert 0 <= card.x and card.x + card.w <= w.W and card_contains(card, final_center)
+
+
+def test_grass_step_sound_contains_16_quiet_slices_for_existing_cadence():
+    import struct
+    import wave
+    from malyshata.config import asset_path
+    from malyshata.sounds import CatSounds
+    path = asset_path('sounds/step_grass.wav')
+    assert path.is_file() and not asset_path('sounds/step_paw.wav').exists()
+    assert CatSounds.SPEC['step'][0] == 'step_grass.wav'
+    assert CatSounds.STEP_SLICES == 16 and CatSounds.STEP_SLICE_MS == 200
+    w = wave.open(str(path), 'rb')
+    assert w.getnchannels() == 1 and w.getsampwidth() == 2 and w.getframerate() == 44100
+    assert abs(w.getnframes() / w.getframerate() - 3.2) < 1e-6
+    values = struct.unpack('<%dh' % w.getnframes(), w.readframes(w.getnframes())); w.close()
+    peak = max(abs(v) for v in values)
+    # Максимально тихо: пик около −54 dBFS и точно не громче прежнего шага.
+    assert 0 < peak <= 70, f'громкость шага должна быть минимальной, peak={peak}'

@@ -14,7 +14,11 @@ class CatSounds:
     # ключ: (файл, MCI-тип, громкость 0..1000; 0 — громкость уже в WAV)
     SPEC = {"purr": ("purr.mp3", "mpegvideo", 380),
             "meow": ("meow.mp3", "mpegvideo", 310),
-            "step": ("step_paw.wav", "waveaudio", 0)}
+            "step": ("step_grass.wav", "waveaudio", 0)}
+    # В step_grass.wav подряд лежат 16 настоящих шагов по траве. Каждый шаг —
+    # отрезок 200 мс; громкость уже в WAV (пик около −54 dBFS).
+    STEP_SLICE_MS = 200
+    STEP_SLICES = 16
     # Не даём одному и тому же звуку захлёбываться от слишком частых вызовов.
     MIN_GAP = {"purr": 0.45, "meow": 0.30, "step": 0.20}
 
@@ -25,6 +29,7 @@ class CatSounds:
         self._aliases: dict[str, str] = {}
         self._failed: set[str] = set()
         self._last_played: dict[str, float] = {}
+        self._step_slice = 0
         self._winmm = None
         if sys.platform == "win32":
             try:
@@ -66,6 +71,8 @@ class CatSounds:
             return None
         if volume:
             self._send(f"setaudio {alias} volume to {int(volume)}")
+        if mci_type == 'waveaudio':
+            self._send(f"set {alias} time format milliseconds")
         self._aliases[key] = alias
         return alias
 
@@ -85,9 +92,17 @@ class CatSounds:
         if alias is None:
             return False
         self._send(f"stop {alias}")
-        rc, _ = self._send(f"play {alias} from 0")
-        if rc:
-            return False
+        if key == 'step':
+            index = self._step_slice % self.STEP_SLICES
+            start = index * self.STEP_SLICE_MS
+            rc, _ = self._send(f"play {alias} from {start} to {start + self.STEP_SLICE_MS}")
+            if rc:
+                return False
+            self._step_slice = (index + 1) % self.STEP_SLICES
+        else:
+            rc, _ = self._send(f"play {alias} from 0")
+            if rc:
+                return False
         self._last_played[key] = now
         return True
 
