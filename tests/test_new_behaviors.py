@@ -486,64 +486,85 @@ def test_eating_keeps_paws_fixed_and_aligns_frame3_mouth_with_food_for_both_side
         assert abs(mouth_x - bowl.x) < 0.05
         assert abs(mouth_y - (bowl.y + BOWL_FOOD_TOP)) < 0.05
 
-def test_photo_pull_hides_photo_while_straining_then_backpedals_looking_at_it():
+def test_photo_pull_uses_left_photo_six_frame_steps_and_finishes_current_step():
     from malyshata.card_art import card_contains
-    from malyshata.pixel_art import PixelCatArt
+    from malyshata.pixel_art import (PULL_ROPE_TIPS, PULL_STEP, PixelCatArt,
+                                     pixel_cat_rope_tip, pull_frame_index)
     from malyshata.world import PULL_GAP, PULL_STRAIN_SECONDS
-    assert PULL_GAP == 82.0 and PULL_STRAIN_SECONDS == 0.7
+    assert PULL_GAP == 100.0 and PULL_STRAIN_SECONDS == 0.7
     bank = PixelCatArt()
-    for side in (1, -1):
-        w = make_world()
-        for c in w.cats:
-            c.mode = 'sit'; c.sleep_on_icon = False; c.next_think = 999.0
-            c.sleep_until = 0.0; c.groom_until = -1.0; c.pet_until = -1.0
-            c.x = 700.0 if side > 0 else 900.0
-        assert w.request_card(manual=True) is True
-        card = w.card
-        assert card.side == side and card.phase == 'fetch' and w._card_rect() is None
-        cat = next(c for c in w.cats if c.id == card.carrier_id)
-        for _ in range(60 * 12):
-            w.update(1 / 60, QPointF(800, 450))
-            if card.phase == 'straining':
-                break
-        assert card.phase == 'straining' and cat.mode == 'pull_card'
-        center = QPointF(card.x + card.w / 2, card.y + card.h / 2)
-        assert w._card_rect() is None and not card_contains(card, center), 'до первого усилия фото скрыто'
-        assert cat.facing == side, 'котик смотрит на груз ещё до рывка'
-        assert bank.frame_name(cat, w.t).startswith('pull_')
-        strain_x = cat.x
-        for _ in range(18):
-            w.update(1 / 60, QPointF(800, 450))
-        assert card.phase == 'straining' and abs(cat.x - strain_x) < 0.01 and cat.facing == side
-        for _ in range(120):
-            w.update(1 / 60, QPointF(800, 450))
-            if card.phase == 'pulling':
-                break
-        assert card.phase == 'pulling' and w._card_rect() is not None
-        visible = max(0.0, min(w.W, card.x + card.w) - max(0.0, card.x))
-        assert 0.0 < visible < card.w, 'после первого усилия фото только начинает выезжать из-за края'
-        assert abs(card.y - card.target_y) < 0.01 and cat.facing == side
-        before_x, before_card_x = cat.x, card.x
-        for _ in range(27):
-            w.update(1 / 60, QPointF(800, 450))
-        assert cat.mode == 'pull_card' and card.phase == 'pulling'
-        assert (cat.x - before_x) * side < -10.0, 'котик пятится от груза'
-        assert (card.x - before_card_x) * side < -10.0, 'фото подтягивается вслед за шагом'
-        assert cat.facing == side, 'направление взгляда не меняется на противоположное движению'
-        expected_card_x = cat.x + PULL_GAP if side > 0 else cat.x - PULL_GAP - card.w
-        assert abs(card.x - expected_card_x) < 0.05 and abs(card.y - card.target_y) < 0.01
-        assert bank.frame_name(cat, w.t).startswith('pull_')
-        for _ in range(60 * 12):
-            w.update(1 / 60, QPointF(800, 450))
-            if card.phase == 'settled':
-                break
-        assert card.phase == 'settled' and card.x == card.target_x and card.y == card.target_y
-        assert cat.mode == 'sit' and bank.frame_name(cat, w.t).startswith('sit_'), \
-            'в конце котик отпускает верёвочку и садится'
-        assert cat.facing == (1 if cat.x < card.x + card.w / 2 else -1), 'довольно смотрит на фото'
-        final_center = QPointF(card.x + card.w / 2, card.y + card.h / 2)
-        assert 0 <= card.x and card.x + card.w <= w.W and card_contains(card, final_center)
-
+    w = make_world()
+    for c in w.cats:
+        c.mode = 'sit'; c.sleep_on_icon = False; c.next_think = 999.0
+        c.sleep_until = 0.0; c.groom_until = -1.0; c.pet_until = -1.0
+        c.x = 700.0
+    assert w.request_card(manual=True) is True
+    card = w.card
+    assert card.side == -1 and card.phase == 'fetch' and w._card_rect() is None
+    cat = next(c for c in w.cats if c.id == card.carrier_id)
+    assert cat.mode == 'fetch_card' and abs(cat.target_x - 90.0) < 0.01
+    for _ in range(60 * 12):
+        w.update(1 / 60, QPointF(800, 450))
+        if card.phase == 'straining':
+            break
+    assert card.phase == 'straining' and cat.mode == 'pull_card'
+    assert cat.facing == -1 and abs(cat.x - 90.0) < 0.01, 'котик слева, смотрит влево'
+    center = QPointF(card.x + card.w / 2, card.y + card.h / 2)
+    assert w._card_rect() is None and not card_contains(card, center), 'фото скрыто во время упора'
+    strain_x = cat.x; strain_frames = set()
+    for _ in range(30):
+        w.update(1 / 60, QPointF(800, 450))
+        assert card.phase == 'straining' and abs(cat.x - strain_x) < 0.01 and cat.facing == -1
+        strain_frames.add(bank.frame_name(cat, w.t))
+    assert len(strain_frames) >= 2, 'кадры походки сменяются уже во время упора'
+    for _ in range(240):
+        w.update(1 / 60, QPointF(800, 450))
+        if card.phase == 'pulling':
+            break
+    assert card.phase == 'pulling' and w._card_rect() is not None
+    assert abs(cat.x - strain_x) < 0.01 and cat.facing == -1
+    assert card.x + card.w <= 0.01, 'в начале рывка фото ещё за левым краем'
+    # Первые 180 мс — широкий упор кадра 1, котик и фото неподвижны.
+    for _ in range(10):
+        w.update(1 / 60, QPointF(800, 450))
+    assert abs(cat.x - strain_x) < 0.01 and bank.frame_name(cat, w.t) == 'pull_1'
+    for _ in range(2):
+        w.update(1 / 60, QPointF(800, 450))
+    assert abs((cat.x - strain_x) - PULL_STEP) < 0.01, 'на смене кадра — короткий шаг'
+    assert bank.frame_name(cat, w.t) == 'pull_2'
+    visible = max(0.0, min(w.W, card.x + card.w) - max(0.0, card.x))
+    assert 0.0 < visible < card.w, 'после первого шага фото начинает выезжать слева'
+    assert abs((card.x + card.w) - (cat.x - PULL_GAP)) < 0.01, 'фото следует за шагом с тем же зазором'
+    tip = pixel_cat_rope_tip(cat, w.t)
+    assert tip is not None
+    frame_idx = pull_frame_index(cat.state_t)
+    assert abs(tip[0] - (cat.x - PULL_ROPE_TIPS[frame_idx][0])) < 0.01
+    assert tip[0] > card.x + card.w + 0.5, 'верёвочка продлевается от кончика влево к краю фото'
+    # Идём до полного появления снимка и ловим момент, когда он доехал.
+    reached = False
+    for _ in range(60 * 20):
+        w.update(1 / 60, QPointF(800, 450))
+        if cat.mode == 'pull_card' and cat.pull_wait_finish:
+            reached = True; break
+    assert reached, 'фото должно полностью выехать'
+    assert card.phase == 'pulling' and abs(card.x - card.target_x) < 0.01
+    assert abs(card.y - card.target_y) < 0.01
+    done_frame = cat.pull_frame
+    w.update(1 / 60, QPointF(800, 450))
+    assert cat.mode == 'pull_card' and card.phase == 'pulling' and cat.pull_frame == done_frame, \
+        'текущий кадр-шаг доигрывается до конца'
+    assert pixel_cat_rope_tip(cat, w.t) is not None
+    for _ in range(60):
+        w.update(1 / 60, QPointF(800, 450))
+        if card.phase == 'settled':
+            break
+    assert card.phase == 'settled' and card.x == card.target_x and card.y == card.target_y
+    assert abs(cat.x - (card.x + card.w + PULL_GAP)) < 0.01
+    assert cat.mode == 'sit' and bank.frame_name(cat, w.t).startswith('sit_')
+    assert cat.facing == -1, 'сидит справа от фото и смотрит на него влево'
+    assert pixel_cat_rope_tip(cat, w.t) is None, 'верёвочка отпущена'
+    assert 0 <= card.x and card.x + card.w <= w.W
+    assert card_contains(card, QPointF(card.x + card.w / 2, card.y + card.h / 2))
 
 def test_grass_step_sound_contains_16_quiet_slices_for_existing_cadence():
     import struct

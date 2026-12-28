@@ -31,13 +31,29 @@ EAT_FRAME_SECONDS = 0.14
 EAT_BITE_SECONDS = 0.22
 EAT_FINISH_SECONDS = 0.14
 EAT_LOOP_FRAMES = (2, 3, 4, 5, 4, 5)
-# Перетягивание: 4 кадра короткого шага с наклоном и упором лапками.
-PULL_SECONDS = (0.18, 0.16, 0.18, 0.14)
+# Перетягивание: 6 кадров по кругу. Кадры 1 и 4 — широкий упор, стоят дольше.
+PULL_SCALE = 0.78
+PULL_FRAME_SECONDS = (0.18, 0.12, 0.12, 0.18, 0.12, 0.12)
+PULL_STEP_SRC = 26.0  # длина короткого шага в исходных пикселях листа
+PULL_STEP = PULL_STEP_SRC * PULL_SCALE
+# Видимый кончик верёвочки на каждом кадре: (вперёд от опоры, высота над лапами).
+PULL_ROPE_TIP_SRC = ((118.0, -58.5), (108.0, -59.0), (117.0, -59.5),
+                     (124.0, -58.0), (118.0, -59.5), (123.0, -59.0))
+PULL_ROPE_TIPS = tuple((dx * PULL_SCALE, dy * PULL_SCALE) for dx, dy in PULL_ROPE_TIP_SRC)
 
 INK = QColor('#3d261c')
 WALK_LIKE = ('walk', 'to_food', 'to_water', 'pull_card', 'chase_cursor', 'flee',
              'fetch_card', 'drag_icon')
 FAST_LIKE = ('chase_cursor', 'flee', 'fetch_card')
+
+
+def pull_frame_index(state_t: float) -> int:
+    st = max(0.0, float(state_t)) % sum(PULL_FRAME_SECONDS)
+    for i, dur in enumerate(PULL_FRAME_SECONDS):
+        if st < dur:
+            return i
+        st -= dur
+    return len(PULL_FRAME_SECONDS) - 1
 
 
 def _style_key(cat) -> str:
@@ -60,17 +76,6 @@ class PixelCatArt:
         idx = int(float(getattr(cat, 'state_t', 0.0)) / sec) % 4
         return f'walk_{idx + 1}'
 
-    def _cycle_frame(self, cat, prefix: str, seconds, loop: bool = True) -> str:
-        st = max(0.0, float(getattr(cat, 'state_t', 0.0)))
-        total = sum(seconds)
-        if loop:
-            st %= total
-        for i, dur in enumerate(seconds):
-            if st < dur:
-                return f'{prefix}_{i + 1}'
-            st -= dur
-        return f'{prefix}_{len(seconds)}'
-
     def _eat_frame(self, cat) -> str:
         # Финальный кадр 6 (облизывает носик) показывается один раз после еды.
         if getattr(cat, 'eat_finishing', False):
@@ -89,7 +94,7 @@ class PixelCatArt:
         return 'eat_5'
 
     def _pull_frame(self, cat) -> str:
-        return self._cycle_frame(cat, 'pull', PULL_SECONDS)
+        return f'pull_{pull_frame_index(getattr(cat, "state_t", 0.0)) + 1}'
 
     def _belly_frame(self, cat, t: float) -> str:
         st = float(getattr(cat, 'state_t', 0.0))
@@ -249,8 +254,20 @@ def paint_pixel_heart(p: QPainter, cx: float, cy: float, size: float = 8.0, colo
     p.restore()
 
 
+def pixel_cat_rope_tip(cat, t: float) -> tuple[float, float] | None:
+    """Мировая точка видимого кончика верёвочки текущего кадра (для продления до фото)."""
+    if getattr(cat, 'mode', '') != 'pull_card':
+        return None
+    dx, dy = PULL_ROPE_TIPS[pull_frame_index(getattr(cat, 'state_t', 0.0))]
+    facing = 1 if getattr(cat, 'facing', 1) >= 0 else -1
+    return (float(cat.x) + facing * dx,
+            float(cat.y) + float(getattr(cat, 'hop_offset', 0.0)) + dy)
+
+
 __all__ = ['PixelCatArt', 'draw_pixel_cat', 'pixel_cat_pixmap', 'paint_pixel_shadow',
            'paint_pixel_zzz', 'paint_pixel_heart', 'SPRITE_W', 'SPRITE_H', 'PIVOT_X', 'PIVOT_Y',
            'WALK_FRAME_SECONDS', 'WALK_SPEED', 'BELLY_ROLL_SECONDS', 'EAT_SCALE', 'EAT_MOUTH_SRC',
            'EAT_MOUTH_DX', 'EAT_MOUTH_DY', 'EAT_FRAME_SECONDS', 'EAT_BITE_SECONDS',
-           'EAT_FINISH_SECONDS', 'EAT_LOOP_FRAMES', 'PULL_SECONDS', 'INK']
+           'EAT_FINISH_SECONDS', 'EAT_LOOP_FRAMES', 'PULL_SCALE', 'PULL_FRAME_SECONDS',
+           'PULL_STEP_SRC', 'PULL_STEP', 'PULL_ROPE_TIP_SRC', 'PULL_ROPE_TIPS',
+           'pull_frame_index', 'pixel_cat_rope_tip', 'INK']

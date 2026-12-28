@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QWidget
 from .bed_art import paint_bed
 from .bowl_art import paint_bowl, paint_bowl_hint
 from .card_art import card_contains, close_button_hit, paint_card
-from .pixel_art import _ART as PIXEL_ART, draw_pixel_cat, paint_pixel_zzz
+from .pixel_art import _ART as PIXEL_ART, draw_pixel_cat, paint_pixel_zzz, pixel_cat_rope_tip
 from .effects_art import particle_bounds, paint_particles, paint_toast
 from .fishing_art import paint_fishing
 from .theme import INK, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
@@ -469,8 +469,12 @@ class Overlay(QWidget):
             if cat.mode == 'sleep':
                 paint_pixel_zzz(p, cat, t)
 
-        # 3. Открытка (у каждого момента — своя фотография). Верёвочка уже в кадрах
-        # походки и тянется от пасти к ближнему краю фото; сам предмет рисуем отдельно.
+        # 3. Верёвочка от видимого кончика на спрайте до ближнего края фото, затем сама открытка.
+        if w.card is not None and w.card.phase == 'pulling':
+            carrier = self._cat_by_id(w.card.carrier_id)
+            tip = pixel_cat_rope_tip(carrier, t) if carrier is not None else None
+            if tip is not None:
+                self._paint_pull_rope(p, w.card, tip)
         if w.card is not None:
             cover = self.photo_cover
             if self.photo_covers:
@@ -504,6 +508,21 @@ class Overlay(QWidget):
             if c.id == cid:
                 return c
         return None
+
+    def _paint_pull_rope(self, p: QPainter, card, tip) -> None:
+        # Продлеваем верёвочку от видимого кончика спрайта к ближнему краю фото.
+        edge_x = card.x if card.side > 0 else card.x + card.w
+        edge_y = min(max(tip[1], card.y + 10.0), card.y + card.h - 10.0)
+        path = QPainterPath()
+        path.moveTo(QPointF(tip[0], tip[1]))
+        path.lineTo(QPointF(edge_x, edge_y))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(QColor('#3d261c'), 5.0))
+        p.drawPath(path)
+        p.setPen(_pen(QColor('#c58b5a'), 2.8))
+        p.drawPath(path)
+        p.setPen(_pen(QColor('#e2b789'), 0.9))
+        p.drawPath(path)
 
     def _paint_placement(self, p: QPainter) -> None:
         w = self.world

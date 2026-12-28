@@ -25,10 +25,11 @@ for yy in range(H):
 d.text((60, 26), '«Малышата» — еда у миски по новому листу и походка с верёвочкой', font=font(42, True), fill='#4b3045')
 d.text((60, 86), 'Четыре окраса из утверждённых листов: рыжий, персиковый, чёрно-белый, белый. Кадры 280×208, опорная точка (112, 184).', font=font(20), fill='#886c7d')
 
-def row(title, items, labels, y):
+def row(title, items, labels, y, flip=False):
     d.text((55, y), title, font=font(23, True), fill='#56344c')
     for i, ((style, name), lab) in enumerate(zip(items, labels)):
         im = spr(style, name)
+        if flip: im = im.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
         x = i * CW + (CW - im.width) // 2
         bg.paste(im, (x, y + 36), im)
         d.text((i * CW + 20, y + 248), lab, font=font(17, True), fill='#7a4d65')
@@ -42,10 +43,10 @@ row('Еда у миски · все шесть окрасов · кадр 3 с �
     [('persik', 'eat_3'), ('tofu', 'eat_3'), ('chernika', 'eat_3'), ('miya', 'eat_3'), ('luna', 'eat_3'), ('vanil', 'eat_3')],
     ['Персик · рыжий', 'Тофу · персиковый', 'Черничка · чёрно-белый', 'Мия · белый', 'Луна · сиреневая', 'Ваниль · ванильная'],
     428)
-row('Перетягивание фото · 4 кадра · 0.66 с · смотрит на груз и пятится',
-    [('persik', f'pull_{i}') for i in range(1, 5)],
-    ['шаг 1 · 180 мс', 'шаг 2 · 160 мс', 'шаг 3 · 180 мс', 'шаг 4 · 140 мс'],
-    728)
-d.text((60, H - 40), '6 окрасов × 32 кадра · еда 6 кадров, перетягивание 4 кадра · assets/kittens/', font=font(18), fill='#8d7582')
+row('Перетягивание фото · 6 кадров · 0.84 с · смотрит влево и пятится вправо',
+    [('persik', f'pull_{i}') for i in range(1, 7)],
+    ['1 · упор · 180 мс', '2 · шаг · 120 мс', '3 · шаг · 120 мс', '4 · упор · 180 мс', '5 · шаг · 120 мс', '6 · шаг · 120 мс'],
+    728, flip=True)
+d.text((60, H - 40), '6 окрасов × 34 кадра · еда 6 кадров, перетягивание 6 кадров · assets/kittens/', font=font(18), fill='#8d7582')
 bg.save(ROOT / 'screenshots' / 'kitten_actions.png')
 print('saved kitten_actions.png')

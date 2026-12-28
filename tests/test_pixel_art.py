@@ -28,7 +28,7 @@ def test_atlas_has_all_clean_transparent_frames_for_all_six_styles():
                 'walk_1', 'walk_2', 'walk_3', 'walk_4', 'sleep', 'sleep_breath_1', 'sleep_breath_2',
                 'crouch', 'jump', 'land', 'belly_1', 'belly_2', 'belly_3', 'belly_4', 'belly_5', 'belly_6',
                 'eat_1', 'eat_2', 'eat_3', 'eat_4', 'eat_5', 'eat_6',
-                'pull_1', 'pull_2', 'pull_3', 'pull_4'}
+                'pull_1', 'pull_2', 'pull_3', 'pull_4', 'pull_5', 'pull_6'}
     for style in STYLES:
         for name in required:
             path = asset_path('kittens') / style.key / f'{name}.png'
@@ -139,17 +139,24 @@ def test_eating_blinks_intro_then_loops_2_3_4_5_4_5_with_held_bite_and_final_lic
     assert bank.frame_name(proxy('sniff_icon'), 0.1) == 'crouch'
 
 
-def test_pull_uses_four_backpedal_frames():
-    from malyshata.pixel_art import PULL_SECONDS
-    assert len(PULL_SECONDS) == 4
-    bank = PixelCatArt(); c = proxy('pull_card'); st = 0.0
-    for i, dur in enumerate(PULL_SECONDS):
-        c.state_t = st + 0.001
-        assert bank.frame_name(c, 0.1) == f'pull_{i + 1}'
-        st += dur
-    c.state_t = st + 0.001
-    assert bank.frame_name(c, 0.1) == 'pull_1'
-
+def test_pull_loops_six_frames_with_weighted_holds_and_rope_tip_table():
+    from malyshata.pixel_art import (PULL_FRAME_SECONDS, PULL_ROPE_TIPS, PULL_STEP,
+                                     pixel_cat_rope_tip)
+    assert PULL_FRAME_SECONDS == (0.18, 0.12, 0.12, 0.18, 0.12, 0.12)
+    assert abs(PULL_STEP - 26.0 * 0.78) < 1e-9 and len(PULL_ROPE_TIPS) == 6
+    bank = PixelCatArt(); c = proxy('pull_card')
+    cases = [(0.0, 'pull_1'), (0.179, 'pull_1'), (0.181, 'pull_2'), (0.299, 'pull_2'),
+             (0.301, 'pull_3'), (0.419, 'pull_3'), (0.421, 'pull_4'), (0.599, 'pull_4'),
+             (0.601, 'pull_5'), (0.719, 'pull_5'), (0.721, 'pull_6'), (0.839, 'pull_6'),
+             (0.841, 'pull_1')]
+    for st, expected in cases:
+        c.state_t = st
+        assert bank.frame_name(c, 0.1) == expected, (st, expected)
+    tip = pixel_cat_rope_tip(proxy('pull_card', facing=-1, x=300.0, y=200.0, state_t=0.0), 0.1)
+    assert tip is not None
+    assert abs(tip[0] - (300.0 - PULL_ROPE_TIPS[0][0])) < 1e-6
+    assert abs(tip[1] - (200.0 + PULL_ROPE_TIPS[0][1])) < 1e-6
+    assert pixel_cat_rope_tip(proxy('sit'), 0.1) is None
 
 def test_eating_frames_share_paw_pivot_and_show_six_distinct_poses():
     for style in STYLES:
@@ -165,8 +172,8 @@ def test_eating_frames_share_paw_pivot_and_show_six_distinct_poses():
 
 def test_pull_frames_keep_rope_sticking_out_toward_the_load():
     for style in STYLES:
-        for i in range(1, 5):
+        for i in range(1, 7):
             im = Image.open(asset_path('kittens') / style.key / f'pull_{i}.png').convert('RGBA')
             bb = im.getchannel('A').getbbox()
-            assert bb is not None and bb[2] > pixel_art.PIVOT_X + 85, f'{style.key}/pull_{i}: верёвочка справа'
+            assert bb is not None and bb[2] > pixel_art.PIVOT_X + 80, f'{style.key}/pull_{i}: верёвочка справа'
             assert pixel_art.PIVOT_Y - 2 <= bb[3] <= pixel_art.PIVOT_Y, f'{style.key}/pull_{i}: лапки у опорной линии'

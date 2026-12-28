@@ -156,23 +156,6 @@ def lighten(im: Image.Image, f: float) -> Image.Image:
     return Image.fromarray(a.astype('uint8'), 'RGBA')
 
 
-def split_four(path: Path):
-    img = Image.open(path).convert('RGBA'); a = np.array(img); mask = a[..., 3] >= ALPHA_CUT
-    comps = []; rem = mask.copy()
-    while rem.any():
-        c = largest_component(rem); rem[c] = False; ys, xs = np.where(c)
-        x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
-        out = np.zeros((y1 - y0, x1 - x0, 4), np.uint8); sub = c[y0:y1, x0:x1]
-        out[sub] = a[y0:y1, x0:x1][sub]
-        comps.append((Image.fromarray(out, 'RGBA'), float(xs.mean()) >= img.width / 2, float(ys.mean()) >= img.height / 2))
-    assert len(comps) == 4, len(comps)
-    ordered = [None] * 4
-    for im, right, bottom in comps:
-        ordered[(2 if bottom else 0) + (1 if right else 0)] = im
-    assert all(x is not None for x in ordered)
-    return ordered
-
-
 def alpha_bands(mask: np.ndarray):
     out, start = [], None
     for i, on in enumerate(mask):
@@ -185,8 +168,8 @@ def alpha_bands(mask: np.ndarray):
     return out
 
 
-def split_eat_sheet(path: Path):
-    """Лист еды 4×6: 4 строки-окраса, 6 кадров действия. Возвращает строки (кадр, anchor_x, anchor_y)."""
+def split_color_sheet(path: Path):
+    """Цветной лист действий 4×6: 4 строки-окраса, 6 кадров. Возвращает строки (кадр, anchor_x, anchor_y)."""
     img = Image.open(path).convert('RGBA'); a = np.array(img); mask = a[..., 3] >= ALPHA_CUT
     row_bands = alpha_bands(mask.any(axis=1)); assert len(row_bands) == 4, row_bands
     rows = []; cell_w = img.width / 6.0
@@ -203,27 +186,12 @@ def split_eat_sheet(path: Path):
     return rows
 
 
-def peachify(im: Image.Image) -> Image.Image:
-    a = np.array(im).astype(np.float32); lum = 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
-    bright = lum > 100; a[..., :3][bright] = a[..., :3][bright] + (255 - a[..., :3][bright]) * 0.17
-    return Image.fromarray(np.clip(a, 0, 255).astype('uint8'), 'RGBA')
-
-
-def whiteify(im: Image.Image) -> Image.Image:
-    a = np.array(im).astype(np.float32); r, g, b = a[..., 0], a[..., 1], a[..., 2]
-    lum = 0.299 * r + 0.587 * g + 0.114 * b; pink = (r > g + 20) & (b > g - 15) & (r > 200)
-    t = np.clip((lum - 28) / (175 - 28), 0, 1); out = a.copy()
-    out[..., 0] = 42 + t * 206; out[..., 1] = 38 + t * 205; out[..., 2] = 38 + t * 205
-    out[pink, :3] = a[pink, :3]
-    return Image.fromarray(np.clip(out, 0, 255).astype('uint8'), 'RGBA')
-
-
-def shift_canvas(img: Image.Image, dx: int, dy: int) -> Image.Image:
-    if not dx and not dy: return img
-    out = Image.new('RGBA', img.size, (0, 0, 0, 0)); out.alpha_composite(img, (dx, dy)); return out
-
-
 ACTION_SCALE = 0.78
+PULL_FRAME_SECONDS = (0.18, 0.12, 0.12, 0.18, 0.12, 0.12)
+PULL_STEP_SRC = 26.0
+# Видимый кончик верёвочки: расстояние влево от центра клетки и высота над линией лап.
+PULL_ROPE_TIP_SRC = ((118.0, -58.5), (108.0, -59.0), (117.0, -59.5),
+                     (124.0, -58.0), (118.0, -59.5), (123.0, -59.0))
 EAT_SCALE = 0.70
 # Кадр 3: кончик языка чуть правее опоры лап и на 4 исходных px выше её линии.
 EAT_MOUTH_SRC = (48.0, -4.0)
@@ -231,27 +199,25 @@ EAT_FRAME_SECONDS = 0.14
 EAT_BITE_SECONDS = 0.22
 EAT_FINISH_SECONDS = 0.14
 EAT_LOOP_FRAMES = (2, 3, 4, 5, 4, 5)
-PULL_SHIFTS = ((0, 0), (3, 0), (5, -1), (2, 0))
-PULL_SECONDS = (0.18, 0.16, 0.18, 0.14)
+
 
 
 def build_action_frames():
-    eat_rows = split_eat_sheet(SRC / 'actions_eat.png'); pull = split_four(SRC / 'actions_pull.png')
-    # Строки листа еды сверху вниз: рыжий, персиковый, чёрно-белый, белый.
+    eat_rows = split_color_sheet(SRC / 'actions_eat.png'); pull_rows = split_color_sheet(SRC / 'actions_pull.png')
+    # Строки обоих листов сверху вниз: рыжий, персиковый, чёрно-белый, белый.
     eat_by = {}
     for style, row in zip(('persik', 'tofu', 'chernika', 'miya'), eat_rows):
         out = {}
         for i, (comp, ax, ay) in enumerate(row):
             out[f'eat_{i + 1}'] = normalised(comp, EAT_SCALE, ax, ay)
         eat_by[style] = out
-    pull_skin = {'persik': pull[0], 'chernika': pull[2], 'tofu': peachify(pull[0]), 'miya': whiteify(pull[0])}
     pull_by = {}
-    for style, comp in pull_skin.items():
-        flipped = comp.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-        base = normalised(flipped, ACTION_SCALE, flipped.width / 2.0, float(flipped.height))
+    for style, row in zip(('persik', 'tofu', 'chernika', 'miya'), pull_rows):
         out = {}
-        for i, (dx, dy) in enumerate(PULL_SHIFTS):
-            out[f'pull_{i + 1}'] = shift_canvas(base, dx, dy)
+        for i, (comp, ax, ay) in enumerate(row):
+            # Атлас хранит кадры вправо; в игре facing=-1 разворачивает их влево, как в раскадровке.
+            flipped = comp.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            out[f'pull_{i + 1}'] = normalised(flipped, ACTION_SCALE, flipped.width - ax, ay)
         pull_by[style] = out
     for extra, mul in (('luna', (0.92, 0.88, 1.0)), ('vanil', (1.0, 0.95, 0.86))):
         eat_by[extra] = {n: tint(im, mul) for n, im in eat_by['miya'].items()}
@@ -295,7 +261,8 @@ def main():
         'eat_frame_seconds': EAT_FRAME_SECONDS, 'eat_bite_seconds': EAT_BITE_SECONDS,
         'eat_finish_seconds': EAT_FINISH_SECONDS, 'eat_loop_frames': list(EAT_LOOP_FRAMES),
         'eat_scale': EAT_SCALE, 'eat_mouth_src': list(EAT_MOUTH_SRC),
-        'pull_seconds': list(PULL_SECONDS), 'pull_shifts': list(PULL_SHIFTS), 'action_scale': ACTION_SCALE,
+        'pull_frame_seconds': list(PULL_FRAME_SECONDS), 'pull_step_source_px': PULL_STEP_SRC,
+        'pull_rope_tip_src': [list(t) for t in PULL_ROPE_TIP_SRC], 'action_scale': ACTION_SCALE,
         'source_sheets': ['orange_12', 'orange_6', 'tuxedo_12', 'tuxedo_6', 'white_12', 'white_6', 'actions_eat', 'actions_pull'],
         'sources': 'tools/kitten_sources (утверждённые листы пользователя)',
     }

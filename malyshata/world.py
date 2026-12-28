@@ -9,8 +9,8 @@ from typing import Iterable, Optional
 from PySide6.QtCore import QPointF, QRectF
 
 from .cat_style import CatStyle, STYLES, style_for_key, style_for_slot
-from .pixel_art import (EAT_FINISH_SECONDS, EAT_MOUTH_DX, EAT_MOUTH_DY,
-                        WALK_SPEED as KITTEN_WALK_SPEED)
+from .pixel_art import (EAT_FINISH_SECONDS, EAT_MOUTH_DX, EAT_MOUTH_DY, PULL_FRAME_SECONDS,
+                        PULL_STEP, WALK_SPEED as KITTEN_WALK_SPEED, pull_frame_index)
 
 
 from .moments import MOMENTS, ROMANTIC_QUOTES
@@ -18,7 +18,7 @@ from .speech import CALL_LINES, JOY_LINES, PET_SOUNDS, TANYA_PRAISE
 
 CARD_W = 420.0
 CARD_H = 552.0
-PULL_GAP = 82.0
+PULL_GAP = 100.0
 PULL_STRAIN_SECONDS = 0.7
 CARD_ACTIVE_PHASES = ('fetch', 'straining', 'pulling')
 # Верх корма/печенья в центре существующей миски относительно bowl.y.
@@ -70,6 +70,8 @@ class Cat:
     bowl_id: int | None = None
     bowl_side: int = 0
     eat_finishing: bool = False
+    pull_frame: int = 0
+    pull_wait_finish: bool = False
     chase_offset: tuple[float, float] = (0.0, 0.0)
     chase_kind: str = "play"
     pending: str = ""
@@ -447,6 +449,8 @@ class World:
     def _enter_sit(self, cat: Cat, delay: float | None = None) -> None:
         cat.mode = 'sit'
         cat.eat_finishing = False
+        cat.pull_frame = 0
+        cat.pull_wait_finish = False
         cat.state_t = 0.0
         cat.state_dur = 0.0
         cat.pending = ''
@@ -1696,10 +1700,13 @@ class World:
         carrier.bowl_side = 0
         carrier.pending = ''
         carrier.hop_offset = 0.0
-        side = 1 if carrier.x < self.W * 0.5 else -1
+        carrier.pull_frame = 0
+        carrier.pull_wait_finish = False
+        # Новый котик смотрит влево на фото и пятится вправо; фото выезжает слева.
+        side = -1
         tx, ty, cw, ch = self._card_layout()
-        entry_x = 90.0 if side < 0 else self.W - 90.0
-        entry_y = _clamp(ty + ch * 0.74, self.min_y, self.max_y)
+        entry_x = 90.0
+        entry_y = _clamp(ty + ch * 0.77, self.min_y + 20, self.max_y - 4)
         carrier.mode = 'fetch_card'
         carrier.state_t = 0.0
         carrier.state_dur = 0.0
@@ -1728,17 +1735,25 @@ class World:
         if card is None:
             self._enter_sit(cat)
             return
+        entry_x = cat.target_x
+        target_y = _clamp(card.target_y + card.h * 0.77, self.min_y + 20, self.max_y - 4)
         cat.mode = 'pull_card'
         cat.state_t = 0.0
         cat.bowl_id = None
         cat.bowl_side = 0
         cat.hop_offset = 0.0
         cat.look_front_until = -1.0
-        # Котик смотрит на груз (в сторону края, откуда тот появится) и пятится от него.
+        cat.phase = 0.0
+        cat.step_phase = 0
+        cat.pull_frame = 0
+        cat.pull_wait_finish = False
+        # Котик смотрит влево на фото и пятится вправо.
         cat.facing = 1 if card.side > 0 else -1
+        cat.x = entry_x
+        cat.y = target_y
         cat.target_x = card.target_x - PULL_GAP if card.side > 0 else card.target_x + card.w + PULL_GAP
-        cat.target_y = _clamp(card.target_y + card.h * 0.77, self.min_y + 20, self.max_y - 4)
-        # Сначала только котик с верёвочкой в зубах: фото целиком за краем и не рисуется.
+        cat.target_y = target_y
+        # Сначала только котик с верёвочкой: фото целиком за краем и не рисуется.
         card.phase = 'straining'
         card.state_t = 0.0
         card.x = self._pull_card_x(cat, card)
@@ -1751,28 +1766,44 @@ class World:
             self._enter_sit(cat)
             return
         cat.facing = 1 if card.side > 0 else -1
+        cat.phase = 0.0
+        cat.step_phase = 0
+        cat.hop_offset = 0.0
         if card.phase == 'straining':
             # Первое усилие: упирается лапками и натягивает верёвочку. Фото ещё за краем.
-            cat.hop_offset = 0.0
             card.x = self._pull_card_x(cat, card)
             card.y = card.target_y
             if cat.state_t >= PULL_STRAIN_SECONDS:
                 card.phase = 'pulling'
                 card.state_t = 0.0
                 cat.state_t = 0.0
+                cat.pull_frame = 0
+                cat.pull_wait_finish = False
                 self._burst_sparkles(card.x + card.w / 2.0, card.y + card.h * 0.64, 5)
             return
-        cat.phase += dt * 8.2
-        remaining = self._step_towards(cat, cat.target_x, cat.target_y, 155.0, dt)
-        # Шаг назад: _step_towards повернул бы котика по направлению движения,
-        # а он всё время смотрит на груз и пятится.
-        cat.facing = 1 if card.side > 0 else -1
-        if self.t >= cat.next_dust and remaining > 8:
-            self._dust(cat)
+        frame_idx = pull_frame_index(cat.state_t)
+        if cat.pull_wait_finish:
+            # Фото уже полностью выехало: доигрываем текущий кадр-шаг и только потом садимся.
+            if frame_idx != cat.pull_frame:
+                self._settle_card(cat)
+            else:
+                card.x = self._pull_card_x(cat, card)
+                card.y = card.target_y
+            return
+        if frame_idx != cat.pull_frame:
+            # Смена позы = постановка лапы: котик и фото сдвигаются на короткий шаг.
+            steps = (frame_idx - cat.pull_frame) % len(PULL_FRAME_SECONDS)
+            cat.pull_frame = frame_idx
+            remaining = abs(cat.target_x - cat.x)
+            advance = min(PULL_STEP * steps, remaining)
+            if advance > 0.0:
+                cat.x += (1.0 if cat.target_x > cat.x else -1.0) * advance
+                self._sound('step')
+            if remaining - advance <= 0.01:
+                cat.x = cat.target_x
+                cat.pull_wait_finish = True
         card.x = self._pull_card_x(cat, card)
         card.y = card.target_y
-        if remaining <= 4.0 or cat.state_t > 14.0:
-            self._settle_card(cat)
 
     def _settle_card(self, cat: Cat) -> None:
         card = self.card
