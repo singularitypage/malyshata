@@ -43,7 +43,7 @@ c0.x=108; c0.y=430; c0.facing=1; c0.mode='sleep'; c0.sleep_on_icon=True; c0.slee
 c1.mode='eat'; c1.bowl_id=food.id; c1.bowl_side=-1; c1.x=food.x-58; c1.y=food.y+5; c1.facing=1; c1.state_t=1.2; c1.state_dur=99; c1.phase=2.2; c1.hop_offset=0; c1.pet_until=-1; c1.sparkle_until=-1; c1.groom_until=-1; food.amount=0.67
 # играет с рыбкой
 world.fishing=True; world.cursor=QPointF(1285,300); world.prev_cursor=QPointF(1285,300); world.fish_anchor=QPointF(1233,282); world.fish_pos=QPointF(1240,365); world.fish_vx=40; world.fish_vy=-10; world.fish_kick_until=-1
-c2.mode='chase_toy'; c2.x=1320; c2.y=520; c2.facing=-1; c2.state_t=0.7; c2.phase=2.1; c2.hop_offset=-10; c2.pounce_start=world.t-0.12; c2.pounce_until=world.t+0.3
+c2.mode='chase_toy'; c2.x=1320; c2.y=520; c2.facing=-1; c2.state_t=0.7; c2.phase=2.1; c2.hop_offset=-10; c2.pounce_start=world.t-0.12; c2.pounce_until=world.t+0.3; c2.toy_stage='jump'; c2.toy_stage_start=world.t-0.22
 # пьёт водичку
 c3.mode='drink'; c3.bowl_id=water.id; c3.bowl_side=1; c3.x=water.x+58; c3.y=water.y+5; c3.facing=-1; c3.state_t=1.2; c3.state_dur=99; c3.phase=2.4; c3.hop_offset=0; c3.pet_until=-1; c3.sparkle_until=-1; c3.groom_until=-1; water.amount=0.62
 world.t=11.0

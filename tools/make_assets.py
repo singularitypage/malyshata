@@ -18,7 +18,6 @@ from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainter, QPa
                            QRadialGradient)
 from PySide6.QtWidgets import QApplication
 
-from malyshata.cat_art import paint_cat_head_icon
 from malyshata.cat_style import style_for_slot
 from malyshata.theme import draw_heart, draw_sparkle
 
@@ -615,12 +614,15 @@ def make_app_icon(path_png: str, path_ico: str) -> None:
     paint_pixel_heart(p, 92, 399, 21, '#ffabc1')
     proxy = SimpleNamespace(
         style=STYLES[0], seed=1.37, x=0, y=0, scale=1.0, facing=1, mode='sit', phase=0.0,
-        hop_offset=0.0, state_t=0.0, pet_until=999.0, sparkle_until=-1.0, groom_until=-1.0,
-        sleep_on_icon=False,
+        hop_offset=0.0, state_t=0.0, pet_until=-1.0, sparkle_until=-1.0, groom_until=-1.0,
+        sleep_on_icon=False, look_front_until=999.0, blink_until=-1.0, next_blink_at=99.0,
     )
     pm = pixel_cat_pixmap(proxy, 0.5)
-    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-    p.drawPixmap(QRectF(48, 40, 416, 416), pm, QRectF(0, 0, pm.width(), pm.height()))
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+    k = min(416.0 / pm.width(), 416.0 / pm.height())
+    tw, th = pm.width() * k, pm.height() * k
+    p.drawPixmap(QRectF(48.0 + (416.0 - tw) / 2.0, 40.0 + (416.0 - th) / 2.0, tw, th), pm,
+                 QRectF(0, 0, pm.width(), pm.height()))
     p.end()
     img.save(path_png)
     print('icon png:', path_png, img.size())

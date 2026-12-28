@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QImage, QPainter, QLinearGradient, QRadialGradient, QColor, QFont
 from PySide6.QtWidgets import QApplication
-from malyshata.cat_art import paint_cat
+from malyshata.pixel_art import draw_pixel_cat
 from malyshata.cat_style import STYLES, style_for_slot
 from malyshata.theme import font
 app=QApplication([])
@@ -16,14 +16,14 @@ im=QImage(W,H,QImage.Format.Format_ARGB32_Premultiplied); p=QPainter(im)
 p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 g=QLinearGradient(0,0,W,H); g.setColorAt(0,QColor('#fbe9dc')); g.setColorAt(.5,QColor('#f6e1ec')); g.setColorAt(1,QColor('#d9d5f2')); p.fillRect(0,0,W,H,g)
 r=QRadialGradient(W*.6,H*.25,500); r.setColorAt(0,QColor(255,246,214,220)); r.setColorAt(1,QColor(255,246,214,0)); p.setPen(Qt.PenStyle.NoPen); p.setBrush(r); p.drawEllipse(QPointF(W*.6,H*.25),500,500)
-p.setPen(QColor('#4b3045')); p.setFont(font(34,QFont.Weight.Bold)); p.drawText(QRectF(0,26,W,48),Qt.AlignmentFlag.AlignHCenter,'Шесть малышат — шесть разных шубок')
-p.setPen(QColor('#886c7d')); p.setFont(font(16,QFont.Weight.Medium)); p.drawText(QRectF(0,72,W,30),Qt.AlignmentFlag.AlignHCenter,'У каждого свой окрас и свой узор: пятнышки, полумесяцы, полоски, смокинг и трёхцветные пятна')
-captions=[('Мия','кремовая · нежные пятнышки'),('Луна','сиреневая · полумесяцы'),('Тофу','сливочная · карамельные пятна'),('Персик','рыжий · полоски'),('Ваниль','ванильная · трёхцветная'),('Черничка','черничная · белая манишка')]
+p.setPen(QColor('#4b3045')); p.setFont(font(34,QFont.Weight.Bold)); p.drawText(QRectF(0,26,W,48),Qt.AlignmentFlag.AlignHCenter,'Шесть малышат — новые спрайты и шесть окрасов')
+p.setPen(QColor('#886c7d')); p.setFont(font(16,QFont.Weight.Medium)); p.drawText(QRectF(0,72,W,30),Qt.AlignmentFlag.AlignHCenter,'Три утверждённых скина — рыжий, чёрно-белый и белый; остальные окрасы — та же форма и мордочка')
+captions={'miya':('Мия','белая · утверждённый скин'),'luna':('Луна','сиреневая · та же форма'),'tofu':('Тофу','кремовая · та же форма'),'persik':('Персик','рыжий · утверждённый скин'),'chernika':('Черничка','чёрно-белая · утверждённый скин'),'vanil':('Ваниль','ванильная · та же форма')}
 for slot in range(6):
     s=style_for_slot(slot); col=slot%3; row=slot//3; cx=250+col*500; cy=325+row*325
     cat=SimpleNamespace(style=s,seed=1.37+slot,x=cx,y=cy,scale=1.33,facing=1,mode='sit',phase=0.0,hop_offset=0.0,state_t=0.0,pet_until=-1.0,sparkle_until=-1.0,groom_until=-1.0,sleep_on_icon=False)
-    paint_cat(p,cat,0.42+slot*0.17,draw_shadow=True)
-    p.setPen(QColor('#4b3045')); p.setFont(font(22,QFont.Weight.Bold)); p.drawText(QRectF(cx-190,cy+38,380,32),Qt.AlignmentFlag.AlignHCenter,s.name)
-    p.setPen(QColor('#886c7d')); p.setFont(font(14,QFont.Weight.Medium)); p.drawText(QRectF(cx-190,cy+70,380,24),Qt.AlignmentFlag.AlignHCenter,captions[slot][1])
+    p.save(); p.translate(cx, cy); p.scale(1.33, 1.33); cat.x=0.0; cat.y=0.0; draw_pixel_cat(p, cat, 0.42); p.restore()
+    p.setPen(QColor('#4b3045')); p.setFont(font(22,QFont.Weight.Bold)); p.drawText(QRectF(cx-190,cy+38,380,32),Qt.AlignmentFlag.AlignHCenter,captions[s.key][0])
+    p.setPen(QColor('#886c7d')); p.setFont(font(14,QFont.Weight.Medium)); p.drawText(QRectF(cx-190,cy+70,380,24),Qt.AlignmentFlag.AlignHCenter,captions[s.key][1])
 p.end(); im.save(os.path.join(ROOT,'screenshots','cat_coats.png'))
 print('saved screenshots/cat_coats.png', W,H)

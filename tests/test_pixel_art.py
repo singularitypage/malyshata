@@ -1,110 +1,110 @@
 from __future__ import annotations
 
-import math
+from pathlib import Path
 from types import SimpleNamespace
 
-from PySide6.QtGui import QColor, QImage
-from PySide6.QtWidgets import QApplication
+from PIL import Image
 
 from malyshata.cat_style import STYLES, style_for_slot
-from malyshata.config import asset_path, default_photo_path
-from malyshata.pixel_art import INK, SPRITE_H, SPRITE_W, PixelCatArt, style_palette
+from malyshata.config import asset_path
+from malyshata import pixel_art
+from malyshata.pixel_art import (BELLY_ROLL_SECONDS, SPRITE_H, SPRITE_W, WALK_FRAME_SECONDS,
+                                 WALK_SPEED, PixelCatArt)
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def proxy(mode='sit', phase=0.0, **kw):
     data = dict(style=style_for_slot(0), seed=1.37, x=0.0, y=0.0, scale=1.0, facing=1,
-                mode=mode, phase=phase, hop_offset=0.0, state_t=0.0,
-                pet_until=-1.0, sparkle_until=-1.0, groom_until=-1.0, sleep_on_icon=False)
+                mode=mode, phase=phase, hop_offset=0.0, state_t=0.0, state_dur=1.0,
+                pet_until=-1.0, sparkle_until=-1.0, groom_until=-1.0, sleep_on_icon=False,
+                blink_until=-1.0, next_blink_at=99.0, look_front_until=-1.0, toy_stage='')
     data.update(kw)
     return SimpleNamespace(**data)
 
 
-def opaque_image(pm) -> QImage:
-    return pm.toImage().convertToFormat(QImage.Format.Format_RGBA8888)
-
-
-def test_all_cat_states_generate_clean_2x_pixel_sprites():
-    bank = PixelCatArt()
-    cases = [('sit', 0.25), ('sleep', 0.3), ('walk', 0.0), ('chase_cursor', 0.0),
-             ('eat', 0.1), ('drink', 0.1), ('wake', 0.2), ('pull_card', 0.0), ('belly', 0.3)]
-    style0 = style_for_slot(0)
-    allowed = set(style_palette(style0)) | {(INK.red(), INK.green(), INK.blue())}
-    for mode, tv in cases:
-        c = proxy(mode, phase=1.2)
-        pm = bank.sprite(c, tv)
-        assert (pm.width(), pm.height()) == (SPRITE_W, SPRITE_H)
-        im = opaque_image(pm)
-        assert im.width() == 208 and im.height() == 208
-        # каждый пиксель спрайта — ровный блок 2×2, без сглаживания
-        for y in range(0, SPRITE_H, 2):
-            for x in range(0, SPRITE_W, 2):
-                c0 = im.pixel(x, y)
-                assert im.pixel(x + 1, y) == c0
-                assert im.pixel(x, y + 1) == c0
-                assert im.pixel(x + 1, y + 1) == c0
-        colors = set()
-        for y in range(0, SPRITE_H, 2):
-            for x in range(0, SPRITE_W, 2):
-                col = im.pixelColor(x, y)
-                if col.alpha() == 0:
-                    continue
-                assert col.alpha() == 255
-                colors.add((col.red(), col.green(), col.blue()))
-        assert colors <= allowed, f'{mode}: лишние цвета {colors - allowed}'
-        base = QColor(style0.base)
-        assert (base.red(), base.green(), base.blue()) in colors
-        dark = {(INK.red(), INK.green(), INK.blue()), (QColor(style0.eye).red(), QColor(style0.eye).green(), QColor(style0.eye).blue())}
-        assert dark & colors
-        assert len(colors) >= 4
-
-
-def test_six_distinct_coats_and_patterns_are_rendered():
-    assert len(STYLES) == 6
-    assert len({s.base for s in STYLES}) == 6, 'у всех шести котиков разный базовый окрас'
-    assert len({s.pattern for s in STYLES}) == 6, 'у всех шести котиков свой узор'
-    assert all(s.pattern != 'none' for s in STYLES)
-    bank = PixelCatArt()
-    keys = {bank.sprite(proxy('sit', style=s), 0.4).cacheKey() for s in STYLES}
-    assert len(keys) == 6, 'спрайты разных окрасов не должны переиспользовать один кэш'
+def test_atlas_has_all_clean_transparent_frames_for_all_six_styles():
+    required = {'sit_quarter', 'sit_front', 'sit_front_blink', 'sit_quarter_blink', 'sit_profile',
+                'walk_1', 'walk_2', 'walk_3', 'walk_4', 'sleep', 'sleep_breath_1', 'sleep_breath_2',
+                'crouch', 'jump', 'land', 'belly_1', 'belly_2', 'belly_3', 'belly_4', 'belly_5', 'belly_6'}
     for style in STYLES:
-        im = opaque_image(bank.sprite(proxy('sit', style=style), 0.4))
-        colors = {(im.pixelColor(x, y).red(), im.pixelColor(x, y).green(), im.pixelColor(x, y).blue())
-                  for y in range(0, SPRITE_H, 2) for x in range(0, SPRITE_W, 2)
-                  if im.pixelColor(x, y).alpha() > 0}
-        palette = set(style_palette(style))
-        assert len(colors & palette) >= 4
-        ear = QColor(style.ear_inner)
-        assert (ear.red(), ear.green(), ear.blue()) in colors
+        for name in required:
+            path = asset_path('kittens') / style.key / f'{name}.png'
+            assert path.is_file(), path
+            im = Image.open(path).convert('RGBA'); w, h = im.size
+            assert (w, h) == (SPRITE_W, SPRITE_H)
+            alpha = im.getchannel('A'); bb = alpha.getbbox()
+            assert bb is not None and bb[0] > 0 and bb[1] > 0 and bb[2] < w and bb[3] < h
+            assert alpha.crop((0, 0, w, 1)).getextrema() == (0, 0)
+            assert alpha.crop((0, 0, 1, h)).getextrema() == (0, 0)
+            assert alpha.crop((w - 1, 0, w, h)).getextrema() == (0, 0)
+            assert alpha.crop((0, h - 1, w, h)).getextrema() == (0, 0)
 
 
-def test_idle_animation_changes_frames_and_reuses_cache():
-    bank = PixelCatArt()
-    c = proxy('sit')
-    assert bank.sprite(c, 0.0) is bank.sprite(c, 0.0)  # кэш
-    p0 = bank.sprite(c, 0.0)
-    p1 = bank.sprite(c, 2.0)
-    assert p0.cacheKey() != p1.cacheKey()
-    # кадр моргания должен отличаться
-    assert bank.sprite(c, 14 / 8.0 + 0.01).cacheKey() != p0.cacheKey()
+def test_old_procedural_cat_renderer_is_removed_from_display_paths():
+    assert not (ROOT / 'malyshata' / 'cat_art.py').exists()
+    assert not hasattr(pixel_art, 'style_palette')
+    assert not hasattr(PixelCatArt, '_build')
+    src = (ROOT / 'malyshata' / 'pixel_art.py').read_text(encoding='utf-8')
+    assert 'paint_cat(' not in src and 'QImage' not in src
 
 
-def test_sleep_and_fast_cycles_have_multiple_distinct_frames():
-    bank = PixelCatArt()
-    sleep_keys = {bank.sprite(proxy('sleep'), i / 4.0 + 0.01).cacheKey() for i in range(12)}
-    assert len(sleep_keys) >= 2
-    fast = proxy('chase_cursor')
-    fast_keys = set()
-    for i in range(8):
-        fast.phase = i * math.tau / 8
-        fast_keys.add(bank.sprite(fast, 1.0).cacheKey())
-    assert len(fast_keys) >= 4
+def test_all_six_styles_use_direct_atlas_frames():
+    bank = PixelCatArt(); keys = set()
+    for style in STYLES:
+        pm = bank.sprite(proxy('sit', style=style), 0.4)
+        assert (pm.width(), pm.height()) == (SPRITE_W, SPRITE_H)
+        keys.add(pm.cacheKey())
+        assert pm.toImage().pixelColor(SPRITE_W // 2, SPRITE_H - 45).alpha() > 0
+    assert len(keys) == 6
+    # В покое — только поза в три четверти; фронтальная — после «Позвать».
+    c = proxy('sit', look_front_until=1.5)
+    assert bank.frame_name(c, 0.2) == 'sit_front'
+    assert bank.frame_name(proxy('sit'), 0.2) == 'sit_quarter'
+    c.blink_until = 0.5; assert bank.frame_name(c, 0.2) == 'sit_front_blink'
+    c.look_front_until = -1.0; assert bank.frame_name(c, 0.2) == 'sit_quarter_blink'
 
 
-def test_asset_files_are_present_and_icon_is_512():
-    assert default_photo_path().is_file()
-    ico = asset_path('app_icon.ico')
-    assert ico.is_file() and ico.stat().st_size > 5000
-    png = asset_path('app_icon.png')
-    assert png.is_file()
-    im = QImage(str(png))
-    assert (im.width(), im.height()) == (512, 512)
+def test_walk_cycle_has_four_middle_row_frames_and_120ms_cadence():
+    bank = PixelCatArt(); c = proxy('walk')
+    names = []
+    for i in range(5):
+        c.state_t = i * WALK_FRAME_SECONDS + 0.001
+        names.append(bank.frame_name(c, 0.1))
+    assert names == ['walk_1', 'walk_2', 'walk_3', 'walk_4', 'walk_1']
+    assert WALK_FRAME_SECONDS == 0.12 and 91.0 < WALK_SPEED < 92.0
+    assert bank.frame_name(proxy('chase_cursor', state_t=0.061), 0.1).startswith('walk_')
+
+
+def test_sleep_breathing_moves_only_back_pixels_and_keeps_face_paws_still():
+    for style in STYLES:
+        a = Image.open(asset_path('kittens') / style.key / 'sleep.png').convert('RGBA')
+        b = Image.open(asset_path('kittens') / style.key / 'sleep_breath_2.png').convert('RGBA')
+        assert a.tobytes() != b.tobytes()
+        row = SPRITE_W * 4
+        assert a.tobytes()[row * 125:] == b.tobytes()[row * 125:], style.key
+        # разница только в верхней дуге спинки
+        diff_rows = []
+        for y in range(125):
+            r0 = a.tobytes()[y * row:(y + 1) * row]; r2 = b.tobytes()[y * row:(y + 1) * row]
+            if r0 != r2: diff_rows.append(y)
+        assert diff_rows and min(diff_rows) < 80 and max(diff_rows) < 125
+
+
+def test_belly_roll_runs_once_in_0_8s_holds_frame5_and_pet_shows_frame6():
+    bank = PixelCatArt(); c = proxy('belly')
+    assert BELLY_ROLL_SECONDS == 0.8
+    pairs = [(0.01, 'belly_1'), (0.13, 'belly_2'), (0.25, 'belly_3'), (0.38, 'belly_4'),
+             (0.51, 'belly_5'), (0.79, 'belly_5'), (0.81, 'belly_5'), (2.0, 'belly_5')]
+    for st, expected in pairs:
+        c.state_t = st; c.pet_until = -1.0
+        assert bank.frame_name(c, 5.0) == expected
+    c.state_t = 0.9; c.pet_until = 5.1
+    assert bank.frame_name(c, 5.0) == 'belly_6'
+    assert bank.frame_name(c, 5.2) == 'belly_5'
+
+
+def test_breathing_uses_sleep_frame_and_is_visually_distinct_but_subtle():
+    bank = PixelCatArt(); c = proxy('sleep')
+    names = {bank.frame_name(c, i * 0.1) for i in range(60)}
+    assert 'sleep' in names and len(names) >= 2

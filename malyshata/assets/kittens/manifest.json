@@ -1,0 +1,62 @@
+{
+  "canvas": [
+    280,
+    208
+  ],
+  "anchor": [
+    112,
+    184
+  ],
+  "walk_frame_seconds": 0.12,
+  "walk_stride_source_px": 22.0,
+  "walk_speed_px_s": 91.67,
+  "belly_roll_seconds": 0.8,
+  "belly_frame_cuts": [
+    0.12,
+    0.24,
+    0.37,
+    0.5,
+    0.8
+  ],
+  "styles": {
+    "persik": "orange",
+    "chernika": "tuxedo",
+    "miya": "white",
+    "luna": "luna",
+    "tofu": "tofu",
+    "vanil": "vanil"
+  },
+  "frames": [
+    "belly_1",
+    "belly_2",
+    "belly_3",
+    "belly_4",
+    "belly_5",
+    "belly_6",
+    "crouch",
+    "jump",
+    "land",
+    "sit_back",
+    "sit_front",
+    "sit_front_blink",
+    "sit_profile",
+    "sit_quarter",
+    "sit_quarter_blink",
+    "sleep",
+    "sleep_breath_1",
+    "sleep_breath_2",
+    "walk_1",
+    "walk_2",
+    "walk_3",
+    "walk_4"
+  ],
+  "source_sheets": [
+    "orange_12",
+    "orange_6",
+    "tuxedo_12",
+    "tuxedo_6",
+    "white_12",
+    "white_6"
+  ],
+  "sources": "tools/kitten_sources (утверждённые листы пользователя)"
+}

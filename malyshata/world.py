@@ -9,6 +9,7 @@ from typing import Iterable, Optional
 from PySide6.QtCore import QPointF, QRectF
 
 from .cat_style import CatStyle, STYLES, style_for_key, style_for_slot
+from .pixel_art import WALK_SPEED as KITTEN_WALK_SPEED
 
 
 from .moments import MOMENTS, ROMANTIC_QUOTES
@@ -16,6 +17,9 @@ from .speech import CALL_LINES, JOY_LINES, PET_SOUNDS, TANYA_PRAISE
 
 CARD_W = 420.0
 CARD_H = 552.0
+TOY_CROUCH_SECONDS = 0.15
+TOY_JUMP_SECONDS = 0.30
+TOY_LAND_SECONDS = 0.22
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
@@ -24,6 +28,12 @@ def _clamp(v: float, lo: float, hi: float) -> float:
 
 def _dist(x1: float, y1: float, x2: float, y2: float) -> float:
     return math.hypot(x2 - x1, y2 - y1)
+
+
+def _blink_gap(seed: float, count: int) -> float:
+    """Нерегулярная пауза между морганиями в диапазоне 3–6 секунд."""
+    h = math.sin(seed * 12.9898 + (count + 1) * 78.233) * 43758.5453
+    return 3.0 + 3.0 * (h - math.floor(h))
 
 
 @dataclass
@@ -67,6 +77,12 @@ class Cat:
     alert_until: float = 0.0
     last_say: float = -99.0
     last_pet: float = -99.0
+    look_front_until: float = -1.0
+    blink_until: float = -1.0
+    next_blink_at: float = 0.0
+    blink_count: int = 0
+    toy_stage: str = ''
+    toy_stage_start: float = -99.0
     curious_icon: int | None = None
     carrying_icon: int | None = None
 
@@ -244,6 +260,7 @@ class World:
     # ------------------------------------------------------------------ setup
     def _new_cat(self, style: CatStyle, x: float, y: float, **kw) -> Cat:
         cat = Cat(id=self._next_id, style=style, seed=self.rng.uniform(0.2, 6.0), x=x, y=y, **kw)
+        cat.next_blink_at = self.t + _blink_gap(cat.seed, 0)
         self._next_id += 1
         self.cats.append(cat)
         return cat
@@ -884,10 +901,16 @@ class World:
         cat.pounce_start = -99.0
         cat.pounce_until = -99.0
         cat.toy_cd = self.t
+        cat.toy_stage = ''
+        cat.toy_stage_start = -99.0
 
     # ------------------------------------------------------------------ per-cat update
     def _update_cat(self, cat: Cat, dt: float) -> None:
         cat.state_t += dt
+        if self.t >= cat.next_blink_at:
+            cat.blink_until = self.t + 0.13
+            cat.blink_count += 1
+            cat.next_blink_at = self.t + _blink_gap(cat.seed, cat.blink_count)
         mode = cat.mode
         if mode == 'sit':
             cat.hop_offset = 0.0
@@ -958,7 +981,8 @@ class World:
 
     def _update_walk(self, cat: Cat, dt: float) -> None:
         cat.phase += dt * 9.6
-        remaining = self._step_towards(cat, cat.target_x, cat.target_y, cat.walk_speed, dt)
+        # 120 мс на кадр среднего ряда; 22 исходных px шага × 0.5 / 0.12 с = 91.67 px/с.
+        remaining = self._step_towards(cat, cat.target_x, cat.target_y, KITTEN_WALK_SPEED, dt)
         if remaining <= 2.5 or cat.state_t > 26.0:
             if cat.pending == 'sleep':
                 self._enter_sleep(cat)
@@ -1080,9 +1104,11 @@ class World:
             if remaining <= 10.0:
                 self._burst_hearts(cat.x, cat.y - 90 * cat.scale, 3)
                 self._say(cat, "мур!" if self.rng.random() < 0.5 else "я тут!", 118.0)
+                cat.look_front_until = self.t + 4.5
                 self._enter_sit(cat, self.rng.uniform(2.0, 3.8))
                 return
             if cat.state_t >= max(5.5, cat.state_dur):
+                cat.look_front_until = self.t + 3.0
                 self._enter_sit(cat)
                 return
         else:
@@ -1110,6 +1136,7 @@ class World:
         cat.curious_icon = None
         cat.carrying_icon = None
         cat.next_belly_at = self.t + self.rng.uniform(42.0, 68.0)
+        cat.pet_until = -1.0  # поглаживание, запустившее перекат, не рисует сразу шестой кадр
         self._burst_hearts(cat.x, cat.y - 46.0 * cat.scale, 3)
         self._say(cat, 'почеши пузико ♥', 108.0)
         self._sound('purr')
@@ -1158,21 +1185,47 @@ class World:
 
     def _update_chase_toy(self, cat: Cat, dt: float) -> None:
         if not self.fishing:
+            cat.toy_stage = ''
             self._enter_sit(cat, self.rng.uniform(1.5, 3.0))
             return
         tx, ty = self._toy_target(cat)
+        # Три кадра удочки: присед 150 мс → прыжок с тянущимися лапками → посадка 220 мс.
+        stage = cat.toy_stage
+        if stage:
+            elapsed = self.t - cat.toy_stage_start
+            if stage == 'crouch':
+                cat.hop_offset = 0.0
+                if elapsed >= TOY_CROUCH_SECONDS:
+                    cat.toy_stage = 'jump'
+                    cat.toy_stage_start = self.t
+            elif stage == 'jump':
+                u = _clamp(elapsed / TOY_JUMP_SECONDS, 0.0, 1.0)
+                cat.hop_offset = -44.0 * math.sin(math.pi * u)
+                cat.phase += dt * 17.0
+                self._step_towards(cat, tx, ty, 170.0, dt)
+                if elapsed >= TOY_JUMP_SECONDS:
+                    cat.toy_stage = 'land'
+                    cat.toy_stage_start = self.t
+                    cat.hop_offset = 0.0
+            else:  # land
+                cat.hop_offset = 0.0
+                if elapsed >= TOY_LAND_SECONDS:
+                    cat.toy_stage = ''
+                    cat.toy_stage_start = -99.0
+            return
         cat.phase += dt * 17.0
         remaining = self._step_towards(cat, tx, ty, 258.0, dt)
         cat.hop_offset = 0.0
         if self.t >= cat.next_dust and remaining > 12:
             self._dust(cat)
-        # прыжок-цап, если мышка-рыбка рядом
+        # прыжок-цап, если рыбка рядом
         if _dist(cat.x, cat.y, self.fish_pos.x(), self.fish_pos.y()) < 150 and self.t >= cat.pounce_until and self.t - cat.pounce_start > 0.8:
             cat.pounce_start = self.t
-            cat.pounce_until = self.t + 0.30
-        if self.t < cat.pounce_until:
-            u = _clamp((self.t - cat.pounce_start) / 0.30, 0, 1)
-            cat.hop_offset = -16.0 * math.sin(math.pi * u)
+            cat.pounce_until = self.t + TOY_CROUCH_SECONDS + TOY_JUMP_SECONDS + TOY_LAND_SECONDS
+            cat.toy_stage = 'crouch'
+            cat.toy_stage_start = self.t
+            if abs(self.fish_pos.x() - cat.x) > 4:
+                cat.facing = 1 if self.fish_pos.x() >= cat.x else -1
 
     def _update_fish(self, dt: float) -> None:
         if not self.fishing:
@@ -1410,13 +1463,14 @@ class World:
         s = cat.scale
         px, py = point.x(), point.y()
         if cat.mode == 'sleep':
-            cx, cy, rx, ry = cat.x, cat.y - 34 * s, 66 * s, 45 * s
+            cx, cy, rx, ry = cat.x, cat.y - 55 * s, 76 * s, 62 * s
         elif cat.mode in ('eat', 'drink'):
             cx, cy, rx, ry = cat.x + cat.facing * 18 * s, cat.y - 45 * s, 62 * s, 55 * s
         elif cat.mode == 'belly':
-            cx, cy, rx, ry = cat.x + cat.facing * 9.0 * s, cat.y - 43.0 * s, 66.0 * s, 43.0 * s
+            # новый широкий перекат: щёчка слева у опоры, пузико справа
+            cx, cy, rx, ry = cat.x + cat.facing * 55.0 * s, cat.y - 52.0 * s, 104.0 * s, 58.0 * s
         elif cat.mode in ('sit', 'wake', 'groom', 'curious'):
-            cx, cy, rx, ry = cat.x, cat.y - 70 * s, 64 * s, 80 * s
+            cx, cy, rx, ry = cat.x, cat.y - 70 * s, 70 * s, 80 * s
         else:
             cx, cy, rx, ry = cat.x, cat.y - 70 * s, 58 * s, 82 * s
         return ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1.0

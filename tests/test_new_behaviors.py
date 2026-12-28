@@ -5,7 +5,6 @@ from types import SimpleNamespace
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QImage, QPainter
 
-import malyshata.cat_art as cat_art
 from malyshata.cat_style import style_for_slot
 from malyshata.settings_dialog import SettingsDialog
 from malyshata.world import World
@@ -111,27 +110,16 @@ def test_catching_cursor_starts_joy_jumps_then_settles():
     assert cat.mode != 'joy'
 
 
-def test_running_cats_have_normal_round_eyes_not_wild_wide_eyes(monkeypatch):
-    img = QImage(500, 500, QImage.Format.Format_ARGB32_Premultiplied)
-    p = QPainter(img)
-    seen_eyes = []
-    orig = cat_art.draw_head
-    def spy(*args, **kwargs):
-        seen_eyes.append(kwargs.get('eyes'))
-        return orig(*args, **kwargs)
-    monkeypatch.setattr(cat_art, 'draw_head', spy)
+def test_sprite_state_selection_uses_atlas_cycles_not_vector_eyes():
+    from malyshata.pixel_art import PixelCatArt
+    bank = PixelCatArt()
+    cat = SimpleNamespace(style=style_for_slot(3), seed=1.3, x=0.0, y=0.0, scale=1.0, facing=1,
+                          mode='chase_cursor', phase=0.4, hop_offset=0.0, state_t=0.2, state_dur=1.0,
+                          pet_until=-1.0, sparkle_until=-1.0, groom_until=-1.0, sleep_on_icon=False)
     for mode in ('chase_cursor', 'chase_toy', 'flee', 'fetch_card'):
-        seen_eyes.clear()
-        cat = SimpleNamespace(style=style_for_slot(0), seed=1.3, x=0.0, y=0.0, scale=1.0, facing=1,
-                              mode=mode, phase=0.4, hop_offset=0.0, state_t=0.2, state_dur=1.0,
-                              pet_until=-1.0, sparkle_until=-1.0, groom_until=-1.0, sleep_on_icon=False)
-        cat_art.paint_cat(p, cat, 0.3)
-        assert seen_eyes and seen_eyes[-1] == 'open', f'{mode}: глаза должны быть обычными'
-    seen_eyes.clear()
-    cat.mode = 'joy'
-    cat_art.paint_cat(p, cat, 0.3)
-    assert seen_eyes and seen_eyes[-1] == 'happy'
-    p.end()
+        cat.mode = mode; assert bank.frame_name(cat, 0.3).startswith('walk_')
+    cat.mode = 'joy'; assert bank.frame_name(cat, 0.3) == 'jump'
+    cat.mode = 'sleep'; assert bank.frame_name(cat, 0.3).startswith('sleep')
 
 
 def test_settings_sliders_and_no_custom_photo_ui():
@@ -322,6 +310,9 @@ def test_two_pets_flip_to_belly_and_scratch_extends_it():
     c.mode = 'sit'; c.next_think = 999.0; c.last_pet = -99.0; c.next_belly_at = 0.0
     assert w.poke_cat(c) == 'petted' and c.mode == 'sit'
     assert w.poke_cat(c) == 'belly' and c.mode == 'belly'
+    from malyshata.pixel_art import PixelCatArt
+    bank = PixelCatArt()
+    assert bank.frame_name(c, w.t) == 'belly_1', 'перекат не должен пропускаться из-за поглаживания'
     before = c.state_dur
     assert w.poke_cat(c) == 'belly_rubbed'
     assert c.state_dur >= c.state_t + 2.8 and c.state_dur >= before
@@ -377,3 +368,55 @@ def test_long_speech_bubble_dirty_rect_covers_full_caption_after_disappearing():
     assert bounds.contains(painted), (bounds, painted)
     # Старый фиксированный прямоугольник 176×104 обрезал такие длинные фразы.
     assert painted.width() > 176.0
+
+def test_blinks_have_irregular_3_to_6_second_gaps():
+    from malyshata.pixel_art import PixelCatArt
+    w = make_world(cat_count=1, rng_seed=5); c = w.cats[0]
+    c.mode = 'sit'; c.sleep_until = 0.0; c.next_think = 999.0
+    gaps = []; prev_next = c.next_blink_at; saw_blink = False; bank = PixelCatArt()
+    for _ in range(60 * 26):
+        w.update(1 / 60, QPointF(800, 450))
+        if c.next_blink_at != prev_next:
+            gaps.append(c.next_blink_at - w.t); prev_next = c.next_blink_at
+        if c.blink_until > w.t:
+            saw_blink = True
+            assert bank.frame_name(c, w.t) in ('sit_quarter_blink', 'sit_front_blink')
+    assert saw_blink and len(gaps) >= 4
+    assert all(3.0 <= g <= 6.0 for g in gaps), gaps
+    assert len({round(g, 2) for g in gaps}) >= 3, 'паузы должны быть нерегулярными'
+
+
+def test_udochka_crouch_jump_land_and_hop_arc():
+    from malyshata.world import TOY_CROUCH_SECONDS, TOY_JUMP_SECONDS, TOY_LAND_SECONDS
+    w = make_world(cat_count=1, rng_seed=3)
+    c = w.cats[0]; c.mode = 'sit'; c.sleep_until = 0.0; c.next_think = 999.0; c.x = 800; c.y = 500
+    w.cursor = QPointF(1050, 500); w.prev_cursor = QPointF(1050, 500)
+    w.set_fishing(True)
+    order = []; starts = {}; min_hop = 0.0
+    for _ in range(360):
+        w.update(1 / 60, QPointF(1050, 500))
+        if c.toy_stage and c.toy_stage not in starts:
+            starts[c.toy_stage] = w.t; order.append(c.toy_stage)
+        if c.toy_stage == 'jump': min_hop = min(min_hop, c.hop_offset)
+        if 'land' in starts and c.toy_stage == '': break
+    assert order[:3] == ['crouch', 'jump', 'land'], order
+    assert abs((starts['jump'] - starts['crouch']) - TOY_CROUCH_SECONDS) < 0.03
+    assert abs((starts['land'] - starts['jump']) - TOY_JUMP_SECONDS) < 0.03
+    assert min_hop < -30.0
+    # Посадка держится до конца своей фазы
+    assert abs((w.t - starts['land']) - TOY_LAND_SECONDS) < 0.03
+    assert TOY_CROUCH_SECONDS == 0.15 and TOY_LAND_SECONDS == 0.22
+
+
+def test_call_turns_kitten_three_quarter_idle_into_front_facing_pose():
+    from malyshata.pixel_art import PixelCatArt
+    w = make_world(cat_count=1, rng_seed=3); c = w.cats[0]
+    c.mode = 'sit'; c.sleep_until = 0.0; c.next_think = 999.0; c.x = 100; c.y = 300
+    w.call_cats()
+    cur = QPointF(800, 450); arrived = False
+    for _ in range(60 * 8):
+        w.update(1 / 60, cur)
+        if c.mode == 'sit': arrived = True; break
+    assert arrived and c.look_front_until > w.t
+    bank = PixelCatArt(); assert bank.frame_name(c, w.t) == 'sit_front'
+    c.look_front_until = -1.0; assert bank.frame_name(c, w.t) == 'sit_quarter'
