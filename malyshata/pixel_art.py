@@ -22,6 +22,10 @@ BELLY_ROLL_SECONDS = 0.8
 BELLY_FRAME_CUTS = (0.12, 0.24, 0.37, 0.50, 0.80)
 SLEEP_BREATH_PERIOD = 2.8
 FAST_FRAME_SECONDS = 0.06
+# Еда: 8 кадров с разной длительностью (опускает мордочку, берёт кусочек, жуёт).
+EAT_SECONDS = (0.18, 0.12, 0.12, 0.18, 0.12, 0.12, 0.14, 0.14)
+# Перетягивание: 4 кадра короткого шага с наклоном и упором лапками.
+PULL_SECONDS = (0.18, 0.16, 0.18, 0.14)
 
 INK = QColor('#3d261c')
 WALK_LIKE = ('walk', 'to_food', 'to_water', 'pull_card', 'chase_cursor', 'flee',
@@ -49,6 +53,23 @@ class PixelCatArt:
         idx = int(float(getattr(cat, 'state_t', 0.0)) / sec) % 4
         return f'walk_{idx + 1}'
 
+    def _cycle_frame(self, cat, prefix: str, seconds, loop: bool = True) -> str:
+        st = max(0.0, float(getattr(cat, 'state_t', 0.0)))
+        total = sum(seconds)
+        if loop:
+            st %= total
+        for i, dur in enumerate(seconds):
+            if st < dur:
+                return f'{prefix}_{i + 1}'
+            st -= dur
+        return f'{prefix}_{len(seconds)}'
+
+    def _eat_frame(self, cat) -> str:
+        return self._cycle_frame(cat, 'eat', EAT_SECONDS)
+
+    def _pull_frame(self, cat) -> str:
+        return self._cycle_frame(cat, 'pull', PULL_SECONDS)
+
     def _belly_frame(self, cat, t: float) -> str:
         st = float(getattr(cat, 'state_t', 0.0))
         # Шестой кадр (зажмуренные глаза) — только когда уже показано пузико и его гладят.
@@ -69,6 +90,10 @@ class PixelCatArt:
             phase = ((t + seed * 0.137) % SLEEP_BREATH_PERIOD) / SLEEP_BREATH_PERIOD * math.tau
             level = int(round(1.0 + math.sin(phase)))  # 0..2, едва заметный подъём спинки
             return 'sleep' if level <= 0 else f'sleep_breath_{level}'
+        if mode == 'eat':
+            return self._eat_frame(cat)
+        if mode == 'pull_card':
+            return self._pull_frame(cat)
         if mode == 'chase_toy':
             stage = getattr(cat, 'toy_stage', '')
             if stage in ('crouch', 'jump', 'land'):
@@ -84,7 +109,7 @@ class PixelCatArt:
             return base
         if mode == 'curious':
             return 'sit_profile'
-        if mode in ('eat', 'drink', 'sniff_icon'):
+        if mode in ('drink', 'sniff_icon'):
             return 'crouch'
         if mode == 'joy':
             return 'jump'
@@ -205,4 +230,4 @@ def paint_pixel_heart(p: QPainter, cx: float, cy: float, size: float = 8.0, colo
 
 __all__ = ['PixelCatArt', 'draw_pixel_cat', 'pixel_cat_pixmap', 'paint_pixel_shadow',
            'paint_pixel_zzz', 'paint_pixel_heart', 'SPRITE_W', 'SPRITE_H', 'PIVOT_X', 'PIVOT_Y',
-           'WALK_FRAME_SECONDS', 'WALK_SPEED', 'BELLY_ROLL_SECONDS', 'INK']
+           'WALK_FRAME_SECONDS', 'WALK_SPEED', 'BELLY_ROLL_SECONDS', 'EAT_SECONDS', 'PULL_SECONDS', 'INK']

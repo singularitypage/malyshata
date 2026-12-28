@@ -26,7 +26,9 @@ def proxy(mode='sit', phase=0.0, **kw):
 def test_atlas_has_all_clean_transparent_frames_for_all_six_styles():
     required = {'sit_quarter', 'sit_front', 'sit_front_blink', 'sit_quarter_blink', 'sit_profile',
                 'walk_1', 'walk_2', 'walk_3', 'walk_4', 'sleep', 'sleep_breath_1', 'sleep_breath_2',
-                'crouch', 'jump', 'land', 'belly_1', 'belly_2', 'belly_3', 'belly_4', 'belly_5', 'belly_6'}
+                'crouch', 'jump', 'land', 'belly_1', 'belly_2', 'belly_3', 'belly_4', 'belly_5', 'belly_6',
+                'eat_1', 'eat_2', 'eat_3', 'eat_4', 'eat_5', 'eat_6', 'eat_7', 'eat_8',
+                'pull_1', 'pull_2', 'pull_3', 'pull_4'}
     for style in STYLES:
         for name in required:
             path = asset_path('kittens') / style.key / f'{name}.png'
@@ -108,3 +110,48 @@ def test_breathing_uses_sleep_frame_and_is_visually_distinct_but_subtle():
     bank = PixelCatArt(); c = proxy('sleep')
     names = {bank.frame_name(c, i * 0.1) for i in range(60)}
     assert 'sleep' in names and len(names) >= 2
+
+
+def test_eating_cycles_through_eight_frames_and_pull_uses_four_backpedal_frames():
+    from malyshata.pixel_art import EAT_SECONDS, PULL_SECONDS
+    assert len(EAT_SECONDS) == 8 and len(PULL_SECONDS) == 4
+    assert abs(sum(EAT_SECONDS) - 1.12) < 1e-6
+    bank = PixelCatArt()
+    c = proxy('eat')
+    st = 0.0
+    for i, dur in enumerate(EAT_SECONDS):
+        c.state_t = st + 0.001
+        assert bank.frame_name(c, 0.1) == f'eat_{i + 1}'
+        st += dur
+    c.state_t = st + 0.001
+    assert bank.frame_name(c, 0.1) == 'eat_1', 'цикл еды должен повторяться'
+    c = proxy('pull_card')
+    st = 0.0
+    for i, dur in enumerate(PULL_SECONDS):
+        c.state_t = st + 0.001
+        assert bank.frame_name(c, 0.1) == f'pull_{i + 1}'
+        st += dur
+    c.state_t = st + 0.001
+    assert bank.frame_name(c, 0.1) == 'pull_1'
+    # Питьё и обнюхивание по-прежнему используют старую присевшую позу.
+    assert bank.frame_name(proxy('drink'), 0.1) == 'crouch'
+    assert bank.frame_name(proxy('sniff_icon'), 0.1) == 'crouch'
+
+
+def test_eating_frames_keep_bowl_still_and_move_the_head():
+    for style in STYLES:
+        frames = [Image.open(asset_path('kittens') / style.key / f'eat_{i}.png').convert('RGBA')
+                  for i in range(1, 9)]
+        bottom = [im.crop((0, SPRITE_H - 42, SPRITE_W, SPRITE_H)).tobytes() for im in frames]
+        assert all(b == bottom[0] for b in bottom), f'{style.key}: миска и лапки должны быть неподвижны'
+        top = [im.crop((0, 0, SPRITE_W, SPRITE_H - 70)).tobytes() for im in frames]
+        assert len(set(top)) >= 5, f'{style.key}: голова должна заметно опускаться и подниматься'
+
+
+def test_pull_frames_keep_rope_sticking_out_toward_the_load():
+    for style in STYLES:
+        for i in range(1, 5):
+            im = Image.open(asset_path('kittens') / style.key / f'pull_{i}.png').convert('RGBA')
+            bb = im.getchannel('A').getbbox()
+            assert bb is not None and bb[2] > pixel_art.PIVOT_X + 85, f'{style.key}/pull_{i}: верёвочка справа'
+            assert pixel_art.PIVOT_Y - 2 <= bb[3] <= pixel_art.PIVOT_Y, f'{style.key}/pull_{i}: лапки у опорной линии'

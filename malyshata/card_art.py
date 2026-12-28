@@ -33,7 +33,7 @@ def close_button_hit(card, point: QPointF) -> bool:
 
 
 def card_contains(card, point: QPointF) -> bool:
-    if card is None or card.phase == 'fetch':
+    if card is None or card.phase in ('fetch', 'straining'):
         return False
     return card.rect().adjusted(-4, -4, 4, 4).contains(point)
 
@@ -278,7 +278,8 @@ def _paint_close(p: QPainter, hover: bool, t: float) -> None:
 
 def paint_card(p: QPainter, card, photo: QPixmap | None, t: float) -> None:
     """Рисует открытку. card.w/h — итоговый размер (может быть чуть меньше 420×552)."""
-    if card.phase == 'fetch':
+    if card.phase in ('fetch', 'straining'):
+        # Фото ещё не вытянуто: сначала виден только котик с верёвочкой.
         return
     quote = ''
     try:

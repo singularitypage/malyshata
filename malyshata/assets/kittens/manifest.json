@@ -34,8 +34,20 @@
     "belly_5",
     "belly_6",
     "crouch",
+    "eat_1",
+    "eat_2",
+    "eat_3",
+    "eat_4",
+    "eat_5",
+    "eat_6",
+    "eat_7",
+    "eat_8",
     "jump",
     "land",
+    "pull_1",
+    "pull_2",
+    "pull_3",
+    "pull_4",
     "sit_back",
     "sit_front",
     "sit_front_blink",
@@ -50,13 +62,60 @@
     "walk_3",
     "walk_4"
   ],
+  "eat_seconds": [
+    0.18,
+    0.12,
+    0.12,
+    0.18,
+    0.12,
+    0.12,
+    0.14,
+    0.14
+  ],
+  "eat_shifts": [
+    0,
+    12,
+    26,
+    38,
+    28,
+    16,
+    20,
+    10
+  ],
+  "pull_seconds": [
+    0.18,
+    0.16,
+    0.18,
+    0.14
+  ],
+  "pull_shifts": [
+    [
+      0,
+      0
+    ],
+    [
+      3,
+      0
+    ],
+    [
+      5,
+      -1
+    ],
+    [
+      2,
+      0
+    ]
+  ],
+  "action_scale": 0.78,
   "source_sheets": [
     "orange_12",
     "orange_6",
     "tuxedo_12",
     "tuxedo_6",
     "white_12",
-    "white_6"
+    "white_6",
+    "actions_eat",
+    "actions_pull"
   ],
   "sources": "tools/kitten_sources (утверждённые листы пользователя)"
 }

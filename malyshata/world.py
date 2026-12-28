@@ -17,6 +17,9 @@ from .speech import CALL_LINES, JOY_LINES, PET_SOUNDS, TANYA_PRAISE
 
 CARD_W = 420.0
 CARD_H = 552.0
+PULL_GAP = 82.0
+PULL_STRAIN_SECONDS = 0.7
+CARD_ACTIVE_PHASES = ('fetch', 'straining', 'pulling')
 TOY_CROUCH_SECONDS = 0.15
 TOY_JUMP_SECONDS = 0.30
 TOY_LAND_SECONDS = 0.22
@@ -133,7 +136,7 @@ class Particle:
 
 @dataclass
 class CardState:
-    phase: str  # fetch | pulling | settled | closing
+    phase: str  # fetch | straining | pulling | settled | closing
     x: float
     y: float
     w: float
@@ -249,7 +252,7 @@ class World:
         return x, y
 
     def _card_rect(self) -> QRectF | None:
-        if self.card is None or self.card.phase == 'fetch':
+        if self.card is None or self.card.phase in ('fetch', 'straining'):
             return None
         return self.card.rect()
 
@@ -884,7 +887,7 @@ class World:
             cat.pounce_until = -99.0
 
     def _start_chase_toy(self, cat: Cat) -> None:
-        if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in ('fetch', 'pulling'):
+        if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
             return
         cat.curious_icon = None
         cat.carrying_icon = None
@@ -1038,13 +1041,14 @@ class World:
             self._enter_sit(cat, self.rng.uniform(1.2, 2.6))
             return
         cat.phase += dt * 14.0
-        tx = bowl.x + cat.bowl_side * 58.0
-        ty = bowl.y + 5.0
+        front_eating = bowl.kind != 'water'
+        tx = bowl.x if front_eating else bowl.x + cat.bowl_side * 58.0
+        ty = bowl.y + 4.0 if front_eating else bowl.y + 5.0
         remaining = self._step_towards(cat, tx, ty, 148.0, dt)
         if remaining <= 3.0 or cat.state_t > 16.0:
             cat.x = tx
             cat.y = ty
-            cat.facing = 1 if cat.bowl_side < 0 else -1
+            cat.facing = 1 if front_eating else (1 if cat.bowl_side < 0 else -1)
             cat.mode = 'drink' if bowl.kind == 'water' else 'eat'
             cat.state_t = 0.0
             cat.state_dur = 3.8 if bowl.kind == 'water' else (4.6 if bowl.kind == 'food' else 3.2)
@@ -1359,7 +1363,10 @@ class World:
         self._queue_bowl_reminder(bowl)
 
     def _bowl_side_in_use(self, bowl: Bowl, side: int) -> bool:
-        return any(c.bowl_id == bowl.id and c.bowl_side == side and c.mode in ('to_food', 'to_water', 'eat', 'drink')
+        if bowl.kind != 'water':
+            # Еда — одна анимация с миской в кадре: за миской может сидеть только один котик.
+            return any(c.bowl_id == bowl.id and c.mode in ('to_food', 'eat') for c in self.cats)
+        return any(c.bowl_id == bowl.id and c.bowl_side == side and c.mode in ('to_water', 'drink')
                    for c in self.cats)
 
     def _eligible_for_bowl(self, cat: Cat, bowl: Bowl) -> bool:
@@ -1368,14 +1375,18 @@ class World:
                 and not (cat.mode in ('chase_cursor', 'chase_toy') and cat.chase_kind == 'call')
                 and not (cat.bowl_id == bowl.id and cat.mode in ('to_food', 'to_water', 'eat', 'drink'))
                 and not (self.card is not None and self.card.carrier_id == cat.id
-                         and self.card.phase in ('fetch', 'pulling')))
+                         and self.card.phase in CARD_ACTIVE_PHASES))
 
     def _send_cat_to_bowl(self, cat: Cat, bowl: Bowl, side: int) -> None:
         cat.mode = 'to_water' if bowl.kind == 'water' else 'to_food'
         cat.bowl_id = bowl.id
         cat.bowl_side = side
-        cat.target_x = bowl.x + side * 58.0
-        cat.target_y = bowl.y + 5.0
+        if bowl.kind == 'water':
+            cat.target_x = bowl.x + side * 58.0
+            cat.target_y = bowl.y + 5.0
+        else:
+            cat.target_x = bowl.x
+            cat.target_y = bowl.y + 4.0
         cat.state_t = 0.0
         cat.state_dur = 0.0
         cat.pending = ''
@@ -1436,8 +1447,8 @@ class World:
                 break
             if self._bowl_side_in_use(bowl, side):
                 continue
-            target_x = bowl.x + side * 58.0
-            target_y = bowl.y + 5.0
+            target_x = bowl.x + side * 58.0 if bowl.kind == 'water' else bowl.x
+            target_y = bowl.y + 5.0 if bowl.kind == 'water' else bowl.y + 4.0
             candidates = [c for c in self.cats if self._eligible_for_bowl(c, bowl)]
             if not candidates:
                 break
@@ -1464,7 +1475,10 @@ class World:
         px, py = point.x(), point.y()
         if cat.mode == 'sleep':
             cx, cy, rx, ry = cat.x, cat.y - 55 * s, 76 * s, 62 * s
-        elif cat.mode in ('eat', 'drink'):
+        elif cat.mode == 'eat':
+            # Еда — фронтальный кадр с миской у лап, котик стоит ровно над миской.
+            cx, cy, rx, ry = cat.x, cat.y - 62 * s, 80 * s, 68 * s
+        elif cat.mode == 'drink':
             cx, cy, rx, ry = cat.x + cat.facing * 18 * s, cat.y - 45 * s, 62 * s, 55 * s
         elif cat.mode == 'belly':
             # новый широкий перекат: щёчка слева у опоры, пузико справа
@@ -1534,7 +1548,7 @@ class World:
         offsets = ((-92, -26), (88, -20), (-118, 42), (114, 46), (-15, 76), (26, -78))
         count = 0
         for i, cat in enumerate(self.cats):
-            if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in ('fetch', 'pulling'):
+            if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
                 continue
             off = offsets[i % len(offsets)]
             self._start_chase_cursor(cat, 'call', 6.5, off)
@@ -1679,44 +1693,57 @@ class World:
         if remaining <= 5.0 or cat.state_t > 5.0:
             self._begin_pull_card(cat)
 
+    def _pull_card_x(self, cat: Cat, card: CardState) -> float:
+        return cat.x + PULL_GAP if card.side > 0 else cat.x - PULL_GAP - card.w
+
     def _begin_pull_card(self, cat: Cat) -> None:
         card = self.card
         if card is None:
             self._enter_sit(cat)
             return
-        # карточка уже краешком видна с края монитора
-        if card.side > 0:
-            card.x = cat.x + 28.0
-            tx = card.target_x - 28.0
-        else:
-            card.x = cat.x - 28.0 - card.w
-            tx = card.target_x + card.w + 28.0
-        card.y = card.target_y
-        card.phase = 'pulling'
-        card.state_t = 0.0
         cat.mode = 'pull_card'
         cat.state_t = 0.0
-        cat.target_x = tx
-        cat.target_y = _clamp(card.target_y + card.h * 0.77, self.min_y + 20, self.max_y - 4)
         cat.bowl_id = None
         cat.bowl_side = 0
-        cat.facing = 1 if tx > cat.x else -1
-        self._burst_sparkles(card.x + card.w / 2, card.y + card.h / 2, 4)
+        cat.hop_offset = 0.0
+        cat.look_front_until = -1.0
+        # Котик смотрит на груз (в сторону края, откуда тот появится) и пятится от него.
+        cat.facing = 1 if card.side > 0 else -1
+        cat.target_x = card.target_x - PULL_GAP if card.side > 0 else card.target_x + card.w + PULL_GAP
+        cat.target_y = _clamp(card.target_y + card.h * 0.77, self.min_y + 20, self.max_y - 4)
+        # Сначала только котик с верёвочкой в зубах: фото целиком за краем и не рисуется.
+        card.phase = 'straining'
+        card.state_t = 0.0
+        card.x = self._pull_card_x(cat, card)
+        card.y = card.target_y
+        self._burst_sparkles(cat.x + cat.facing * 52.0, cat.y - 86.0, 4)
 
     def _update_pull_card(self, cat: Cat, dt: float) -> None:
         card = self.card
         if card is None:
             self._enter_sit(cat)
             return
+        cat.facing = 1 if card.side > 0 else -1
+        if card.phase == 'straining':
+            # Первое усилие: упирается лапками и натягивает верёвочку. Фото ещё за краем.
+            cat.hop_offset = 0.0
+            card.x = self._pull_card_x(cat, card)
+            card.y = card.target_y
+            if cat.state_t >= PULL_STRAIN_SECONDS:
+                card.phase = 'pulling'
+                card.state_t = 0.0
+                cat.state_t = 0.0
+                self._burst_sparkles(card.x + card.w / 2.0, card.y + card.h * 0.64, 5)
+            return
         cat.phase += dt * 8.2
         remaining = self._step_towards(cat, cat.target_x, cat.target_y, 155.0, dt)
+        # Шаг назад: _step_towards повернул бы котика по направлению движения,
+        # а он всё время смотрит на груз и пятится.
+        cat.facing = 1 if card.side > 0 else -1
         if self.t >= cat.next_dust and remaining > 8:
             self._dust(cat)
-        if card.side > 0:
-            card.x = cat.x + 28.0
-        else:
-            card.x = cat.x - 28.0 - card.w
-        card.y = cat.target_y
+        card.x = self._pull_card_x(cat, card)
+        card.y = card.target_y
         if remaining <= 4.0 or cat.state_t > 14.0:
             self._settle_card(cat)
 
@@ -1737,6 +1764,8 @@ class World:
         if abs(cat.x - (card.x + card.w / 2)) < 120:
             cat.x = card.x - 46 if cat.x < card.x + card.w / 2 else card.x + card.w + 46
             cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
+        # Отпустил верёвочку — сидит и довольно смотрит на вытянутое фото.
+        cat.facing = 1 if cat.x < card.x + card.w / 2 else -1
         self.next_card_at = self.t + self.rng.uniform(185.0, 360.0)
 
     def _update_card(self, dt: float) -> None:
@@ -1823,4 +1852,4 @@ class World:
 
 
 __all__ = ["World", "Cat", "Bowl", "Particle", "CardState", "ROMANTIC_QUOTES", "MOMENTS",
-           "CARD_W", "CARD_H", "STYLES", "style_for_key"]
+           "CARD_W", "CARD_H", "PULL_GAP", "PULL_STRAIN_SECONDS", "CARD_ACTIVE_PHASES", "STYLES", "style_for_key"]

@@ -43,6 +43,12 @@ WS_EX_NOACTIVATE = 0x08000000
 VK_ESCAPE = 0x1B
 
 
+def bowls_for_scene(world):
+    """Миски, которые надо нарисовать отдельно: занятую едоком миску уже содержит его кадр."""
+    eating = {c.bowl_id for c in world.cats if c.mode == 'eat' and c.bowl_id is not None}
+    return [bowl for bowl in world.bowls if bowl.id not in eating]
+
+
 class Overlay(QWidget):
     mode_changed = Signal(object)  # 'food' | 'water' | 'rod' | None
     placed_bowl = Signal(object)
@@ -140,7 +146,7 @@ class Overlay(QWidget):
             ms = 20
         elif w.t - w.last_cursor_move < 0.55 and w.cursor_speed > 70.0:
             ms = 20
-        elif (w.card is not None and (w.card.phase in ('fetch', 'pulling', 'closing') or
+        elif (w.card is not None and (w.card.phase in ('fetch', 'straining', 'pulling', 'closing') or
               (w.card.phase == 'settled' and w.t - w.card.settle_t < 1.2))):
             ms = 20
         else:
@@ -182,7 +188,7 @@ class Overlay(QWidget):
         for part in w.particles:
             add(particle_bounds(part))
         card = w.card
-        if card is not None and card.phase != 'fetch':
+        if card is not None and card.phase not in ('fetch', 'straining'):
             add(card.rect().adjusted(-48, -48, 48, 48))
         if w.toast_text and w.t < w.toast_until:
             add(QRectF(0, 0, self.width(), 156))
@@ -457,8 +463,9 @@ class Overlay(QWidget):
         for bed in w.beds:
             paint_bed(p, bed, t)
 
-        # 1. Миски на «полу»
-        for bowl in w.bowls:
+        # 1. Миски на «полу». Если у миски ест котик, она уже нарисована в его кадре —
+        # второй экземпляр не показываем.
+        for bowl in bowls_for_scene(w):
             paint_bowl(p, bowl, t)
             if self._hover_bowl_id == bowl.id and self.placement is None:
                 paint_bowl_hint(p, bowl, t)
@@ -469,11 +476,8 @@ class Overlay(QWidget):
             if cat.mode == 'sleep':
                 paint_pixel_zzz(p, cat, t)
 
-        # 3. Верёвочка, за которую котик тянет открытку
-        if w.card is not None and w.card.phase == 'pulling':
-            self._paint_card_rope(p, w.card)
-
-        # 4. Открытка (у каждого момента — своя фотография)
+        # 3. Открытка (у каждого момента — своя фотография). Верёвочка уже в кадрах
+        # походки и тянется от пасти к ближнему краю фото; сам предмет рисуем отдельно.
         if w.card is not None:
             cover = self.photo_cover
             if self.photo_covers:
@@ -507,33 +511,6 @@ class Overlay(QWidget):
             if c.id == cid:
                 return c
         return None
-
-    def _paint_card_rope(self, p: QPainter, card) -> None:
-        cat = self._cat_by_id(card.carrier_id)
-        if cat is None:
-            return
-        if card.side > 0:
-            start = QPointF(card.x + max(6.0, 10.0 * card.w / 420.0), card.y + card.h * 0.61)
-        else:
-            start = QPointF(card.x + card.w - max(6.0, 10.0 * card.w / 420.0), card.y + card.h * 0.61)
-        # Поводок от открытки — прямо в зубки: конец верёвочки в точке рта
-        # (у поднятой вперёд головы в позе pull_card).
-        end = QPointF(cat.x + cat.facing * 31.0 * cat.scale, cat.y - 88.0 * cat.scale + cat.hop_offset * 0.25)
-        path = QPainterPath()
-        path.moveTo(start)
-        ctrl = QPointF((start.x() + end.x()) / 2.0, (start.y() + end.y()) / 2.0 + 18.0 + math.sin(self.world.t * 7.0) * 2.0)
-        path.quadTo(ctrl, end)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(_pen(INK, 5.4))
-        p.drawPath(path)
-        p.setPen(_pen(QColor('#f5c985'), 2.8))
-        p.drawPath(path)
-        # бантик-сердечко на краю открытки
-        draw_heart(p, QPointF(start.x(), start.y() + 2.0), 16.0, '#ff97b1', INK, 2.0, rotation=card.side * 8.0)
-        # Маленький узелок-петелька у самых зубок, чтобы было видно, что котик держит поводок.
-        p.setBrush(QColor('#ffd179'))
-        p.setPen(_pen(INK, 1.8))
-        p.drawEllipse(QRectF(end.x() - 3.4, end.y() - 3.0, 6.8, 6.8))
 
     def _paint_placement(self, p: QPainter) -> None:
         w = self.world

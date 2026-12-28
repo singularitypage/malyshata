@@ -420,3 +420,92 @@ def test_call_turns_kitten_three_quarter_idle_into_front_facing_pose():
     assert arrived and c.look_front_until > w.t
     bank = PixelCatArt(); assert bank.frame_name(c, w.t) == 'sit_front'
     c.look_front_until = -1.0; assert bank.frame_name(c, w.t) == 'sit_quarter'
+
+
+def test_food_is_eaten_at_the_bowl_with_single_rendered_bowl_and_returns_to_sit():
+    from malyshata.overlay import bowls_for_scene
+    w = make_world(cat_count=3, rng_seed=5)
+    for c in w.cats:
+        c.mode = 'sit'; c.sleep_on_icon = False; c.next_think = 999.0; c.sleep_until = 0.0
+    bowl = w.place_bowl('food', 760, 610)
+    cat = next(c for c in w.cats if c.mode == 'to_food' and c.bowl_id == bowl.id)
+    for _ in range(60 * 15):
+        w.update(1 / 60, QPointF(800, 450))
+        if cat.mode == 'eat':
+            break
+    assert cat.mode == 'eat', 'котик должен подойти к миске и начать есть'
+    assert abs(cat.x - bowl.x) < 0.02 and abs(cat.y - (bowl.y + 4.0)) < 0.02
+    assert cat.facing == 1, 'кадр еды фронтальный'
+    assert [b.id for b in bowls_for_scene(w)] == [], 'миска в кадре еды рисуется один раз'
+    assert not any(c is not cat and c.bowl_id == bowl.id and c.mode in ('to_food', 'eat') for c in w.cats), \
+        'за одной миской одновременно ест только один котик'
+    amount = bowl.amount
+    for _ in range(60):
+        w.update(1 / 60, QPointF(800, 450))
+    assert cat.mode == 'eat' and bowl.amount < amount, 'цикл еды продолжается, корм убывает'
+    assert not any(c is not cat and c.bowl_id == bowl.id and c.mode in ('to_food', 'eat') for c in w.cats)
+    for _ in range(60 * 5):
+        w.update(1 / 60, QPointF(800, 450))
+        if cat.mode != 'eat':
+            break
+    assert cat.mode == 'sit', 'после еды котик возвращается в обычную позу'
+    assert bowl in bowls_for_scene(w), 'обычная миска снова рисуется на сцене'
+
+
+def test_photo_pull_hides_photo_while_straining_then_backpedals_looking_at_it():
+    from malyshata.card_art import card_contains
+    from malyshata.pixel_art import PixelCatArt
+    from malyshata.world import PULL_GAP, PULL_STRAIN_SECONDS
+    assert PULL_GAP == 82.0 and PULL_STRAIN_SECONDS == 0.7
+    bank = PixelCatArt()
+    for side in (1, -1):
+        w = make_world()
+        for c in w.cats:
+            c.mode = 'sit'; c.sleep_on_icon = False; c.next_think = 999.0
+            c.sleep_until = 0.0; c.groom_until = -1.0; c.pet_until = -1.0
+            c.x = 700.0 if side > 0 else 900.0
+        assert w.request_card(manual=True) is True
+        card = w.card
+        assert card.side == side and card.phase == 'fetch' and w._card_rect() is None
+        cat = next(c for c in w.cats if c.id == card.carrier_id)
+        for _ in range(60 * 12):
+            w.update(1 / 60, QPointF(800, 450))
+            if card.phase == 'straining':
+                break
+        assert card.phase == 'straining' and cat.mode == 'pull_card'
+        center = QPointF(card.x + card.w / 2, card.y + card.h / 2)
+        assert w._card_rect() is None and not card_contains(card, center), 'до первого усилия фото скрыто'
+        assert cat.facing == side, 'котик смотрит на груз ещё до рывка'
+        assert bank.frame_name(cat, w.t).startswith('pull_')
+        strain_x = cat.x
+        for _ in range(18):
+            w.update(1 / 60, QPointF(800, 450))
+        assert card.phase == 'straining' and abs(cat.x - strain_x) < 0.01 and cat.facing == side
+        for _ in range(120):
+            w.update(1 / 60, QPointF(800, 450))
+            if card.phase == 'pulling':
+                break
+        assert card.phase == 'pulling' and w._card_rect() is not None
+        visible = max(0.0, min(w.W, card.x + card.w) - max(0.0, card.x))
+        assert 0.0 < visible < card.w, 'после первого усилия фото только начинает выезжать из-за края'
+        assert abs(card.y - card.target_y) < 0.01 and cat.facing == side
+        before_x, before_card_x = cat.x, card.x
+        for _ in range(27):
+            w.update(1 / 60, QPointF(800, 450))
+        assert cat.mode == 'pull_card' and card.phase == 'pulling'
+        assert (cat.x - before_x) * side < -10.0, 'котик пятится от груза'
+        assert (card.x - before_card_x) * side < -10.0, 'фото подтягивается вслед за шагом'
+        assert cat.facing == side, 'направление взгляда не меняется на противоположное движению'
+        expected_card_x = cat.x + PULL_GAP if side > 0 else cat.x - PULL_GAP - card.w
+        assert abs(card.x - expected_card_x) < 0.05 and abs(card.y - card.target_y) < 0.01
+        assert bank.frame_name(cat, w.t).startswith('pull_')
+        for _ in range(60 * 12):
+            w.update(1 / 60, QPointF(800, 450))
+            if card.phase == 'settled':
+                break
+        assert card.phase == 'settled' and card.x == card.target_x and card.y == card.target_y
+        assert cat.mode == 'sit' and bank.frame_name(cat, w.t).startswith('sit_'), \
+            'в конце котик отпускает верёвочку и садится'
+        assert cat.facing == (1 if cat.x < card.x + card.w / 2 else -1), 'довольно смотрит на фото'
+        final_center = QPointF(card.x + card.w / 2, card.y + card.h / 2)
+        assert 0 <= card.x and card.x + card.w <= w.W and card_contains(card, final_center)

@@ -150,8 +150,108 @@ def tint(im: Image.Image, mul) -> Image.Image:
 
 
 def lighten(im: Image.Image, f: float) -> Image.Image:
-    a = np.array(im).astype(np.float32); a[..., :3] = a[..., :3] + (255 - a[..., :3]) * f
+    # Peach = orange coat, подсветлённая только шерсть: тёмный контур и глаза не выцветают.
+    a = np.array(im).astype(np.float32); bright = a[..., 0] > 130
+    a[..., :3][bright] = a[..., :3][bright] + (255 - a[..., :3][bright]) * f
     return Image.fromarray(a.astype('uint8'), 'RGBA')
+
+
+def split_four(path: Path):
+    img = Image.open(path).convert('RGBA'); a = np.array(img); mask = a[..., 3] >= ALPHA_CUT
+    comps = []; rem = mask.copy()
+    while rem.any():
+        c = largest_component(rem); rem[c] = False; ys, xs = np.where(c)
+        x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+        out = np.zeros((y1 - y0, x1 - x0, 4), np.uint8); sub = c[y0:y1, x0:x1]
+        out[sub] = a[y0:y1, x0:x1][sub]
+        comps.append((Image.fromarray(out, 'RGBA'), float(xs.mean()) >= img.width / 2, float(ys.mean()) >= img.height / 2))
+    assert len(comps) == 4, len(comps)
+    ordered = [None] * 4
+    for im, right, bottom in comps:
+        ordered[(2 if bottom else 0) + (1 if right else 0)] = im
+    assert all(x is not None for x in ordered)
+    return ordered
+
+
+def shift_head(img: Image.Image, dy: float) -> Image.Image:
+    """Опустить только голову: плавная маска по x/y, хвост и миска остаются на месте."""
+    if dy <= 0:
+        return img.copy()
+    arr = np.asarray(img).astype(np.float32); h, w = arr.shape[:2]
+    ys = np.arange(h, dtype=np.float32)[:, None]; xs = np.arange(w, dtype=np.float32)[None, :]
+    wx = np.clip((xs - 28.0) / 22.0, 0.0, 1.0)
+    wy = np.clip((122.0 - ys) / 38.0, 0.0, 1.0)
+    src_y = ys - dy * wx * wy
+    valid = src_y >= 0
+    y0 = np.clip(np.floor(src_y).astype(int), 0, h - 1)
+    y1 = np.clip(y0 + 1, 0, h - 1)
+    frac = np.clip(src_y - y0, 0.0, 1.0)[..., None]
+    # Premultiplied alpha: прозрачные соседи не дают тёмной каймы.
+    pre = arr.copy(); pre[..., :3] *= arr[..., 3:4] / 255.0
+    col = np.broadcast_to(xs.astype(int), (h, w))
+    out = pre[y0, col] * (1.0 - frac) + pre[y1, col] * frac
+    alpha = out[..., 3:4]
+    out[..., :3] = np.where(alpha > 0.5, out[..., :3] * 255.0 / np.maximum(alpha, 1.0), 0.0)
+    out[~valid] = 0.0
+    return Image.fromarray(np.clip(out, 0, 255).astype('uint8'), 'RGBA')
+
+
+def bowl_anchor(img: Image.Image):
+    a = np.asarray(img)[:, :, 3] >= ALPHA_CUT; xs = np.where(a[-18:].any(axis=0))[0]
+    return (xs.min() + xs.max() + 1) / 2.0, float(img.height)
+
+
+def peachify(im: Image.Image) -> Image.Image:
+    a = np.array(im).astype(np.float32); lum = 0.299 * a[..., 0] + 0.587 * a[..., 1] + 0.114 * a[..., 2]
+    bright = lum > 100; a[..., :3][bright] = a[..., :3][bright] + (255 - a[..., :3][bright]) * 0.17
+    return Image.fromarray(np.clip(a, 0, 255).astype('uint8'), 'RGBA')
+
+
+def whiteify(im: Image.Image) -> Image.Image:
+    a = np.array(im).astype(np.float32); r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b; pink = (r > g + 20) & (b > g - 15) & (r > 200)
+    t = np.clip((lum - 28) / (175 - 28), 0, 1); out = a.copy()
+    out[..., 0] = 42 + t * 206; out[..., 1] = 38 + t * 205; out[..., 2] = 38 + t * 205
+    out[pink, :3] = a[pink, :3]
+    return Image.fromarray(np.clip(out, 0, 255).astype('uint8'), 'RGBA')
+
+
+def shift_canvas(img: Image.Image, dx: int, dy: int) -> Image.Image:
+    if not dx and not dy: return img
+    out = Image.new('RGBA', img.size, (0, 0, 0, 0)); out.alpha_composite(img, (dx, dy)); return out
+
+
+ACTION_SCALE = 0.78
+EAT_SHIFTS = (0, 12, 26, 38, 28, 16, 20, 10)
+EAT_SECONDS = (0.18, 0.12, 0.12, 0.18, 0.12, 0.12, 0.14, 0.14)
+PULL_SHIFTS = ((0, 0), (3, 0), (5, -1), (2, 0))
+PULL_SECONDS = (0.18, 0.16, 0.18, 0.14)
+
+
+def build_action_frames():
+    eat = split_four(SRC / 'actions_eat.png'); pull = split_four(SRC / 'actions_pull.png')
+    # порядок в листах: TL рыжий, TR персиковый, BL чёрно-белый, BR белый.
+    eat_by = {}
+    for style, comp in zip(('persik', 'tofu', 'chernika', 'miya'), eat):
+        ax, ay = bowl_anchor(comp); out = {}
+        for i, dy in enumerate(EAT_SHIFTS):
+            f = comp if dy == 0 else shift_head(comp, dy)
+            out[f'eat_{i + 1}'] = normalised(f, ACTION_SCALE, ax, ay)
+        eat_by[style] = out
+    pull_skin = {'persik': pull[0], 'chernika': pull[2], 'tofu': peachify(pull[0]), 'miya': whiteify(pull[0])}
+    pull_by = {}
+    for style, comp in pull_skin.items():
+        flipped = comp.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        base = normalised(flipped, ACTION_SCALE, flipped.width / 2.0, float(flipped.height))
+        out = {}
+        for i, (dx, dy) in enumerate(PULL_SHIFTS):
+            out[f'pull_{i + 1}'] = shift_canvas(base, dx, dy)
+        pull_by[style] = out
+    for extra, mul in (('luna', (0.92, 0.88, 1.0)), ('vanil', (1.0, 0.95, 0.86))):
+        eat_by[extra] = {n: tint(im, mul) for n, im in eat_by['miya'].items()}
+        pull_by[extra] = {n: tint(im, mul) for n, im in pull_by['miya'].items()}
+    return eat_by, pull_by
+
 
 
 def main():
@@ -159,7 +259,12 @@ def main():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
     bases = {skin: build_base(skin) for skin in SKINS}
+    eat_by, pull_by = build_action_frames()
     all_names = sorted(bases['orange'].keys())
+    for style in STYLE_SKIN:
+        d = OUT / style; d.mkdir()
+        for name in sorted(eat_by[style]): eat_by[style][name].save(d / f'{name}.png')
+        for name in sorted(pull_by[style]): pull_by[style][name].save(d / f'{name}.png')
     for style, skin in STYLE_SKIN.items():
         if skin in bases:
             frames = bases[skin]
@@ -168,10 +273,10 @@ def main():
         elif style == 'vanil':
             frames = {n: tint(im, (1.0, 0.95, 0.86)) for n, im in bases['white'].items()}
         elif style == 'tofu':
-            frames = {n: lighten(im, 0.45) for n, im in bases['orange'].items()}
+            frames = {n: lighten(im, 0.17) for n, im in bases['orange'].items()}
         else:
             raise KeyError(style)
-        d = OUT / style; d.mkdir()
+        d = OUT / style
         for name in all_names:
             frames[name].save(d / f'{name}.png')
 
@@ -180,12 +285,14 @@ def main():
         'walk_frame_seconds': WALK_FRAME_SECONDS, 'walk_stride_source_px': WALK_STRIDE_SRC,
         'walk_speed_px_s': round(WALK_SPEED, 2), 'belly_roll_seconds': 0.8,
         'belly_frame_cuts': [0.12, 0.24, 0.37, 0.50, 0.80],
-        'styles': {k: v for k, v in STYLE_SKIN.items()}, 'frames': all_names,
-        'source_sheets': ['orange_12', 'orange_6', 'tuxedo_12', 'tuxedo_6', 'white_12', 'white_6'],
+        'styles': {k: v for k, v in STYLE_SKIN.items()}, 'frames': sorted(all_names + list(eat_by['persik']) + list(pull_by['persik'])),
+        'eat_seconds': list(EAT_SECONDS), 'eat_shifts': list(EAT_SHIFTS),
+        'pull_seconds': list(PULL_SECONDS), 'pull_shifts': list(PULL_SHIFTS), 'action_scale': ACTION_SCALE,
+        'source_sheets': ['orange_12', 'orange_6', 'tuxedo_12', 'tuxedo_6', 'white_12', 'white_6', 'actions_eat', 'actions_pull'],
         'sources': 'tools/kitten_sources (утверждённые листы пользователя)',
     }
     (OUT / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
-    print('built', len(STYLE_SKIN), 'styles x', len(all_names), 'frames; walk_speed', round(WALK_SPEED, 2))
+    print('built', len(STYLE_SKIN), 'styles x', len(manifest['frames']), 'frames; walk_speed', round(WALK_SPEED, 2))
 
 
 if __name__ == '__main__':
