@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QImage, QPainter
 
@@ -78,6 +80,44 @@ def test_very_rare_icon_drag_moves_icon_in_mouth_and_can_be_restored():
     assert all(c.curious_icon is None and c.carrying_icon is None for c in w.cats)
 
 
+def test_icon_theft_uses_rope_and_click_on_cat_returns_it_home():
+    w = make_world(icon_mischief=100, icon_curiosity=0)
+    for c in w.cats:
+        c.mode = 'sit'
+        c.sleep_on_icon = False
+        c.next_think = 999.0
+    initial = list(w.icon_anchors)
+    w.next_icon_drag_at = 0.0
+    cat = None
+    idx = None
+    for _ in range(1800):
+        run(w, 1 / 60)
+        found = [c for c in w.cats if c.mode == 'drag_icon' and c.carrying_icon is not None]
+        if found:
+            cat = found[0]
+            idx = cat.carrying_icon
+            break
+    assert cat is not None and idx is not None, 'котик должен начать тянуть ярлык'
+    w.icon_mischief = 0
+    w.next_icon_drag_at = 1e12
+    from malyshata import pixel_art
+    assert pixel_art.PixelCatArt().frame_name(cat, w.t).startswith('pull_'), 'тянет ярлык кадром верёвочки'
+    moved_before = w.icon_anchors[idx]
+    for _ in range(40):
+        run(w, 1 / 60)
+    assert w.icon_anchors[idx] != moved_before, 'ярлык едет вместе с котиком'
+    assert w.icon_thief_at(QPointF(*w.icon_anchors[idx])) is cat
+    # Короткий клик по котику-воришке — он бросает воровство и идёт возвращать ярлык.
+    assert w.poke_cat(cat, QPointF(cat.x, cat.y - 60)) == 'icon_return'
+    assert cat.mode == 'walk' and cat.pending == 'return_icon'
+    for _ in range(60 * 25):
+        run(w, 1 / 60)
+        if cat.mode == 'sit' and cat.stolen_icon is None and cat.carrying_icon is None:
+            break
+    assert cat.mode == 'sit' and cat.stolen_icon is None and cat.carrying_icon is None
+    assert w.icon_anchors[idx] == pytest.approx(initial[idx], abs=1.0), 'ярлык вернулся на родное место'
+
+
 def test_icon_sliders_disable_task_and_configure_behaviour():
     w = make_world(icon_curiosity=0, icon_mischief=0)
     w.configure_icon_behavior(75, 0)
@@ -120,6 +160,24 @@ def test_sprite_state_selection_uses_atlas_cycles_not_vector_eyes():
         cat.mode = mode; assert bank.frame_name(cat, 0.3).startswith('walk_')
     cat.mode = 'joy'; assert bank.frame_name(cat, 0.3) == 'jump'
     cat.mode = 'sleep'; assert bank.frame_name(cat, 0.3).startswith('sleep')
+
+
+def test_settings_graphics_options_roundtrip():
+    dlg = SettingsDialog({'cat_count': 3, 'autostart': False, 'pixel_filter': True,
+                          'power_saving': True}, ['Буся'])
+    assert dlg.chk_pixel.isChecked() and dlg.chk_power.isChecked()
+    vals = dlg.result_values()
+    assert vals['pixel_filter'] is True and vals['power_saving'] is True
+    dlg.chk_pixel.setChecked(False)
+    dlg.chk_power.setChecked(False)
+    vals = dlg.result_values()
+    assert vals['pixel_filter'] is False and vals['power_saving'] is False
+    dlg.close()
+    dlg2 = SettingsDialog({'cat_count': 3, 'autostart': False}, ['Буся'])
+    assert not dlg2.chk_pixel.isChecked() and not dlg2.chk_power.isChecked()
+    assert dlg2.result_values()['pixel_filter'] is False
+    assert dlg2.result_values()['power_saving'] is False
+    dlg2.close()
 
 
 def test_settings_sliders_and_no_custom_photo_ui():

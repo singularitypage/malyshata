@@ -168,7 +168,8 @@ class Overlay(QWidget):
             active = False
             for c in w.cats:
                 if c.mode in ('wake', 'flee', 'chase_cursor', 'chase_toy', 'fetch_card', 'pull_card',
-                              'to_food', 'to_water', 'eat', 'drink', 'landing', 'leave', 'to_tv'):
+                              'to_food', 'to_water', 'eat', 'drink', 'landing', 'leave', 'to_tv',
+                              'drag_icon', 'return_icon') or c.pending == 'return_icon':
                     active = True
                     break
                 if w.t < getattr(c, 'pet_until', -1.0) or w.t < getattr(c, 'groom_until', -1.0):
@@ -178,6 +179,9 @@ class Overlay(QWidget):
                 ms = 22
             else:
                 ms = 33
+        if getattr(w, 'power_saving', False):
+            # Режим экономии: не чаще 30 кадров в секунду даже в активных сценах.
+            ms = max(ms, 33)
         if ms != self._applied_interval:
             self._applied_interval = ms
             self._timer.setInterval(ms)
@@ -202,6 +206,14 @@ class Overlay(QWidget):
                 add(QRectF(cat.x - 150, cat.y - 190, 300, 220))
             else:
                 add(QRectF(cat.x - 124, cat.y - 192 + min(0.0, hop), 248, 244))
+            if cat.carrying_icon is not None and 0 <= cat.carrying_icon < len(w.icon_anchors):
+                # Верёвка тянется от лап котика к ярлыку — перерисовываем всю связку.
+                ix, iy = w.icon_anchors[cat.carrying_icon]
+                x0 = min(cat.x, ix) - 100.0
+                x1 = max(cat.x, ix) + 100.0
+                y0 = min(cat.y - 190.0, iy - 54.0)
+                y1 = max(cat.y + 46.0, iy + 54.0)
+                add(QRectF(x0, y0, x1 - x0, y1 - y0))
         for bowl in w.bowls:
             add(QRectF(bowl.x - 76, bowl.y - 82, 152, 118))
         for bed in w.beds:
@@ -262,6 +274,9 @@ class Overlay(QWidget):
         if self.world.bowl_at(p) is not None:
             return False
         if self.world.tv_grip_at(p) is not None:
+            return False
+        # Пока котик тащит ярлык (или может его вернуть), клик по нему не должен уходить на рабочий стол.
+        if self.world.icon_thief_at(p) is not None:
             return False
         return True
 
@@ -438,6 +453,13 @@ class Overlay(QWidget):
             self._hover_tv_id = grip_bed.id
             self._set_cursor('hand')
             return
+        thief = self.world.icon_thief_at(p)
+        if thief is not None:
+            self._hover_cat_id = None
+            self._hover_bowl_id = None
+            self._hover_tv_id = None
+            self._set_cursor('hand')
+            return
         cat = self.world.cat_at(p)
         self._hover_cat_id = cat.id if cat is not None else None
         if cat is not None:
@@ -587,9 +609,23 @@ class Overlay(QWidget):
                 event.accept()
                 return
             if kind == 'tv':
-                # Как и миска: новая кровать встаёт точно в точку клика, даже если под
-                # курсором котик. Выбрать зрителя можно потом, перетащив кровать на него.
-                self.world.place_tv_bed(pos.x(), pos.y())
+                # Кроватку ставим только под котика: на пустом месте клик лишь подскажет, куда нажать.
+                chosen_cat = self.world.cat_at(pos)
+                if chosen_cat is None:
+                    self.world.show_toast(
+                        'Кроватка ставится только под котика — кликни по пушистику. Esc — отмена.',
+                        3.2)
+                    self._update_hover(pos)
+                    self.update()
+                    event.accept()
+                    return
+                bed = self.world.place_tv_bed(chosen_cat.x, chosen_cat.y, watcher_id=chosen_cat.id)
+                if bed is None:
+                    # Не хватило малышариков — подсказка уже показана.
+                    self._update_hover(pos)
+                    self.update()
+                    event.accept()
+                    return
                 self.placement = None
                 self.mode_changed.emit(None)
                 self._last_frame = None
@@ -628,6 +664,15 @@ class Overlay(QWidget):
         if card is not None and card_contains(card, pos):
             # клик по самой открытке — просто облачко сердечек
             self.world._burst_hearts(pos.x(), pos.y(), 3)
+            event.accept()
+            return
+
+        # 2b) клик по украденному ярлыку или по верёвке: вежливо просим котика вернуть его.
+        thief = self.world.icon_thief_at(pos)
+        if thief is not None:
+            self.world.request_icon_return(thief)
+            self._update_hover(pos)
+            self.update()
             event.accept()
             return
 
@@ -726,6 +771,11 @@ class Overlay(QWidget):
             if cat.mode == 'sleep':
                 paint_pixel_zzz(p, cat, t)
 
+        # 2a. Верёвочки, за которые котики тянут ярлыки с рабочего стола.
+        for cat in sorted(w.cats, key=lambda c: c.y):
+            if cat.carrying_icon is not None and cat.mode in ('drag_icon', 'return_icon'):
+                self._paint_icon_rope(p, cat, t)
+
         # 2b. Плюсики рядом с мисками — поверх котиков, чтобы их было легко нажать.
         for bowl in w.bowls:
             if bowl.id == w.hold_bowl_id:
@@ -747,8 +797,9 @@ class Overlay(QWidget):
                     int(getattr(w.card, 'quote_idx', 0))) % len(self.photo_covers)]
             paint_card(p, w.card, cover, t)
 
-        # 5. Искры, сердечки и облачка
-        paint_particles(p, w)
+        # 5. Искры, сердечки и облачка (в режиме экономии эффекты отключены)
+        if not getattr(w, 'power_saving', False):
+            paint_particles(p, w)
 
         # 6. Подсказка-тост
         paint_toast(p, w)
@@ -801,11 +852,35 @@ class Overlay(QWidget):
         p.setPen(_pen(QColor('#e2b789'), 0.9))
         p.drawPath(path)
 
+    def _paint_icon_rope(self, p: QPainter, cat, t: float) -> None:
+        idx = cat.carrying_icon
+        if idx is None or not (0 <= idx < len(self.world.icon_anchors)):
+            return
+        tip = pixel_cat_rope_tip(cat, t)
+        if tip is None:
+            return
+        ix, iy = self.world.icon_anchors[idx]
+        side = 1.0 if tip[0] >= ix else -1.0
+        edge = QPointF(ix + side * 25.0, min(max(tip[1], iy - 24.0), iy + 24.0))
+        path = QPainterPath()
+        path.moveTo(QPointF(tip[0], tip[1]))
+        path.lineTo(edge)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(QColor('#3d261c'), 4.6))
+        p.drawPath(path)
+        p.setPen(_pen(QColor('#c58b5a'), 2.6))
+        p.drawPath(path)
+        p.setPen(_pen(QColor('#e2b789'), 0.85))
+        p.drawPath(path)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor('#c58b5a'))
+        p.drawEllipse(edge, 3.4, 3.4)
+
     def _placement_hint_text(self) -> str:
         if self.placement == 'bed':
             return "Кликни по котику — его лежанка · по свободному месту — общая  ·  Esc — отмена"
         if self.placement == 'tv':
-            return (f"Клик — поставить кровать в любое место · потом перетащи её на котика, чтобы выбрать зрителя · {TV_BED_COST} малышариков · Esc")
+            return (f"Кликни по котику — кроватка встанет под него · {TV_BED_COST} малышариков · Esc — отмена")
 
         return {'food': "Клик — поставить миску с кормом  ·  Esc — отмена",
                 'water': "Клик — налить водички  ·  Esc — отмена",
@@ -835,7 +910,7 @@ class Overlay(QWidget):
             return ''
         if self.world.tv_watcher_inside(bed):
             return 'Тяни за телевизор — кроватку можно переставить куда угодно · на котика — другого зрителя'
-        return 'Потяни кроватку на котика — он пойдёт смотреть ТВ · или в любое место'
+        return 'Потяни кроватку на котика — он пойдёт смотреть ТВ · или переставь в любое место'
 
     def _tv_hint_rect(self) -> QRectF:
         text = self._tv_hint_text()
@@ -888,7 +963,9 @@ class Overlay(QWidget):
             paint_bed(p, ghost, w.t)
             p.restore()
         elif self.placement == 'tv':
-            ghost = SimpleNamespace(x=pos.x(), y=pos.y(), id=99999, born=w.t)
+            under_cat = w.cat_at(pos)
+            gx, gy = (under_cat.x, under_cat.y) if under_cat is not None else (pos.x(), pos.y())
+            ghost = SimpleNamespace(x=gx, y=gy, id=99999, born=w.t)
             p.save()
             p.setOpacity(0.78)
             self._paint_tv_scene(p, ghost, None, w.t)

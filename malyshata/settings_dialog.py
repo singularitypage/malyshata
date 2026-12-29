@@ -155,7 +155,7 @@ class SettingsDialog(QDialog):
         self.setWindowIcon(QIcon(str(asset_path('app_icon.ico'))))
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
         self.setModal(True)
-        self.setMinimumWidth(900)
+        self.setMinimumWidth(960)
         self.setFont(font(14))
         self.setStyleSheet(STYLE)
         self._build()
@@ -180,51 +180,51 @@ class SettingsDialog(QDialog):
 
     def _build(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(26, 22, 26, 22)
-        root.setSpacing(14)
+        root.setContentsMargins(24, 20, 24, 20)
+        root.setSpacing(12)
 
-        # ---- шапка-открытка
+        # ---- шапка
         hero = QFrame(self)
         hero.setObjectName('Hero')
         hh = QHBoxLayout(hero)
-        hh.setContentsMargins(22, 16, 24, 16)
+        hh.setContentsMargins(22, 14, 24, 14)
         hh.setSpacing(16)
         icon_label = QLabel(hero)
-        icon_label.setFixedSize(68, 68)
+        icon_label.setFixedSize(64, 64)
         icon_label.setPixmap(QPixmap(str(asset_path('app_icon.png'))).scaled(
-            68, 68, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            64, 64, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         hh.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
         titles = QVBoxLayout()
         titles.setSpacing(2)
         title = QLabel('Настройки Малышат', hero)
         title.setObjectName('Title')
         titles.addWidget(title)
-        sub = QLabel('Тёплый уют и немного волшебства для рабочего стола', hero)
+        sub = QLabel('Котики, графика, значки и забота · изменения применяются после «Сохранить»', hero)
         sub.setObjectName('HeroSub')
+        sub.setWordWrap(True)
         titles.addWidget(sub)
         hh.addLayout(titles, 1)
-        heart = QLabel('♡', hero)
-        heart.setObjectName('HeroHeart')
-        hh.addWidget(heart, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop)
         ver = QLabel(f'Малышата · {__version__}', hero)
         ver.setObjectName('VersionPill')
         hh.addWidget(ver, 0, Qt.AlignmentFlag.AlignBottom)
         root.addWidget(hero)
 
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(14)
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
+        # Две смысловые колонки: слева — кто живёт и как выглядит, справа — характер и значки.
+        columns = QHBoxLayout()
+        columns.setSpacing(12)
+        left = QVBoxLayout()
+        left.setSpacing(12)
+        right = QVBoxLayout()
+        right.setSpacing(12)
 
-        # ---- кошачья компания
+        # ---- котики
         company = self._card()
         cv = QVBoxLayout(company)
-        cv.setContentsMargins(20, 16, 20, 16)
-        cv.setSpacing(7)
+        cv.setContentsMargins(20, 14, 20, 14)
+        cv.setSpacing(6)
         cv.addWidget(self._label('Кошачья компания', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
         names = ' · '.join(style.name for style in STYLES)
-        cv.addWidget(self._label('Имена: ' + names, object_name='MutedLabel', size=12.4))
+        cv.addWidget(self._label('Семь характеров: ' + names, object_name='MutedLabel', size=12.2))
         count = max(1, int(self._settings.get('cat_count', 3)))
         normal_limit = len(STYLES)
         if bool(self._settings.get('dev_unlimited_cats', False)):
@@ -232,17 +232,36 @@ class SettingsDialog(QDialog):
         else:
             count_max = normal_limit
             count = min(count, normal_limit)
-        self.count_row = SliderRow('Сколько малышат гуляет?',
-                                   f'Один сонный котик — уютно, {normal_limit} — целая пушистая банда',
+        self.count_row = SliderRow('Сколько котиков гуляет?',
+                                   'Первым всегда появляется Буся — он и засыпает на значке первым',
                                    1, count_max, count, _count_word, ('1', str(count_max)), company)
         cv.addWidget(self.count_row)
-        grid.addWidget(company, 0, 0)
+        left.addWidget(company)
+
+        # ---- графика
+        graphics = self._card()
+        gv = QVBoxLayout(graphics)
+        gv.setContentsMargins(20, 14, 20, 14)
+        gv.setSpacing(3)
+        gv.addWidget(self._label('Графика и оптимизация', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
+        self.chk_pixel = LozengeCheckBox('Пиксельный ретро-фильтр', graphics)
+        self.chk_pixel.setChecked(bool(self._settings.get('pixel_filter', False)))
+        self.chk_pixel.setToolTip('Крупные пиксели вместо плавных линий. Кадры готовятся один раз и кэшируются')
+        gv.addWidget(self.chk_pixel)
+        self.chk_power = LozengeCheckBox('Режим экономии', graphics)
+        self.chk_power.setChecked(bool(self._settings.get('power_saving', False)))
+        self.chk_power.setToolTip('Реже обновляет картинку и отключает искры — меньше нагрузки на слабый компьютер')
+        gv.addWidget(self.chk_power)
+        gv.addWidget(self._label('Для слабых компьютеров и ноутбуков. Если выключить — максимальная плавность и эффекты.',
+                                 object_name='MutedLabel', size=12.2))
+        left.addWidget(graphics)
+        left.addStretch(1)
 
         # ---- характер и забота
         character = self._card()
         chv = QVBoxLayout(character)
-        chv.setContentsMargins(20, 16, 20, 16)
-        chv.setSpacing(4)
+        chv.setContentsMargins(20, 14, 20, 14)
+        chv.setSpacing(2)
         chv.addWidget(self._label('Характер и забота', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
         self.chk_chase = LozengeCheckBox('Иногда бегать за курсором', character)
         self.chk_chase.setChecked(bool(self._settings.get('cursor_chase', True)))
@@ -254,62 +273,65 @@ class SettingsDialog(QDialog):
         chv.addWidget(self.chk_sounds)
         self.chk_cards = LozengeCheckBox('Котик сам приносит фото из галереи', character)
         self.chk_cards.setChecked(bool(self._settings.get('auto_cards', True)))
-        self.chk_cards.setToolTip('Включено — иногда котик сам вытягивает открытку с тёплыми словами и фото из галереи. Выключено — только по кнопке «Сюрприз»')
+        self.chk_cards.setToolTip('Иногда котик сам вытягивает открытку с тёплыми словами и фото. Выключено — только по кнопке «Сюрприз»')
         chv.addWidget(self.chk_cards)
         self.chk_autostart = LozengeCheckBox('Запускать Малышат вместе с Windows', character)
         self.chk_autostart.setChecked(bool(self._settings.get('autostart', False)))
         self.chk_autostart.setToolTip('Добавляет приложение в автозагрузку текущего пользователя')
         chv.addWidget(self.chk_autostart)
-        chv.addStretch(1)
-        grid.addWidget(character, 0, 1)
+        right.addWidget(character)
 
-        # ---- любопытство и значки
+        # ---- значки рабочего стола
         curious = self._card()
         qv = QVBoxLayout(curious)
-        qv.setContentsMargins(20, 16, 20, 16)
-        qv.setSpacing(8)
-        qv.addWidget(self._label('Любопытство и маленькие шалости', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
-        qv.addWidget(self._label('Котята поглядывают на значки рабочего стола, а иногда (очень редко) пытаются утащить значок в зубах. После выхода из игры всё вернётся на места.', object_name='MutedLabel', size=12.8))
-        sliders = QHBoxLayout()
-        sliders.setSpacing(24)
+        qv.setContentsMargins(20, 14, 20, 14)
+        qv.setSpacing(6)
+        qv.addWidget(self._label('Значки рабочего стола', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
+        self.chk_steal = LozengeCheckBox('Котики могут воровать значки за верёвку', curious)
+        self.chk_steal.setChecked(bool(self._settings.get('icon_stealing', True)))
+        self.chk_steal.setToolTip('Котики привязывают верёвку к ярлыку и перетаскивают его по столу. Кликни по котику или украденному значку — вернёт его на место')
+        qv.addWidget(self.chk_steal)
+        qv.addWidget(self._label('Привяжут верёвочку к ярлыку и потянут его по столу. Заметила шалость — кликни по котику или украденному значку: он потянет значок обратно на родное место. После выхода всё вернётся само.',
+                                 object_name='MutedLabel', size=12.2))
         self.curiosity_row = SliderRow('Любопытство',
-                                       'Как часто малышата разглядывают значки',
+                                       'Как часто разглядывают значки',
                                        0, 100, max(0, min(100, int(self._settings.get('icon_curiosity', 55)))),
                                        _curiosity_word, ('0', '100'), curious)
-        self.chk_steal = LozengeCheckBox('Воровать значки с рабочего стола', curious)
-        self.chk_steal.setChecked(bool(self._settings.get('icon_stealing', True)))
-        self.chk_steal.setToolTip('Разрешить котикам утаскивать значки в зубах (ползунок «Озорство» — как часто)')
-        qv.addWidget(self.chk_steal)
+        qv.addWidget(self.curiosity_row)
         self.mischief_row = SliderRow('Озорство',
-                                      'Попытки перетащить значок — очень редко',
+                                      'Как часто пробуют утащить значок за верёвку',
                                       0, 100, max(0, min(100, int(self._settings.get('icon_mischief', 4)))),
                                       _mischief_word, ('0', '100'), curious)
-        sliders.addWidget(self.curiosity_row, 1)
-        sliders.addWidget(self.mischief_row, 1)
-        qv.addLayout(sliders)
+        qv.addWidget(self.mischief_row)
         rr = QHBoxLayout()
         rr.setSpacing(12)
         self.btn_restore = QPushButton('↩  Вернуть значки на место', curious)
         self.btn_restore.setObjectName('SoftButton')
         self.btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_restore.setToolTip('Мгновенно вернуть все значки, которые трогали котики')
         self.btn_restore.clicked.connect(self._restore_icons)
         rr.addWidget(self.btn_restore)
         self.restore_status = QLabel('', curious)
         self.restore_status.setObjectName('MutedLabel')
+        self.restore_status.setWordWrap(True)
         rr.addWidget(self.restore_status, 1)
         qv.addLayout(rr)
-        grid.addWidget(curious, 1, 0, 1, 2)
-        root.addLayout(grid)
+        right.addWidget(curious)
+        right.addStretch(1)
+
+        columns.addLayout(left, 1)
+        columns.addLayout(right, 1)
+        root.addLayout(columns)
 
         # ---- коды разработчика
         developer = self._card()
         dv = QVBoxLayout(developer)
-        dv.setContentsMargins(20, 14, 20, 14)
-        dv.setSpacing(7)
+        dv.setContentsMargins(20, 12, 20, 12)
+        dv.setSpacing(6)
         dv.addWidget(self._label('Код разработчика', object_name='CardTitle', size=18.0,
                                  weight=QFont.Weight.Bold))
         dv.addWidget(self._label('Секретные коды для тестирования игры. Введи код и нажми «Применить».',
-                                 object_name='MutedLabel', size=12.6))
+                                 object_name='MutedLabel', size=12.4))
         code_row = QHBoxLayout()
         code_row.setSpacing(10)
         self.dev_code_edit = QLineEdit(developer)
@@ -425,38 +447,37 @@ class SettingsDialog(QDialog):
             'icon_mischief': self.mischief_row.value(),
             'sounds_on': self.chk_sounds.isChecked(),
             'icon_stealing': self.chk_steal.isChecked(),
+            'pixel_filter': self.chk_pixel.isChecked(),
+            'power_saving': self.chk_power.isChecked(),
         }
 
 
 STYLE = """
-QDialog { background-color: #fff8f0; color: #4b3346; }
+QDialog { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #fdf3ec, stop:0.5 #f9edf2, stop:1 #efe9fa); color: #4b3346; }
 QLabel { color: #4b3346; background: transparent; }
 QLabel#Title { color: #493045; font-size: 30px; font-weight: 700; }
-QLabel#MutedLabel { color: #91788a; }
-QLabel#TinyLabel { color: #b193a3; font-size: 12px; }
-QLabel#HeroSub { color: #916e83; font-size: 14px; }
-QLabel#HeroHeart { color: #ff8fa9; font-size: 40px; }
-QLabel#VersionPill { color: #8e6279; background-color: #fffaf5; border: 1.4px solid #efd2db; border-radius: 13px; padding: 5px 12px; font-size: 12px; }
+QLabel#MutedLabel { color: #8e7688; }
+QLabel#TinyLabel { color: #ad91a1; font-size: 12px; }
+QLabel#HeroSub { color: #8e6d83; font-size: 13.5px; }
+QLabel#VersionPill { color: #866078; background-color: rgba(255,250,245,220); border: 1.2px solid #ecd2dc; border-radius: 13px; padding: 5px 12px; font-size: 12px; }
 QLabel#ValueBadge { color: #71475d; background-color: #fff0f4; border: 1.3px solid #f0c8d5; border-radius: 13px; padding: 2px 12px; font-size: 13px; font-weight: 600; }
-QLabel#CardTitle { color: #54354a; }
-QFrame#Hero { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #fff0e1, stop:0.55 #ffe3e9, stop:1 #f0e7fb); border: 1.5px solid #f0cdd8; border-radius: 24px; }
-QFrame#Card { background-color: #fffcf8; border: 1.5px solid #eed9df; border-radius: 20px; }
+QLabel#CardTitle { color: #4a3246; }
+QFrame#Hero { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #fff0e1, stop:0.55 #ffe3e9, stop:1 #f0e7fb); border: 1.3px solid #edcbd7; border-radius: 24px; }
+QFrame#Card { background-color: rgba(255,252,248,238); border: 1.2px solid #ead7e2; border-radius: 20px; }
 QPushButton { font-family: 'Segoe UI'; font-size: 14px; font-weight: 600; padding: 9px 18px; border-radius: 14px; }
 QPushButton#PrimaryButton { background-color: #ff8fa9; color: #fffdf9; border: 1.5px solid #e27794; padding: 10px 26px; }
 QPushButton#PrimaryButton:hover { background-color: #ff9fb6; }
 QPushButton#PrimaryButton:pressed { background-color: #ef7c99; }
-QPushButton#SoftButton { background-color: #fff3f1; color: #6e4a60; border: 1.5px solid #e7c4ce; }
+QPushButton#SoftButton { background-color: rgba(255,243,241,235); color: #6e4a60; border: 1.4px solid #e3c2ce; }
 QPushButton#SoftButton:hover { background-color: #ffe8e8; border-color: #e5aebf; }
 QPushButton#GhostButton { background-color: transparent; color: #866579; border: 1.5px solid transparent; }
-QPushButton#GhostButton:hover { background-color: #fff0f0; border-color: #f0d2dc; }
-QLineEdit#DeveloperCodeEdit { background-color: #fffaf3; border: 1.5px solid #e6cdd5; border-radius: 12px; padding: 8px 12px; color: #5a3a50; font-size: 15px; selection-background-color: #ffb9c8; }
+QPushButton#GhostButton:hover { background-color: rgba(255,240,240,180); border-color: #f0d2dc; }
+QLineEdit#DeveloperCodeEdit { background-color: rgba(255,250,243,240); border: 1.4px solid #e3cbd4; border-radius: 12px; padding: 8px 12px; color: #5a3a50; font-size: 15px; selection-background-color: #ffb9c8; }
 QLineEdit#DeveloperCodeEdit:focus { border-color: #e79ab4; background-color: #fffdf8; }
-QLineEdit#DeveloperCodeEdit { background-color: #fffaf3; border: 1.5px solid #e6cdd5; border-radius: 12px; padding: 8px 12px; color: #5a3a50; font-size: 15px; selection-background-color: #ffb9c8; }
-QLineEdit#DeveloperCodeEdit:focus { border-color: #e79ab4; background-color: #fffdf8; }
-QSlider#RomanticSlider::groove:horizontal { height: 10px; border-radius: 5px; background-color: #f4e1e8; }
-QSlider#RomanticSlider::sub-page:horizontal { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffb9c8, stop:1 #f18fa9); border-radius: 5px; }
-QSlider#RomanticSlider::add-page:horizontal { background-color: #f5e3e9; border-radius: 5px; }
-QSlider#RomanticSlider::handle:horizontal { width: 23px; height: 23px; margin: -9px 0; border-radius: 12px; border: 2.4px solid #e9809c; background-color: #fffdf9; }
+QSlider#RomanticSlider::groove:horizontal { height: 9px; border-radius: 4.5px; background-color: #f0dfe8; }
+QSlider#RomanticSlider::sub-page:horizontal { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffb9c8, stop:1 #f18fa9); border-radius: 4.5px; }
+QSlider#RomanticSlider::add-page:horizontal { background-color: #f2e2ea; border-radius: 4.5px; }
+QSlider#RomanticSlider::handle:horizontal { width: 22px; height: 22px; margin: -8.5px 0; border-radius: 11px; border: 2.2px solid #e9809c; background-color: #fffdf9; }
 QSlider#RomanticSlider::handle:horizontal:hover { border-color: #df6388; background-color: #fff3f7; }
 QSlider#RomanticSlider::handle:horizontal:pressed { background-color: #ffe5ee; }
 """

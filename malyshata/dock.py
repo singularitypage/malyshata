@@ -3,17 +3,20 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QWidget
 
 from .config import asset_path
 from .theme import INK, INK_SOFT, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
+from .win_effects import apply_acrylic
 
 OUTER_W = 1165
 OUTER_H = 124
 PANEL_RECT = QRectF(18, 8, 1129, 102)
+# Тёплый полупрозрачный акрил: сквозь него видно размытые обои и окна рабочего стола.
+ACRYLIC_TINT = (252, 242, 248, 150)
 
 
 def _coins_word(n: int) -> str:
@@ -168,7 +171,7 @@ class DockWindow(QWidget):
             ('call', 'Позвать', 'call', 'Позвать всех котиков к курсору', '#f3b553'),
             ('photo', 'Сюрприз', 'photo', 'Романтическая открытка с тёплыми словами', '#bb9bea'),
             ('bed', 'Лежанка', 'bed', 'Постелить лежанку: кликни по котику или по свободному месту', '#e79ab5'),
-            ('tv', 'Телевизор', 'tv', 'Телевизор с кроватью за 150 малышариков · ставь в любое место, потом перетащи на котика, чтобы выбрать зрителя', '#8fa8e7'),
+            ('tv', 'Телевизор', 'tv', 'Телевизор с кроватью за 150 малышариков · кликни по котику, чтобы поставить кроватку под него', '#8fa8e7'),
             ('release', 'Отпустить', 'leave',
              'Отпустить всех котиков гулять за край экрана · вернуть — кнопка «Позвать»', '#e7b06a'),
         )
@@ -222,6 +225,26 @@ class DockWindow(QWidget):
         b_leave.clicked.connect(self._on_button)
         self.buttons['quit'] = b_leave
         self.set_active_key(None)
+        self._acrylic = False
+        self._apply_panel_mask()
+
+    def _apply_panel_mask(self) -> None:
+        """Маска по скруглённой пилюле: акрил и клики не выходят за её пределы."""
+        path = QPainterPath()
+        path.addRoundedRect(PANEL_RECT.adjusted(-1.0, -1.0, 1.0, 1.0), 31.0, 31.0)
+        self.setMask(QRegion(path.toFillPolygon().toPolygon()))
+
+    def _apply_acrylic(self) -> None:
+        try:
+            self._acrylic = apply_acrylic(int(self.winId()), ACRYLIC_TINT)
+        except Exception:
+            self._acrylic = False
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        # Декорации Windows иногда применяются не сразу после первого показа — повторим.
+        self._apply_acrylic()
+        QTimer.singleShot(140, self._apply_acrylic)
 
     def _on_button(self, key: str) -> None:
         self.action.emit(key)
@@ -251,23 +274,23 @@ class DockWindow(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        draw_soft_shadow(p, PANEL_RECT, 30, spread=6.5, strength=78, y_offset=4.5)
+        # Полупрозрачное «стекло»: под ним Windows размывает обои и окна (acrylic).
         border = QLinearGradient(0, 8, 0, 110)
-        border.setColorAt(0.0, QColor('#fffefa'))
-        border.setColorAt(0.55, QColor('#fff8f2'))
-        border.setColorAt(1.0, QColor('#fff0e9'))
+        border.setColorAt(0.0, QColor(255, 250, 245, 208))
+        border.setColorAt(0.55, QColor(251, 241, 243, 186))
+        border.setColorAt(1.0, QColor(238, 233, 250, 170))
         p.setBrush(border)
-        p.setPen(_pen(QColor('#e7c5d1'), 2.0))
+        p.setPen(_pen(QColor(255, 255, 255, 236), 1.7))
         p.drawRoundedRect(PANEL_RECT, 30, 30)
-        # светлая внутренняя линия сверху
+        # светлая внутренняя линия и мягкий блик сверху
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(_pen(QColor(255, 255, 255, 210), 1.4))
-        p.drawRoundedRect(PANEL_RECT.adjusted(5, 5, -5, -5), 25, 25)
+        p.setPen(_pen(QColor(255, 255, 255, 128), 1.1))
+        p.drawRoundedRect(PANEL_RECT.adjusted(4.5, 4.5, -4.5, -4.5), 25.5, 25.5)
 
         # логотип
         logo_rect = QRectF(34, 32, 50, 50)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 255, 255, 100))
+        p.setBrush(QColor(255, 255, 255, 152))
         p.drawRoundedRect(logo_rect.adjusted(-3, -3, 3, 3), 17, 17)
         if not self._logo.isNull():
             p.drawPixmap(logo_rect, self._logo, QRectF(0, 0, self._logo.width(), self._logo.height()))
@@ -288,8 +311,8 @@ class DockWindow(QWidget):
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(120, 77, 39, 26))
         p.drawRoundedRect(pill.translated(0.0, 1.4), 9.0, 9.0)
-        p.setBrush(QColor('#fff7e6'))
-        p.setPen(_pen(QColor('#e6c08a'), 1.3))
+        p.setBrush(QColor(255, 247, 230, 224))
+        p.setPen(_pen(QColor(214, 176, 128, 190), 1.3))
         p.drawRoundedRect(pill, 9.0, 9.0)
         coin_c = QPointF(pill.left() + 11.0, pill.center().y())
         p.setPen(_pen(QColor('#c48b2e'), 1.2))

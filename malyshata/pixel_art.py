@@ -7,6 +7,7 @@ from collections import OrderedDict
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
 
+from . import graphics
 from .cat_style import STYLES
 from .config import asset_path
 
@@ -142,7 +143,8 @@ class PixelCatArt:
             return 'sleep' if level <= 0 else f'sleep_breath_{level}'
         if mode == 'eat':
             return self._eat_frame(cat)
-        if mode == 'pull_card':
+        if mode in ('pull_card', 'drag_icon', 'return_icon'):
+            # Значки котики тоже тянут за верёвочку: те же шесть кадров упора и шага.
             return self._pull_frame(cat)
         if mode == 'chase_toy':
             stage = getattr(cat, 'toy_stage', '')
@@ -178,6 +180,8 @@ class PixelCatArt:
             pm = QPixmap(str(path))
             if pm.isNull():
                 raise FileNotFoundError(f'Нет спрайта {path}')
+            if graphics.pixel_filter_enabled():
+                pm = graphics.pixelate_pixmap(pm)
             self.misses += 1
             self._cache[key] = pm
             if len(self._cache) > self.max_entries:
@@ -240,6 +244,12 @@ class PixelCatArt:
 
 
 _ART = PixelCatArt()
+
+
+def set_pixel_filter(enabled: bool) -> None:
+    """Включить/выключить пиксельный фильтр спрайтов; кэш пересоберётся сам."""
+    graphics.set_pixel_filter(enabled)
+    _ART._cache.clear()
 
 
 def draw_pixel_cat(p: QPainter, cat, t: float) -> None:
@@ -316,7 +326,7 @@ def paint_pixel_heart(p: QPainter, cx: float, cy: float, size: float = 8.0, colo
 
 def pixel_cat_rope_tip(cat, t: float) -> tuple[float, float] | None:
     """Мировая точка видимого кончика верёвочки текущего кадра (для продления до фото)."""
-    if getattr(cat, 'mode', '') != 'pull_card':
+    if getattr(cat, 'mode', '') not in ('pull_card', 'drag_icon', 'return_icon'):
         return None
     dx, dy = PULL_ROPE_TIPS[pull_frame_index(getattr(cat, 'state_t', 0.0))]
     facing = 1 if getattr(cat, 'facing', 1) >= 0 else -1
@@ -332,4 +342,4 @@ __all__ = ['PixelCatArt', 'draw_pixel_cat', 'pixel_cat_pixmap', 'paint_pixel_sha
            'EAT_MOUTH_DX', 'EAT_MOUTH_DY', 'EAT_FRAME_SECONDS', 'EAT_BITE_SECONDS',
            'EAT_FINISH_SECONDS', 'EAT_LOOP_FRAMES', 'PULL_SCALE', 'PULL_FRAME_SECONDS',
            'PULL_STEP_SRC', 'PULL_STEP', 'PULL_ROPE_TIP_SRC', 'PULL_ROPE_TIPS',
-           'pull_frame_index', 'pixel_cat_rope_tip', 'INK']
+           'pull_frame_index', 'pixel_cat_rope_tip', 'INK', 'set_pixel_filter']

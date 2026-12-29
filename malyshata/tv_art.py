@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtGui import QPainter, QPixmap
 
+from . import graphics
 from .cat_style import STYLES, style_for_key
 from .config import asset_path
 
@@ -23,6 +24,12 @@ _CACHE: dict[tuple[str, str], QPixmap] = {}
 def clear_cache() -> None:
     """Сбросить кэш QPixmap (нужно тестам и после пересборки ассетов)."""
     _CACHE.clear()
+
+
+def set_pixel_filter(enabled: bool) -> None:
+    """Пиксельный фильтр для сценок и пустой ТВ-кровати; кэш пересобирается."""
+    graphics.set_pixel_filter(enabled)
+    clear_cache()
 
 
 def cache_keys() -> list[tuple[str, str]]:
@@ -54,6 +61,8 @@ def _pixmap(style_key: str, frame: str) -> QPixmap:
         pm = QPixmap(str(path))
         if pm.isNull():
             raise FileNotFoundError(f"Нет спрайта {path}")
+        if graphics.pixel_filter_enabled():
+            pm = graphics.pixelate_pixmap(pm)
         _CACHE[key] = pm
     return pm
 
@@ -78,5 +87,5 @@ def paint_tv_bed(p: QPainter, tv, watcher, t: float) -> None:
         p.restore()
 
 
-__all__ = ["paint_tv_bed", "tv_frame_name", "clear_cache", "cache_keys", "TV_W", "TV_H",
+__all__ = ["paint_tv_bed", "tv_frame_name", "clear_cache", "set_pixel_filter", "cache_keys", "TV_W", "TV_H",
            "TV_ANCHOR_X", "TV_ANCHOR_Y", "TV_LOOP_FRAMES", "TV_FRAME_SECONDS"]

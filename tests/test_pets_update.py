@@ -203,6 +203,32 @@ def test_overlay_plus_refills_but_holding_the_bowl_moves_it_without_charging():
     assert bowl.y == pytest.approx(468.0, abs=3.0), 'миска сохраняет точку захвата под курсором'
 
 
+def test_power_saving_caps_overlay_at_30_fps():
+    w = make_world(cat_count=1)
+    ov = make_overlay(w)
+    ov.placement = 'food'  # активный режим: без экономии здесь было бы 15 мс
+    w.power_saving = True
+    ov._applied_interval = 0
+    ov._set_adaptive_interval()
+    assert ov._timer.interval() >= 33
+
+
+def test_overlay_click_on_stolen_icon_asks_cat_to_return_it():
+    w = make_world(cat_count=1)
+    cat = w.cats[0]
+    w.icon_names[0] = 'Фото'
+    initial = list(w.icon_anchors)
+    w.icon_anchors[0] = (initial[0][0] + 140.0, initial[0][1])
+    cat.mode = 'sit'
+    cat.stolen_icon = 0
+    ov = make_overlay(w)
+    ix, iy = w.icon_anchors[0]
+    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(round(ix)), int(round(iy))))
+    assert cat.mode == 'walk' and cat.pending == 'return_icon'
+    assert cat.returning_icon == 0 and cat.carrying_icon is None
+
+
 def test_overlay_right_click_sends_only_the_clicked_cat_away():
     w = make_world(cat_count=2)
     ov = make_overlay(w)
@@ -216,12 +242,14 @@ def test_overlay_right_click_sends_only_the_clicked_cat_away():
 def test_overlay_tv_placement_spends_150_and_spawns_bed():
     w = make_world(cat_count=2, wallet=TV_BED_COST)
     ov = make_overlay(w)
+    chosen = w.cats[1]
+    point = QPoint(int(round(chosen.x)), int(round(chosen.y - 70)))
     ov.start_placement('tv')
     assert ov.placement == 'tv'
-    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(700, 450))
+    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
     assert ov.placement is None
     assert w.wallet == 0 and len(w.tv_beds) == 1
-    assert w.tv_beds[0].watcher_id is not None
+    assert w.tv_beds[0].watcher_id == chosen.id
 
 
 def test_tv_placement_dirty_region_covers_clamped_hint_and_ghost():
@@ -242,10 +270,12 @@ def test_tv_placement_dirty_region_covers_clamped_hint_and_ghost():
 def test_tv_placement_ends_after_click_even_with_wallet_above_price():
     w = make_world(cat_count=2, wallet=TV_BED_COST + 6)
     ov = make_overlay(w)
+    chosen = w.cats[1]
     ov.start_placement('tv')
-    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(700, 450))
+    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(round(chosen.x)), int(round(chosen.y - 70))))
     assert ov.placement is None
-    assert w.wallet == 6 and len(w.tv_beds) == 1 and w.tv_beds[0].watcher_id is not None
+    assert w.wallet == 6 and len(w.tv_beds) == 1 and w.tv_beds[0].watcher_id == chosen.id
 
 
 
@@ -472,7 +502,7 @@ def test_after_pulling_watcher_out_another_cat_takes_tv_bed():
     assert watcher.tv_bed_id is None
 
 
-def test_tv_placement_on_cat_still_places_at_click_point_like_bowl():
+def test_tv_placement_on_cat_places_bed_under_that_cat():
     w = make_world(cat_count=2, wallet=TV_BED_COST)
     ov = make_overlay(w)
     chosen = w.cats[1]
@@ -481,10 +511,28 @@ def test_tv_placement_on_cat_still_places_at_click_point_like_bowl():
     QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
     assert ov.placement is None and len(w.tv_beds) == 1
     bed = w.tv_beds[0]
-    # Клик по котику при установке не привязывает кровать к нему: она встаёт точно в точку клика.
-    assert bed.x == pytest.approx(point.x(), abs=1.0)
-    assert bed.y == pytest.approx(point.y(), abs=1.0)
-    assert bed.watcher_id is not None and w.wallet == 0
+    # Кроватка теперь ставится только под выбранного котика, а не в точку клика.
+    assert bed.x == pytest.approx(chosen.x, abs=1.0)
+    assert bed.y == pytest.approx(chosen.y, abs=1.0)
+    assert bed.watcher_id == chosen.id and chosen.tv_bed_id == bed.id
+    assert chosen.mode in ('to_tv', 'watch_tv') and w.wallet == 0
+
+
+def test_tv_placement_requires_a_cat_and_empty_click_does_not_charge():
+    w = make_world(cat_count=2, wallet=TV_BED_COST)
+    ov = make_overlay(w)
+    chosen = w.cats[1]
+    empty = QPoint(24, 24)
+    assert w.cat_at(QPointF(empty)) is None
+    ov.start_placement('tv')
+    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, empty)
+    assert ov.placement == 'tv', 'без котика расстановка не завершается'
+    assert not w.tv_beds and w.wallet == TV_BED_COST
+    # После подсказки кликаем по котику — только теперь кроватка появляется.
+    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(round(chosen.x)), int(round(chosen.y - 70))))
+    assert ov.placement is None and len(w.tv_beds) == 1 and w.wallet == 0
+    assert w.tv_beds[0].watcher_id == chosen.id
 
 
 

@@ -9,7 +9,7 @@ from PySide6.QtCore import QLockFile, QPoint, QPointF, QTimer, Qt
 from PySide6.QtGui import QAction, QCursor, QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QSystemTrayIcon
 
-from . import __version__
+from . import __version__, pixel_art, tv_art
 from .card_art import prepare_photo_cover
 from .cat_style import STYLES
 from .config import (APP_NAME, APP_TITLE, asset_path, data_dir, is_autostart_enabled, load_settings,
@@ -77,7 +77,11 @@ class MalyshataApp:
             auto_cards=bool(self.settings.get('auto_cards', True)),
             wallet=int(self.settings.get('wallet', 0)),
             unlimited_cats=bool(self.settings.get('dev_unlimited_cats', False)),
+            power_saving=bool(self.settings.get('power_saving', False)),
         )
+        pixel_filter = bool(self.settings.get('pixel_filter', False))
+        pixel_art.set_pixel_filter(pixel_filter)
+        tv_art.set_pixel_filter(pixel_filter)
         self.world.wallet_callback = self._on_wallet_changed
         self._last_wallet_save = time.monotonic()
         self.icon_bridge.attach_world(self.world)
@@ -324,7 +328,7 @@ class MalyshataApp:
                 self.world.show_toast("Кликни по котику — постелю лежанку под него. Или по свободному месту — общую. Esc — отмена.", 5.8)
             elif key == 'tv':
                 self.world.show_toast(
-                    f"Кликни по рабочему столу — поставлю ТВ-кровать в любое место, как миску. Потом её можно перетащить на котика. {TV_BED_COST} малышариков · Esc — отмена.", 5.8)
+                    f"Кликни по котику — ТВ-кровать встанет под него, и он пойдёт смотреть. {TV_BED_COST} малышариков · Esc — отмена.", 5.8)
             else:
                 self.world.show_toast("Кликни по рабочему столу — насыплю вкусняшек. Esc — отмена.", 5.2)
             return
@@ -684,6 +688,13 @@ class MalyshataApp:
         stealing = bool(vals.get('icon_stealing', self.settings.get('icon_stealing', True)))
         self.settings['icon_stealing'] = stealing
         self.world.configure_icon_behavior(curiosity, mischief, stealing=stealing)
+        pixel_filter = bool(vals.get('pixel_filter', self.settings.get('pixel_filter', False)))
+        power_saving = bool(vals.get('power_saving', self.settings.get('power_saving', False)))
+        self.settings['pixel_filter'] = pixel_filter
+        self.settings['power_saving'] = power_saving
+        pixel_art.set_pixel_filter(pixel_filter)
+        tv_art.set_pixel_filter(pixel_filter)
+        self.world.power_saving = power_saving
         sounds_on = bool(vals.get('sounds_on', self.settings.get('sounds_on', True)))
         self.settings['sounds_on'] = sounds_on
         self.sounds.set_enabled(sounds_on)

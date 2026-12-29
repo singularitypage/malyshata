@@ -41,6 +41,10 @@ DRAG_LANDING_SECONDS = 0.28
 LEAVE_EDGE = 170.0
 # После того как зрителя вытащили из ТВ-кровати, другой котик может прийти почти сразу.
 TV_REASSIGN_AFTER_PULL = 1.5
+# Воровство значков за верёвку: котик отходит от ярлыка на это расстояние и тянет его задом наперёд.
+ICON_THIEF_STANDOFF = 135.0
+ICON_THIEF_DRAG_SPEED = 44.0
+ICON_THIEF_RETURN_SPEED = 66.0
 
 
 def _clamp(v: float, lo: float, hi: float) -> float:
@@ -109,6 +113,12 @@ class Cat:
     toy_stage_start: float = -99.0
     curious_icon: int | None = None
     carrying_icon: int | None = None
+    # Верёвочное воровство значков: последний украденный ярлык, текущий возврат и
+    # стартовые точки, от которых считается сдвиг значка вместе с котиком.
+    stolen_icon: int | None = None
+    returning_icon: int | None = None
+    icon_drag_from: tuple[float, float] | None = None
+    icon_cat_from: tuple[float, float] | None = None
     # Новые состояния: направление ходьбы (''/front/front_side/side/back),
     # физика подвешивания и привязка к ТВ-кровати.
     walk_dir: str = ''
@@ -211,7 +221,7 @@ class World:
                  icon_names: Iterable[str] | None = None,
                  icon_curiosity: int = 55, icon_mischief: int = 4,
                  icon_stealing: bool = True, wallet: int = 0,
-                 unlimited_cats: bool = False):
+                 unlimited_cats: bool = False, power_saving: bool = False):
         self.W = float(width)
         self.H = float(height)
         self.bounds = QRectF(0, 0, self.W, self.H)
@@ -225,6 +235,7 @@ class World:
         self.away_cats: list[Cat] = []
         self._bowl_reminders: list[tuple[float, int, int]] = []
         self.wallet = max(0, int(wallet))
+        self.power_saving = bool(power_saving)
         self.wallet_callback = None
         self._fish_income = 0.0
         self.dragged_cat_id: int | None = None
@@ -773,6 +784,9 @@ class World:
                 continue
             if self._inside_card_zone(ix, iy, 48.0):
                 continue
+            # Украденные (сдвинутые) ярлыки не трогаем, пока их не вернут на место.
+            if self._icon_displaced(i):
+                continue
             if any(c.id != cat.id and c.curious_icon == i for c in self.cats):
                 continue
             if any(c.id != cat.id and c.mode == 'sleep' and _dist(ix, iy, c.x, c.y) < 70 for c in self.cats):
@@ -794,17 +808,27 @@ class World:
 
     def _start_icon_approach(self, cat: Cat, idx: int, *, for_drag: bool = False) -> bool:
         ix, iy = self.icon_anchors[idx]
-        if ix + 70 <= self.W - self.margin_x:
-            sx, facing = ix + 70.0, -1
-        elif ix - 70 >= self.margin_x:
-            sx, facing = ix - 70.0, 1
-        else:
+        # Для воровства отходим дальше: котик тянет верёвку и пятится от ярлыка.
+        gaps = (ICON_THIEF_STANDOFF, 110.0, 85.0) if for_drag else (70.0,)
+        sx = None
+        facing = 1
+        for gap in gaps:
+            if ix + gap <= self.W - self.margin_x:
+                sx, facing = ix + gap, -1
+                break
+            if ix - gap >= self.margin_x:
+                sx, facing = ix - gap, 1
+                break
+        if sx is None:
             return False
         sy = _clamp(iy + 96.0, self.min_y, self.max_y)
         cat.mode = 'walk'
         cat.pending = 'drag' if for_drag else 'curious'
         cat.curious_icon = idx
         cat.carrying_icon = None
+        cat.returning_icon = None
+        cat.icon_drag_from = None
+        cat.icon_cat_from = None
         cat.target_x, cat.target_y = sx, sy
         cat.state_t = 0.0
         cat.state_dur = 0.0
@@ -860,27 +884,30 @@ class World:
         if idx is None or not (0 <= idx < len(self.icon_anchors)):
             self._enter_sit(cat)
             return
+        ix, iy = self.icon_anchors[idx]
+        facing = 1 if ix >= cat.x else -1
+        # Котик стоит сбоку от ярлыка и пятится от него; назад должно хватить места.
+        available = (cat.x - self.margin_x) if facing == 1 else (self.W - self.margin_x - cat.x)
+        pull_distance = min(self.rng.uniform(160.0, 240.0), available - 12.0)
+        if pull_distance < 50.0:
+            self._enter_sit(cat)
+            return
+        cat.facing = facing
         cat.mode = 'drag_icon'
         cat.carrying_icon = idx
         cat.curious_icon = None
+        cat.stolen_icon = idx
+        cat.returning_icon = None
         cat.pending = ''
         cat.state_t = 0.0
-        cat.state_dur = 6.8
+        cat.state_dur = 9.0
         cat.phase = 0.0
         cat.hop_offset = 0.0
-        # Тащит недалеко и в сторону, где есть место.
-        for _ in range(4):
-            s = self.rng.choice((-1, 1))
-            dx = s * self.rng.uniform(100.0, 185.0)
-            dy = self.rng.uniform(-26.0, 52.0)
-            tx = _clamp(cat.x + dx, self.margin_x + 12.0, self.W - self.margin_x - 12.0)
-            ty = _clamp(cat.y + dy, self.min_y + 6.0, self.max_y - 4.0)
-            if abs(tx - cat.x) > 78.0:
-                break
-        cat.target_x, cat.target_y = tx, ty
-        cat.walk_speed = 50.0
-        self._set_icon_anchor(idx, self._cat_mouth_x(cat), self._cat_mouth_y(cat), notify=True)
-        self._say(cat, 'м-м!', 120.0)
+        cat.icon_drag_from = (ix, iy)
+        cat.icon_cat_from = (cat.x, cat.y)
+        cat.target_x, cat.target_y = cat.x - facing * pull_distance, cat.y
+        cat.walk_speed = ICON_THIEF_DRAG_SPEED
+        self._say(cat, 'м-рр!', 120.0)
         self._sound('purr')
 
     @staticmethod
@@ -891,21 +918,169 @@ class World:
     def _cat_mouth_y(cat: Cat) -> float:
         return cat.y - 92.0 * cat.scale + cat.hop_offset * 0.25
 
+    @staticmethod
+    def _pull_step_back(cat: Cat, speed: float, dt: float) -> float:
+        """Шаг назад спиной к цели, не меняя facing: котик смотрит на ярлык и пятится."""
+        dx, dy = cat.target_x - cat.x, cat.target_y - cat.y
+        d = math.hypot(dx, dy)
+        if d <= 1e-5:
+            return 0.0
+        step = min(d, speed * dt)
+        cat.x += dx / d * step
+        cat.y += dy / d * step
+        return max(0.0, d - step)
+
+    def _sync_carried_icon(self, cat: Cat) -> None:
+        """Ярлык едет вместе с котиком на тот же сдвиг — верёвка остаётся натянутой."""
+        idx = cat.carrying_icon
+        if idx is None or not (0 <= idx < len(self.icon_anchors)):
+            return
+        if cat.icon_drag_from is None or cat.icon_cat_from is None:
+            return
+        self._set_icon_anchor(
+            idx, cat.icon_drag_from[0] + (cat.x - cat.icon_cat_from[0]),
+            cat.icon_drag_from[1] + (cat.y - cat.icon_cat_from[1]), notify=True)
+
     def _update_icon_drag(self, cat: Cat, dt: float) -> None:
         idx = cat.carrying_icon
         if idx is None or not (0 <= idx < len(self.icon_anchors)):
             self._enter_sit(cat)
             return
         cat.phase += dt * 10.4
-        remaining = self._step_towards(cat, cat.target_x, cat.target_y, cat.walk_speed, dt)
+        remaining = self._pull_step_back(cat, cat.walk_speed, dt)
+        self._sync_carried_icon(cat)
         if self.t >= cat.next_dust:
             self._dust(cat)
-        self._set_icon_anchor(idx, self._cat_mouth_x(cat), self._cat_mouth_y(cat), notify=True)
         if remaining <= 2.5 or cat.state_t >= cat.state_dur:
             self._burst_hearts(cat.x + cat.facing * 22.0, cat.y - 96.0 * cat.scale, 3)
             self._say(cat, 'фыр!', 118.0)
             cat.carrying_icon = None
+            cat.icon_drag_from = None
+            cat.icon_cat_from = None
             self._enter_sit(cat, self.rng.uniform(2.0, 4.2))
+
+    def _icon_displaced(self, idx: int) -> bool:
+        if not (0 <= idx < len(self.icon_anchors)) or idx >= len(self._initial_icon_anchors):
+            return False
+        ix, iy = self.icon_anchors[idx]
+        ox, oy = self._initial_icon_anchors[idx]
+        return math.hypot(ix - ox, iy - oy) > 2.0
+
+    def _icon_at(self, point: QPointF, radius: float = 44.0) -> int | None:
+        for i, (ix, iy) in enumerate(self.icon_anchors):
+            if i < len(self.icon_names) and self.icon_names[i] and _dist(point.x(), point.y(), ix, iy) <= radius:
+                return i
+        return None
+
+    def icon_thief_at(self, point: QPointF) -> Cat | None:
+        """Котик, связанный с ярлыком под курсором: тащит его или может вернуть по клику."""
+        idx = self._icon_at(point)
+        if idx is None:
+            return None
+        for cat in self.cats:
+            if cat.carrying_icon == idx and cat.mode in ('drag_icon', 'return_icon'):
+                return cat
+            if cat.stolen_icon == idx and self._icon_displaced(idx):
+                if cat.mode in ('sit', 'return_icon') or (cat.mode == 'walk' and cat.pending == 'return_icon'):
+                    return cat
+        return None
+
+    def request_icon_return(self, cat: Cat) -> bool:
+        """ЛКМ по котику-воришке или украденному ярлыку: обойти ярлык и притащить его обратно."""
+        if cat not in self.cats:
+            return False
+        if cat.mode == 'drag_icon' and cat.carrying_icon is not None:
+            idx = cat.carrying_icon
+        elif cat.mode == 'sit' and cat.stolen_icon is not None:
+            idx = cat.stolen_icon
+        else:
+            return False
+        if not self._icon_displaced(idx):
+            if cat.stolen_icon == idx:
+                cat.stolen_icon = None
+            return False
+        ix, iy = self.icon_anchors[idx]
+        ox, oy = self._initial_icon_anchors[idx]
+        # Встаём с той стороны ярлыка, куда он должен вернуться, и пятимся к родному месту.
+        side = -1.0 if ox < ix - 1.0 else (1.0 if ox > ix + 1.0 else (1.0 if cat.x >= ix else -1.0))
+        if side < 0:
+            room_icon, room_origin = ix - self.margin_x, ox - self.margin_x
+        else:
+            room_icon = self.W - self.margin_x - ix
+            room_origin = self.W - self.margin_x - ox
+        gap = min(ICON_THIEF_STANDOFF, room_icon - 8.0, room_origin - 8.0)
+        if gap < 24.0:
+            gap = max(12.0, min(room_icon, room_origin) - 4.0)
+        cat.carrying_icon = None
+        cat.stolen_icon = idx
+        cat.returning_icon = idx
+        cat.curious_icon = None
+        cat.icon_drag_from = None
+        cat.icon_cat_from = None
+        cat.mode = 'walk'
+        cat.pending = 'return_icon'
+        cat.target_x = ix + side * gap
+        cat.target_y = _clamp(iy + 96.0, self.min_y, self.max_y)
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.walk_speed = 72.0
+        cat.hop_offset = 0.0
+        cat.groom_until = -1.0
+        cat.pet_until = -1.0
+        cat.next_think = 0.0
+        self._say(cat, 'мяу!', 118.0)
+        return True
+
+    def _begin_icon_return(self, cat: Cat) -> None:
+        idx = cat.returning_icon
+        if idx is None or not (0 <= idx < len(self.icon_anchors)):
+            self._enter_sit(cat)
+            return
+        if not self._icon_displaced(idx):
+            cat.returning_icon = None
+            cat.stolen_icon = None
+            self._enter_sit(cat)
+            return
+        ix, iy = self.icon_anchors[idx]
+        ox, oy = self._initial_icon_anchors[idx]
+        cat.facing = 1 if ix >= cat.x else -1
+        cat.mode = 'return_icon'
+        cat.carrying_icon = idx
+        cat.curious_icon = None
+        cat.stolen_icon = idx
+        cat.pending = ''
+        cat.state_t = 0.0
+        cat.state_dur = 30.0
+        cat.phase = 0.0
+        cat.hop_offset = 0.0
+        cat.icon_drag_from = (ix, iy)
+        cat.icon_cat_from = (cat.x, cat.y)
+        cat.target_x = _clamp(cat.x + (ox - ix), self.margin_x + 4.0, self.W - self.margin_x - 4.0)
+        cat.target_y = _clamp(cat.y + (oy - iy), self.min_y, self.max_y)
+        cat.walk_speed = ICON_THIEF_RETURN_SPEED
+
+    def _update_icon_return(self, cat: Cat, dt: float) -> None:
+        idx = cat.carrying_icon
+        if idx is None or not (0 <= idx < len(self.icon_anchors)):
+            self._enter_sit(cat)
+            return
+        cat.phase += dt * 9.6
+        remaining = self._pull_step_back(cat, cat.walk_speed, dt)
+        self._sync_carried_icon(cat)
+        if self.t >= cat.next_dust:
+            self._dust(cat)
+        ix, iy = self.icon_anchors[idx]
+        ox, oy = self._initial_icon_anchors[idx]
+        if remaining <= 2.5 or cat.state_t >= cat.state_dur or abs(ix - ox) <= 2.5:
+            self._set_icon_anchor(idx, ox, oy, notify=True)
+            cat.carrying_icon = None
+            cat.returning_icon = None
+            cat.stolen_icon = None
+            cat.icon_drag_from = None
+            cat.icon_cat_from = None
+            self._burst_sparkles(ox, oy - 24.0, 3)
+            self._say(cat, 'вот твоё!', 124.0)
+            self._enter_sit(cat, self.rng.uniform(1.8, 3.6))
 
     def _set_icon_anchor(self, idx: int, x: float, y: float, *, notify: bool = False) -> None:
         if not (0 <= idx < len(self.icon_anchors)):
@@ -928,11 +1103,15 @@ class World:
         """Кнопка «Вернуть значки на место»: прекращаем возню и берём исходные координаты."""
         self.icon_anchors = [(float(x), float(y)) for x, y in anchors]
         for cat in self.cats:
-            if (cat.mode in ('curious', 'sniff_icon', 'drag_icon') or
-                    (cat.mode == 'walk' and cat.pending in ('curious', 'drag'))):
+            if (cat.mode in ('curious', 'sniff_icon', 'drag_icon', 'return_icon') or
+                    (cat.mode == 'walk' and cat.pending in ('curious', 'drag', 'return_icon'))):
                 self._enter_sit(cat, self.rng.uniform(1.2, 2.6))
             cat.curious_icon = None
             cat.carrying_icon = None
+            cat.returning_icon = None
+            cat.stolen_icon = None
+            cat.icon_drag_from = None
+            cat.icon_cat_from = None
         self._last_curious_icon = -1
         self.next_curiosity_at = self.t + 3.0
         self.next_icon_drag_at = (self.t + self.rng.uniform(30.0, 50.0) if self.icon_mischief > 0 and self.icon_stealing else 1e12)
@@ -961,8 +1140,9 @@ class World:
         if self.card is not None:
             self.next_icon_drag_at = self.t + 2.0
             return
-        if any(c.mode in ('curious', 'sniff_icon', 'drag_icon') or c.carrying_icon is not None or
-               (c.mode == 'walk' and c.pending in ('curious', 'drag')) for c in self.cats):
+        if any(c.mode in ('curious', 'sniff_icon', 'drag_icon', 'return_icon') or c.carrying_icon is not None or
+               c.returning_icon is not None or
+               (c.mode == 'walk' and c.pending in ('curious', 'drag', 'return_icon')) for c in self.cats):
             self.next_icon_drag_at = self.t + 2.0
             return
         cats = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until and self.t >= c.groom_until]
@@ -1635,6 +1815,8 @@ class World:
             self._update_icon_sniff(cat, dt)
         elif mode == 'drag_icon':
             self._update_icon_drag(cat, dt)
+        elif mode == 'return_icon':
+            self._update_icon_return(cat, dt)
         elif mode == 'fetch_card':
             self._update_fetch_card(cat, dt)
         elif mode == 'pull_card':
@@ -1648,7 +1830,7 @@ class World:
         cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
         cat.y = _clamp(cat.y, min_y, self.max_y)
         if cat.mode in ('walk', 'to_food', 'to_water', 'to_tv', 'chase_cursor', 'chase_toy', 'flee',
-                        'drag_icon', 'fetch_card', 'pull_card', 'joy'):
+                        'drag_icon', 'return_icon', 'fetch_card', 'pull_card', 'joy'):
             bucket = int(cat.phase / math.pi)
             if bucket != cat.step_phase:
                 cat.step_phase = bucket
@@ -1695,6 +1877,8 @@ class World:
                 self._begin_icon_curious(cat)
             elif cat.pending == 'drag' and cat.curious_icon is not None:
                 self._begin_icon_sniff(cat)
+            elif cat.pending == 'return_icon' and cat.returning_icon is not None:
+                self._begin_icon_return(cat)
             else:
                 self._enter_sit(cat)
 
@@ -2242,6 +2426,9 @@ class World:
             return 'gone'
         if point is None:
             point = QPointF(cat.x, cat.y - 60.0)
+        # Клик по котику-воришке (или по коту, который уже припрятал ярлык) — вернуть значок.
+        if self.request_icon_return(cat):
+            return 'icon_return'
         if cat.mode == 'sleep':
             cat.flee_from = (point.x(), point.y())
             cat.mode = 'wake'

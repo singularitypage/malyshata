@@ -67,6 +67,49 @@ def test_all_styles_use_direct_atlas_frames():
     c.look_front_until = -1.0; assert bank.frame_name(c, 0.2) == 'sit_quarter_blink'
 
 
+def test_pixel_filter_changes_cat_and_tv_frames_and_switches_back():
+    from malyshata import pixel_art, tv_art
+    c = proxy('sit')
+    normal = PixelCatArt().sprite(c, 0.4).toImage()
+
+    def sample(img):
+        return [img.pixel(x, y) for y in range(0, img.height(), 3) for x in range(0, img.width(), 3)]
+
+    def colours(img):
+        return len(set(sample(img)))
+
+    from PySide6.QtGui import QImage, QPainter
+    tv = SimpleNamespace(x=200.0, y=220.0, id=1)
+    watch = proxy('sleep', style=STYLES[0], seed=1.37)
+
+    def render_tv():
+        img = QImage(400, 300, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        p = QPainter(img)
+        tv_art.paint_tv_bed(p, tv, watch, 0.0)
+        p.end()
+        return img
+
+    tv_art.clear_cache()
+    normal_tv = render_tv()
+    pixel_art.set_pixel_filter(True)
+    tv_art.set_pixel_filter(True)
+    try:
+        filtered = PixelCatArt().sprite(c, 0.4).toImage()
+        assert filtered.size() == normal.size()
+        assert sample(filtered) != sample(normal)
+        assert colours(filtered) < colours(normal), 'ретро-фильтр делает кадр крупнее пикселями'
+        tv_art.clear_cache()
+        filtered_tv = render_tv()
+        assert sample(filtered_tv) != sample(normal_tv)
+    finally:
+        pixel_art.set_pixel_filter(False)
+        tv_art.set_pixel_filter(False)
+    assert PixelCatArt().sprite(c, 0.4).toImage().size() == normal.size()
+    tv_art.clear_cache()
+    assert sample(render_tv()) == sample(normal_tv), 'после выключения фильтра кадры снова обычные'
+
+
 def test_walk_cycle_has_four_middle_row_frames_and_120ms_cadence():
     bank = PixelCatArt(); c = proxy('walk')
     names = []
