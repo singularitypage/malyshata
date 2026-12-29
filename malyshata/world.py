@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import math
 import random
+import time
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from PySide6.QtCore import QPointF, QRectF
 
@@ -15,7 +16,13 @@ from .pixel_art import (EAT_FINISH_SECONDS, EAT_MOUTH_DX, EAT_MOUTH_DY, PULL_FRA
 
 from .developer import DEV_CATS_HARD_LIMIT
 from .moments import MOMENTS, ROMANTIC_QUOTES
-from .speech import CALL_LINES, JOY_LINES, PET_SOUNDS, TANYA_PRAISE
+from .speech import (CALL_LINES, CURIOUS_LINES, FINISH_LINES, JOY_LINES, OBSERVE_LINES, PET_SOUNDS,
+                     PULL_LINES, SASHA_PRAISE, SWEET_LINES, TANYA_PRAISE, TENDER_LINES)
+
+
+def moscow_hour() -> int:
+    """Текущий час по Москве (UTC+3, без перевода часов)."""
+    return int(time.gmtime(time.time() + 3 * 3600).tm_hour)
 
 CARD_W = 420.0
 CARD_H = 552.0
@@ -113,6 +120,15 @@ class Cat:
     toy_stage_start: float = -99.0
     curious_icon: int | None = None
     carrying_icon: int | None = None
+    # Индивидуальный характер (0…1): энергия, любопытство, общительность,
+    # игривость и ленивость. Он слегка меняет веса решений, поэтому котики
+    # с одинаковыми настройками ведут себя по-разному.
+    trait_energy: float = 0.5
+    trait_curiosity: float = 0.5
+    trait_sociability: float = 0.5
+    trait_playfulness: float = 0.5
+    trait_laziness: float = 0.5
+    recent_activities: list[str] = field(default_factory=list)
     # Верёвочное воровство значков: последний украденный ярлык, текущий возврат и
     # стартовые точки, от которых считается сдвиг значка вместе с котиком.
     stolen_icon: int | None = None
@@ -221,7 +237,8 @@ class World:
                  icon_names: Iterable[str] | None = None,
                  icon_curiosity: int = 55, icon_mischief: int = 4,
                  icon_stealing: bool = True, wallet: int = 0,
-                 unlimited_cats: bool = False, power_saving: bool = False):
+                 unlimited_cats: bool = False, power_saving: bool = False,
+                 night_schedule: bool = True, hour_provider: Optional[Callable[[], int]] = None):
         self.W = float(width)
         self.H = float(height)
         self.bounds = QRectF(0, 0, self.W, self.H)
@@ -236,6 +253,10 @@ class World:
         self._bowl_reminders: list[tuple[float, int, int]] = []
         self.wallet = max(0, int(wallet))
         self.power_saving = bool(power_saving)
+        self.night_schedule = bool(night_schedule)
+        # Провайдер часа нужен для тестов и расписания сна; без него считается день.
+        self.hour_provider = hour_provider
+        self._phrase_history: dict[int, list[str]] = {}
         self.wallet_callback = None
         self._fish_income = 0.0
         self.dragged_cat_id: int | None = None
@@ -333,6 +354,14 @@ class World:
     # ------------------------------------------------------------------ setup
     def _new_cat(self, style: CatStyle, x: float, y: float, **kw) -> Cat:
         cat = Cat(id=self._next_id, style=style, seed=self.rng.uniform(0.2, 6.0), x=x, y=y, **kw)
+        # Характер выводится из личного seed котика и не тратит общий генератор случайностей:
+        # так каждый малыш получается особенным, но воспроизводимым в тестах.
+        trng = random.Random(f'{style.key}:{cat.seed:.6f}:{cat.id}')
+        cat.trait_energy = trng.uniform(0.15, 1.0)
+        cat.trait_curiosity = trng.uniform(0.15, 1.0)
+        cat.trait_sociability = trng.uniform(0.15, 1.0)
+        cat.trait_playfulness = trng.uniform(0.15, 1.0)
+        cat.trait_laziness = trng.uniform(0.15, 1.0)
         cat.next_blink_at = self.t + _blink_gap(cat.seed, 0)
         self._next_id += 1
         self.cats.append(cat)
@@ -504,8 +533,36 @@ class World:
                              life=self.rng.uniform(0.35, 0.65), size=self.rng.uniform(8, 15),
                              color=color, gravity=-6)
 
-    def _say(self, cat: Cat, text: str, y_off: float = 115.0) -> None:
-        if self.t - cat.last_say < 0.8:
+    def _current_hour(self) -> int:
+        """Час суток по Москве; без провайдера считается нейтральный день (для тестов)."""
+        if self.hour_provider is None:
+            return 12
+        try:
+            return int(self.hour_provider()) % 24
+        except Exception:
+            return 12
+
+    def _is_sleep_time(self) -> bool:
+        """Ночное расписание: с 01:00 до 09:00 по МСК котики в основном спят."""
+        return self.night_schedule and 1 <= self._current_hour() < 9
+
+    def _pick_phrase(self, cat: Cat, lines: Iterable[str]) -> str:
+        """Случайная фраза без недавних повторов — у каждого котика своя память."""
+        pool = tuple(dict.fromkeys(str(line) for line in lines if line))
+        if not pool:
+            return 'мур~'
+        recent = self._phrase_history.get(cat.id, [])
+        fresh = [line for line in pool if line not in recent]
+        if not fresh:
+            last = recent[-1] if recent else None
+            fresh = [line for line in pool if line != last] or list(pool)
+        phrase = self.rng.choice(fresh)
+        window = max(4, min(9, len(pool) // 3 or 4))
+        self._phrase_history[cat.id] = (recent + [phrase])[-window:]
+        return phrase
+
+    def _say(self, cat: Cat, text: str, y_off: float = 115.0, *, force: bool = False) -> None:
+        if not force and self.t - cat.last_say < 0.8:
             return
         cat.last_say = self.t
         self.add_particle("text", cat.x, cat.y - y_off * cat.scale, vx=self.rng.uniform(-5, 5),
@@ -615,7 +672,15 @@ class World:
         cat.bowl_side = 0
         cat.groom_until = -1.0
         cat.pet_until = -1.0
-        cat.sleep_until = self.t + (self.rng.uniform(32, 55) if cat.sleep_on_icon else self.rng.uniform(20, 38))
+        lazy = max(0.0, min(1.0, getattr(cat, 'trait_laziness', 0.5)))
+        if self._is_sleep_time():
+            # Ночью сон глубокий и долгий; ленивые котики спят ещё слаще.
+            base = self.rng.uniform(90.0, 210.0) if cat.sleep_on_icon else self.rng.uniform(75.0, 170.0)
+            base *= 0.85 + 0.35 * lazy
+        else:
+            base = self.rng.uniform(32.0, 55.0) if cat.sleep_on_icon else self.rng.uniform(20.0, 38.0)
+            base *= 0.85 + 0.30 * lazy
+        cat.sleep_until = self.t + base
         cat.next_think = 0.0
         cat.phase = 0.0
         self._puff(cat.x, cat.y - 5, 3, "#fff6ef")
@@ -646,7 +711,7 @@ class World:
             cat.target_x, cat.target_y = tx, ty
             cat.walk_speed = self.rng.uniform(62.0, 78.0)
             cat.next_think = 0.0
-            self._say(cat, "потянулся", 108.0)
+            self._say(cat, self._pick_phrase(cat, ('сладко потянулся~', 'лапки проснулись!', 'мур-р-р, доброе утро~')), 108.0)
         else:
             cat.mode = 'sit'
             cat.pending = ''
@@ -771,11 +836,14 @@ class World:
 
     def _curiosity_delay(self) -> float:
         v = max(1, min(100, self.icon_curiosity))
-        return self.rng.uniform(7.5, 13.0) * (60.0 / v)
+        # Ночью любопытство не будит соню так часто, но настройка по-прежнему работает.
+        night = 2.2 if self._is_sleep_time() else 1.0
+        return self.rng.uniform(7.5, 13.0) * (60.0 / v) * night
 
     def _mischief_delay(self) -> float:
         v = max(1, min(100, self.icon_mischief))
-        return self.rng.uniform(0.8, 1.3) * 600.0 / v
+        night = 1.8 if self._is_sleep_time() else 1.0
+        return self.rng.uniform(0.8, 1.3) * 600.0 / v * night
 
     def _icon_candidates(self, cat: Cat, *, for_drag: bool = False) -> list[int]:
         out: list[int] = []
@@ -854,7 +922,7 @@ class World:
         cat.pending = ''
         cat.hop_offset = 0.0
         cat.facing = 1 if ix >= cat.x else -1
-        self._say(cat, 'хм?', 114.0)
+        self._say(cat, self._pick_phrase(cat, CURIOUS_LINES), 114.0)
         self._burst_sparkles(ix + 12, iy - 22, 2)
 
     def _update_icon_curious(self, cat: Cat, dt: float) -> None:
@@ -872,7 +940,7 @@ class World:
         cat.walk_speed = 44.0
         cat.hop_offset = 0.0
         cat.facing = 1 if ix >= cat.x else -1
-        self._say(cat, 'хм?', 114.0)
+        self._say(cat, self._pick_phrase(cat, CURIOUS_LINES), 114.0)
         self._burst_sparkles(ix + 12, iy - 22, 2)
 
     def _update_icon_sniff(self, cat: Cat, dt: float) -> None:
@@ -907,7 +975,7 @@ class World:
         cat.icon_cat_from = (cat.x, cat.y)
         cat.target_x, cat.target_y = cat.x - facing * pull_distance, cat.y
         cat.walk_speed = ICON_THIEF_DRAG_SPEED
-        self._say(cat, 'м-рр!', 120.0)
+        self._say(cat, self._pick_phrase(cat, PULL_LINES), 120.0)
         self._sound('purr')
 
     @staticmethod
@@ -953,7 +1021,7 @@ class World:
             self._dust(cat)
         if remaining <= 2.5 or cat.state_t >= cat.state_dur:
             self._burst_hearts(cat.x + cat.facing * 22.0, cat.y - 96.0 * cat.scale, 3)
-            self._say(cat, 'фыр!', 118.0)
+            self._say(cat, self._pick_phrase(cat, FINISH_LINES), 118.0)
             cat.carrying_icon = None
             cat.icon_drag_from = None
             cat.icon_cat_from = None
@@ -1028,7 +1096,7 @@ class World:
         cat.groom_until = -1.0
         cat.pet_until = -1.0
         cat.next_think = 0.0
-        self._say(cat, 'мяу!', 118.0)
+        self._say(cat, self._pick_phrase(cat, ('мяу~', 'иду-иду!', 'сейчас верну!', 'лапки уже несут!')), 118.0)
         return True
 
     def _begin_icon_return(self, cat: Cat) -> None:
@@ -1154,6 +1222,98 @@ class World:
                 return
         self.next_icon_drag_at = self.t + 2.0
 
+    def _weighted_pick(self, weights: dict[str, float]) -> str:
+        items = [(name, max(0.0, float(weight))) for name, weight in weights.items()]
+        total = sum(weight for _, weight in items)
+        if total <= 1e-9:
+            return items[0][0] if items else 'observe'
+        roll = self.rng.uniform(0.0, total)
+        acc = 0.0
+        for name, weight in items:
+            acc += weight
+            if roll <= acc:
+                return name
+        return items[-1][0]
+
+    def _remember_activity(self, cat: Cat, name: str) -> None:
+        cat.recent_activities = (list(cat.recent_activities) + [name])[-6:]
+
+    def _idle_weights(self, cat: Cat) -> dict[str, float]:
+        """Веса досуга: ночью сон, днём прогулки и наблюдение. Характер лишь сдвигает акценты."""
+        energy = max(0.0, min(1.0, getattr(cat, 'trait_energy', 0.5)))
+        curiosity = max(0.0, min(1.0, getattr(cat, 'trait_curiosity', 0.5)))
+        social = max(0.0, min(1.0, getattr(cat, 'trait_sociability', 0.5)))
+        playful = max(0.0, min(1.0, getattr(cat, 'trait_playfulness', 0.5)))
+        lazy = max(0.0, min(1.0, getattr(cat, 'trait_laziness', 0.5)))
+        if self._is_sleep_time():
+            return {'sleep': 5.0 + 4.5 * lazy, 'observe': 0.4 + 0.25 * curiosity,
+                    'walk': 0.25 + 0.35 * energy, 'groom': 0.15 + 0.10 * lazy,
+                    'belly': 0.08 + 0.20 * playful}
+        return {'walk': 2.2 + 1.7 * energy,
+                'observe': 1.8 + 1.1 * curiosity + 0.5 * social,
+                'sleep': 0.25 + 0.35 * lazy, 'groom': 0.5 + 0.15 * lazy,
+                'belly': 0.35 + 0.55 * playful}
+
+    def _pick_stroll_target(self, cat: Cat) -> tuple[float, float]:
+        """Дальность и направление прогулки зависят от характера, времени суток и соседей."""
+        night = self._is_sleep_time()
+        energy = max(0.0, min(1.0, getattr(cat, 'trait_energy', 0.5)))
+        social = max(0.0, min(1.0, getattr(cat, 'trait_sociability', 0.5)))
+        others = [c for c in self.cats if c.id != cat.id and c.mode not in ('leave', 'away')]
+        tx = ty = None
+        if others and self.rng.random() < 0.18 + 0.32 * social:
+            other = self.rng.choice(others)
+            tx = other.x + self.rng.uniform(-72.0, 72.0)
+            ty = other.y + self.rng.uniform(-24.0, 46.0)
+        else:
+            for _ in range(6):
+                dist = self.rng.uniform(55.0, 170.0) if night else self.rng.uniform(85.0, 230.0 + 220.0 * energy)
+                angle = self.rng.uniform(0.0, math.tau)
+                cand_x = cat.x + math.cos(angle) * dist
+                cand_y = cat.y + math.sin(angle) * dist * 0.45
+                if not (self.margin_x + 12 <= cand_x <= self.W - self.margin_x - 12):
+                    continue
+                if not (self.min_y + 10 <= cand_y <= self.max_y - 8):
+                    continue
+                if self._inside_card_zone(cand_x, cand_y, 40.0):
+                    continue
+                tx, ty = cand_x, cand_y
+                break
+        if tx is None or ty is None:
+            tx, ty = self._random_point(90, self.W - 90, self.min_y + 12, self.max_y - 10)
+        tx = _clamp(tx, self.margin_x + 12, self.W - self.margin_x - 12)
+        ty = _clamp(ty, self.min_y + 10, self.max_y - 8)
+        if self._inside_card_zone(tx, ty, 40.0):
+            tx = self.margin_x + 80 if tx < self.W / 2 else self.W - self.margin_x - 80
+        return tx, ty
+
+    def _start_observing(self, cat: Cat) -> None:
+        """Котик просто сидит и наблюдает: за подругой, за Таней или за тем, что вокруг."""
+        cat.mode = 'sit'
+        cat.pending = ''
+        cat.state_t = 0.0
+        cat.hop_offset = 0.0
+        cat.groom_until = -1.0
+        cat.look_front_until = -1.0
+        curiosity = max(0.0, min(1.0, getattr(cat, 'trait_curiosity', 0.5)))
+        social = max(0.0, min(1.0, getattr(cat, 'trait_sociability', 0.5)))
+        others = [c for c in self.cats if c.id != cat.id and c.mode not in ('leave', 'away')
+                  and abs(c.x - cat.x) > 12.0]
+        roll = self.rng.random()
+        if others and roll < 0.30 + 0.35 * social:
+            other = self.rng.choice(others)
+            cat.facing = 1 if other.x >= cat.x else -1
+        elif self.cursor_chase and roll < 0.72:
+            cat.facing = 1 if self.cursor.x() >= cat.x else -1
+        elif self.rng.random() < 0.60:
+            cat.facing = self.rng.choice((-1, 1))
+        else:
+            cat.look_front_until = self.t + self.rng.uniform(1.8, 4.2)
+        cat.next_think = self.t + self.rng.uniform(3.4, 7.6) * (0.8 + 0.4 * curiosity)
+        if self.rng.random() < 0.24:
+            pool = OBSERVE_LINES if self.rng.random() < 0.65 else TENDER_LINES
+            self._say(cat, self._pick_phrase(cat, pool), 112.0)
+
     def _choose_idle(self, cat: Cat) -> None:
         if self.t < cat.pet_until:
             cat.next_think = self.t + 0.8
@@ -1161,29 +1321,59 @@ class World:
         if self.fishing:
             self._start_chase_toy(cat)
             return
+        night = self._is_sleep_time()
         n_sleeping = sum(1 for c in self.cats if c.mode == 'sleep' or (c.mode == 'walk' and c.pending == 'sleep'))
-        can_sleep = n_sleeping < max(1, len(self.cats) - 1)
-        roll = self.rng.random()
-        if roll < 0.30:
-            tx, ty = self._random_point(90, self.W - 90, self.min_y + 12, self.max_y - 12)
-            # не идём прямо под открытку или в самую ближнюю точку
-            if self._inside_card_zone(tx, ty, 40):
-                tx = self.margin_x + 80 if tx < self.W / 2 else self.W - self.margin_x - 80
-            cat.mode = 'walk'
-            cat.pending = ''
-            cat.target_x, cat.target_y = tx, ty
-            cat.state_t = 0.0
-            cat.walk_speed = self.rng.uniform(55, 78)
-        elif roll < 0.45:
-            cat.groom_until = self.t + self.rng.uniform(2.0, 3.0)
-            cat.next_think = cat.groom_until + 0.25
-            self._burst_sparkles(cat.x + 30 * cat.facing * cat.scale, cat.y - 55 * cat.scale, 2)
-        elif roll < 0.64 and can_sleep:
-            self._start_going_to_sleep(cat)
-        elif roll < 0.73 and self.t >= cat.next_belly_at:
-            self._enter_belly(cat)
-        else:
-            cat.next_think = self.t + self.rng.uniform(2.2, 4.8)
+        # Ночью спать могут все; днём хотя бы один котик остаётся настороже.
+        can_sleep = night or n_sleeping < max(1, len(self.cats) - 1)
+        weights = self._idle_weights(cat)
+        if not can_sleep:
+            weights['sleep'] = 0.0
+        if self.t < cat.next_belly_at:
+            weights['belly'] = 0.0
+        # Снижаем шанс повторить то же занятие два раза подряд — так поведение разнообразнее.
+        for name in list(cat.recent_activities)[-2:]:
+            if name in weights and not (name == 'sleep' and night):
+                weights[name] *= 0.30
+        for _ in range(5):
+            choice = self._weighted_pick(weights)
+            if choice == 'sleep':
+                if weights.get('sleep', 0.0) <= 0.0:
+                    continue
+                self._remember_activity(cat, 'sleep')
+                self._say(cat, self._pick_phrase(cat, (
+                    'сладкие сны~', 'свернусь клубочком~', 'мур-р-р...', 'обниму хвостик~',
+                    'тихий час для лапок~', 'пусть приснится что-то тёплое~')), 112.0)
+                self._start_going_to_sleep(cat)
+                return
+            if choice == 'walk':
+                tx, ty = self._pick_stroll_target(cat)
+                cat.mode = 'walk'
+                cat.pending = ''
+                cat.target_x, cat.target_y = tx, ty
+                cat.state_t = 0.0
+                cat.walk_speed = self.rng.uniform(54.0, 78.0) * (0.85 + 0.3 * getattr(cat, 'trait_energy', 0.5))
+                cat.hop_offset = 0.0
+                cat.groom_until = -1.0
+                self._remember_activity(cat, 'walk')
+                return
+            if choice == 'observe':
+                self._remember_activity(cat, 'observe')
+                self._start_observing(cat)
+                return
+            if choice == 'groom':
+                cat.groom_until = self.t + self.rng.uniform(1.8, 3.2)
+                cat.next_think = cat.groom_until + self.rng.uniform(0.2, 0.6)
+                self._burst_sparkles(cat.x + 30 * cat.facing * cat.scale, cat.y - 55 * cat.scale, 2)
+                self._remember_activity(cat, 'groom')
+                return
+            if choice == 'belly':
+                if weights.get('belly', 0.0) <= 0.0:
+                    continue
+                self._remember_activity(cat, 'belly')
+                self._enter_belly(cat)
+                return
+        # Запасной вариант — спокойно посидеть и осмотреться.
+        self._start_observing(cat)
 
     def _start_chase_cursor(self, cat: Cat, kind: str, duration: float,
                             offset: tuple[float, float]) -> None:
@@ -1829,6 +2019,12 @@ class World:
         min_y = 90.0 if (mode == 'sleep' or (mode == 'walk' and cat.pending == 'sleep') or mode == 'wake') else self.min_y
         cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
         cat.y = _clamp(cat.y, min_y, self.max_y)
+        if cat.mode == 'belly':
+            # Широкий лежачий спрайт: не даём ушкам уехать за правый край экрана.
+            cat.x = _clamp(cat.x, self.margin_x, max(self.margin_x, self.W - 158.0))
+        elif cat.mode == 'sleep':
+            pad = max(self.margin_x, 82.0)
+            cat.x = _clamp(cat.x, pad, max(pad, self.W - pad))
         if cat.mode in ('walk', 'to_food', 'to_water', 'to_tv', 'chase_cursor', 'chase_toy', 'flee',
                         'drag_icon', 'return_icon', 'fetch_card', 'pull_card', 'joy'):
             bucket = int(cat.phase / math.pi)
@@ -1910,7 +2106,7 @@ class World:
         cat.target_x, cat.target_y = tx, ty
         cat.hop_offset = 0.0
         cat.next_dust = self.t
-        self._say(cat, "мяу!", 126.0)
+        self._say(cat, self._pick_phrase(cat, ('мяу!', 'ой!', 'я бегу!', 'лапки вперёд!')), 126.0)
 
     def _update_flee(self, cat: Cat, dt: float) -> None:
         cat.phase += dt * 18.5
@@ -2011,7 +2207,7 @@ class World:
         if cat.chase_kind == 'call':
             if remaining <= 10.0:
                 self._burst_hearts(cat.x, cat.y - 90 * cat.scale, 3)
-                self._say(cat, "мур!" if self.rng.random() < 0.5 else "я тут!", 118.0)
+                self._say(cat, self._pick_phrase(cat, ('мур!', 'я тут!', 'мы пришли!', 'лапки уже здесь!')), 118.0)
                 cat.look_front_until = self.t + 4.5
                 self._enter_sit(cat, self.rng.uniform(2.0, 3.8))
                 return
@@ -2024,12 +2220,15 @@ class World:
                 self._enter_sit(cat, self.rng.uniform(1.8, 3.4))
                 return
             if cat.state_t > 0.85 and self.t - self.last_cursor_move > 1.15:
-                self._say(cat, "ну ладно~", 115.0)
+                self._say(cat, self._pick_phrase(cat, ('ну ладно~', 'ладно-ладно~', 'сдаюсь, но я ещё вернусь!', 'пойду посижу~')), 115.0)
                 self._enter_sit(cat, self.rng.uniform(2.3, 4.5))
                 return
 
     def _enter_belly(self, cat: Cat) -> None:
         """Котик переворачивается на спинку — пузико готово к почёсыванию."""
+        # На спинке котик вытянут вправо почти на 155 px: у края экрана сдвигаем его левее,
+        # чтобы уши и поднятые лапки не срезались краем оверлея.
+        cat.x = min(cat.x, max(self.margin_x, self.W - 158.0))
         cat.mode = 'belly'
         cat.state_t = 0.0
         cat.state_dur = self.rng.uniform(9.0, 15.0)
@@ -2060,7 +2259,7 @@ class World:
         cat.curious_icon = None
         cat.next_joy_heart = 0.0
         self._burst_hearts(cat.x, cat.y - 92.0 * cat.scale, 5)
-        self._say(cat, self.rng.choice(JOY_LINES), 128.0)
+        self._say(cat, self._pick_phrase(cat, JOY_LINES), 128.0)
         self._sound('meow')
 
     def _update_joy(self, cat: Cat, dt: float) -> None:
@@ -2078,13 +2277,14 @@ class World:
     def _praise_tick(self) -> None:
         if self.t < self.next_praise_at:
             return
-        self.next_praise_at = self.t + self.rng.uniform(7.0, 14.0)
+        # Ночью комплименты звучат реже, чтобы не будить соню; днём — как раньше.
+        self.next_praise_at = self.t + self.rng.uniform(7.0, 14.0) * (2.0 if self._is_sleep_time() else 1.0)
         cats = [c for c in self.cats if c.mode not in ('sleep', 'wake', 'fetch_card', 'pull_card',
                                                          'dragging', 'landing', 'leave', 'to_tv', 'watch_tv')]
         if not cats:
             return
         cat = self.rng.choice(cats)
-        self._say(cat, self.rng.choice(TANYA_PRAISE), 112.0)
+        self._say(cat, self._pick_phrase(cat, TENDER_LINES), 112.0)
 
     def _toy_target(self, cat: Cat) -> tuple[float, float]:
         offsets = ((-56, 32), (57, 30), (-62, -6), (62, -10), (-12, 58), (10, -48))
@@ -2168,7 +2368,7 @@ class World:
                     self._burst_sparkles(self.fish_pos.x(), self.fish_pos.y(), 6)
                     self._burst_hearts(cat.x + cat.facing * 22, cat.y - 95 * cat.scale, 2)
                     if self.rng.random() < 0.35:
-                        self._say(cat, "цап!" if self.rng.random() < 0.5 else "мяу!", 126.0)
+                        self._say(cat, self._pick_phrase(cat, ('цап!', 'поймал!', 'моя рыбка!', 'лапки, хватайте!')), 126.0)
 
     # ------------------------------------------------------------------ separate / bowls
     def _separate_cats(self) -> None:
@@ -2458,7 +2658,7 @@ class World:
             cat.last_pet = self.t
             cat.state_dur = max(cat.state_dur, cat.state_t + 2.8)
             self._burst_hearts(cat.x + self.rng.uniform(-16, 16), cat.y - 44 * cat.scale, 6)
-            self._say(cat, self.rng.choice(tuple(TANYA_PRAISE) + tuple(PET_SOUNDS)), 112.0)
+            self._say(cat, self._pick_phrase(cat, TENDER_LINES + PET_SOUNDS), 112.0, force=True)
             self._sound('purr')
             return 'belly_rubbed'
         was_recent_pet = (self.t - cat.last_pet) < 2.4
@@ -2472,9 +2672,8 @@ class World:
         if cat.mode == 'sit' and was_recent_pet and self.t >= cat.next_belly_at:
             self._enter_belly(cat)
             return 'belly'
-        if self.rng.random() < 0.82:
-            lines = tuple(TANYA_PRAISE) + tuple(PET_SOUNDS)
-            self._say(cat, self.rng.choice(lines), 132.0)
+        # На клик котик всегда отвечает тёплой фразой, а не молчит в 18% случаев.
+        self._say(cat, self._pick_phrase(cat, TENDER_LINES + PET_SOUNDS), 132.0, force=True)
         self._sound('purr')
         return 'petted'
 
@@ -2520,7 +2719,7 @@ class World:
             first = first or cat
             count += 1
         if count and first is not None:
-            self._say(first, self.rng.choice(tuple(CALL_LINES) + tuple(TANYA_PRAISE)), 126.0)
+            self._say(first, self._pick_phrase(first, CALL_LINES + TENDER_LINES), 126.0)
             self._sound('meow')
         return count
 

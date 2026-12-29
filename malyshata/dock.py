@@ -4,7 +4,8 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRegion
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QLinearGradient, QPainter, QPainterPath, QPen,
+                           QPixmap, QRadialGradient, QRegion)
 from PySide6.QtWidgets import QWidget
 
 from .config import asset_path
@@ -352,10 +353,7 @@ class DockWindow(QWidget):
         p.setFont(font(10.2, QFont.Weight.Medium))
         p.setPen(QColor('#a07e92'))
         p.drawText(QPointF(93, 73), 'малышата · Artisha Studio')
-        self._paint_wallet(p, font(10.2, QFont.Weight.DemiBold),
-                           fill=QColor('#fff7e6'),
-                           shadow=QColor(120, 77, 39, 26), text=QColor('#7c5730'),
-                           coin_edge=QColor('#c48b2e'))
+        self._paint_wallet(p)
         self._paint_divider(p, QColor(231, 197, 209), 210)
         draw_heart(p, QPointF(947, 94), 10.0, QColor(255, 176, 196, 170), rotation=-8)
 
@@ -382,44 +380,82 @@ class DockWindow(QWidget):
         p.setFont(font(10.2, QFont.Weight.Medium))
         p.setPen(QColor('#9eadd0'))
         p.drawText(QPointF(93, 73), 'малышата · Artisha Studio')
-        self._paint_wallet(p, font(10.2, QFont.Weight.DemiBold),
-                           fill=QColor(10, 16, 32, 188),
-                           shadow=QColor(0, 0, 0, 60), text=QColor('#ffe8b5'),
-                           coin_edge=QColor(196, 139, 46, 220))
+        self._paint_wallet(p)
         self._paint_divider(p, QColor(130, 160, 235), 130)
         draw_heart(p, QPointF(947, 94), 10.0, QColor(132, 170, 255, 165), rotation=-8)
 
-    def _paint_wallet(self, p: QPainter, wf: QFont, *, fill: QColor,
-                      shadow: QColor, text: QColor, coin_edge: QColor) -> None:
-        coins = f'{self.wallet} {_coins_word(self.wallet)}'
-        max_pill_w = 128.0  # от x=92 до разделителя на x=224
-        size = int(wf.pixelSize()) if wf.pixelSize() > 0 else 11
-        fitted = wf
-        while size > 8 and 25.0 + QFontMetricsF(fitted).horizontalAdvance(coins) + 8.0 > max_pill_w:
-            size -= 1
-            fitted = font(size, wf.weight())
-        wm = QFontMetricsF(fitted)
-        pill = QRectF(92.0, 80.0, min(max_pill_w, 25.0 + wm.horizontalAdvance(coins) + 8.0), 18.0)
+    def _paint_wallet(self, p: QPainter) -> None:
+        """Красивая капсула малышариков: сияющая монетка, крупное число и мягкая подпись."""
+        dark = self._theme == 'experimental'
+        number = str(self.wallet)
+        unit = _coins_word(self.wallet)
+        max_w = 128.0  # от x=92 до разделителя на x=224
+        num_size, unit_size = 12, 9
+        while True:
+            nf = font(num_size, QFont.Weight.Bold)
+            uf = font(unit_size, QFont.Weight.Medium)
+            nfm, ufm = QFontMetricsF(nf), QFontMetricsF(uf)
+            gap = 3.0
+            text_w = nfm.horizontalAdvance(number) + gap + ufm.horizontalAdvance(unit)
+            if 23.0 + text_w + 10.0 <= max_w or num_size <= 8:
+                break
+            num_size -= 1
+            unit_size = max(7, unit_size - 1)
+        number_text = number
+        available = max_w - 33.0
+        if text_w > available:
+            number_text = nfm.elidedText(number, Qt.TextElideMode.ElideRight,
+                                         max(12.0, available - ufm.horizontalAdvance(unit) - gap))
+        pill_w = int(round(min(max_w, 23.0 + nfm.horizontalAdvance(number_text) + gap +
+                              ufm.horizontalAdvance(unit) + 10.0)))
+        pill = QRectF(92.0, 79.0, float(pill_w), 19.0)
+        # мягкая тень
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(shadow)
-        p.drawRoundedRect(pill.translated(0.0, 1.4), 9.0, 9.0)
-        p.setBrush(fill)
-        p.setPen(Qt.PenStyle.NoPen)  # капсула кошелька без обводки
-        p.drawRoundedRect(pill, 9.0, 9.0)
-        coin_c = QPointF(pill.left() + 11.0, pill.center().y())
-        p.setPen(_pen(coin_edge, 1.2))
-        p.setBrush(QColor('#ffd46e'))
-        p.drawEllipse(coin_c, 6.1, 6.1)
+        p.setBrush(QColor(0, 0, 0, 66) if dark else QColor(120, 77, 39, 30))
+        p.drawRoundedRect(pill.translated(0.0, 1.5), 9.5, 9.5)
+        # стеклянно-золотая заливка без рамки
+        grad = QLinearGradient(0, pill.top(), 0, pill.bottom())
+        if dark:
+            grad.setColorAt(0.0, QColor(82, 64, 102, 210))
+            grad.setColorAt(0.5, QColor(50, 45, 84, 212))
+            grad.setColorAt(1.0, QColor(28, 27, 58, 220))
+        else:
+            grad.setColorAt(0.0, QColor(255, 253, 244, 250))
+            grad.setColorAt(0.5, QColor(255, 246, 224, 250))
+            grad.setColorAt(1.0, QColor(255, 224, 188, 250))
+        p.setBrush(grad)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor('#fff3bd'))
-        p.drawEllipse(QPointF(coin_c.x() - 1.7, coin_c.y() - 1.9), 2.4, 2.4)
-        p.setFont(fitted)
-        p.setPen(text)
-        text_rect = pill.adjusted(20.0, 0.2, -5.0, 0.0)
-        shown = coins
-        if wm.horizontalAdvance(coins) > text_rect.width():
-            shown = wm.elidedText(coins, Qt.TextElideMode.ElideRight, text_rect.width())
-        p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, shown)
+        p.drawRoundedRect(pill, 9.5, 9.5)
+        # блик по верхнему краю капсулы
+        p.setBrush(QColor(255, 255, 255, 26 if dark else 90))
+        p.drawRoundedRect(QRectF(pill.left() + 6.0, pill.top() + 2.0, pill.width() - 12.0, 2.6), 1.3, 1.3)
+        # сияющая монетка
+        coin_c = QPointF(pill.left() + 11.0, pill.center().y() + 0.1)
+        glow = QRadialGradient(coin_c.x(), coin_c.y(), 10.5)
+        glow.setColorAt(0.0, QColor(255, 222, 138, 125))
+        glow.setColorAt(1.0, QColor(255, 222, 138, 0))
+        p.setBrush(glow)
+        p.drawEllipse(coin_c, 10.5, 10.5)
+        coin = QRadialGradient(coin_c.x() - 2.0, coin_c.y() - 2.1, 8.2)
+        coin.setColorAt(0.0, QColor('#fff6c9'))
+        coin.setColorAt(0.45, QColor('#ffd969'))
+        coin.setColorAt(0.82, QColor('#eeb13c'))
+        coin.setColorAt(1.0, QColor('#c98a25'))
+        p.setBrush(coin)
+        p.drawEllipse(coin_c, 6.4, 6.4)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(255, 247, 206, 145), 0.9))
+        p.drawEllipse(coin_c, 4.7, 4.7)
+        draw_sparkle(p, QPointF(coin_c.x() + 0.2, coin_c.y() + 0.3), 4.0, '#fffbe2', rotation=18)
+        # число и подпись разными кеглями — сумма читается легче
+        text_x = pill.left() + 21.0
+        baseline = pill.center().y() + nfm.capHeight() / 2.0 - 0.3
+        p.setFont(nf)
+        p.setPen(QColor('#ffe9b2') if dark else QColor('#8a571f'))
+        p.drawText(QPointF(text_x, baseline), number_text)
+        p.setFont(uf)
+        p.setPen(QColor('#cdb78c') if dark else QColor('#a37a48'))
+        p.drawText(QPointF(text_x + nfm.horizontalAdvance(number_text) + gap, baseline), unit)
 
     def _paint_divider(self, p: QPainter, color: QColor, alpha: int) -> None:
         line_grad = QLinearGradient(224, 28, 224, 90)

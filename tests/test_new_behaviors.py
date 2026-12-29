@@ -164,8 +164,12 @@ def test_sprite_state_selection_uses_atlas_cycles_not_vector_eyes():
 
 def test_settings_graphics_options_roundtrip():
     dlg = SettingsDialog({'cat_count': 3, 'autostart': False, 'pixel_filter': True,
-                          'power_saving': True}, ['Буся'])
+                          'power_saving': True, 'night_schedule': False}, ['Буся'])
     assert dlg.chk_pixel.isChecked() and dlg.chk_power.isChecked()
+    assert dlg.chk_night.isChecked() is False
+    assert dlg.result_values()['night_schedule'] is False
+    dlg.chk_night.setChecked(True)
+    assert dlg.result_values()['night_schedule'] is True
     vals = dlg.result_values()
     assert vals['pixel_filter'] is True and vals['power_saving'] is True
     dlg.chk_pixel.setChecked(False)
@@ -177,6 +181,7 @@ def test_settings_graphics_options_roundtrip():
     assert not dlg2.chk_pixel.isChecked() and not dlg2.chk_power.isChecked()
     assert dlg2.result_values()['pixel_filter'] is False
     assert dlg2.result_values()['power_saving'] is False
+    assert dlg2.chk_night.isChecked() is True, 'ночной сон по расписанию включён по умолчанию'
     dlg2.close()
 
 

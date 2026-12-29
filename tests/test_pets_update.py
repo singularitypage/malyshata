@@ -239,6 +239,48 @@ def test_power_saving_caps_overlay_at_30_fps():
     assert ov._timer.interval() >= 33
 
 
+def test_clicking_the_photo_gives_a_big_heart_shower():
+    from malyshata.card_art import card_contains
+    w = make_world(cat_count=2)
+    for cat in w.cats:
+        cat.mode = 'sit'; cat.next_think = 999.0; cat.sleep_on_icon = False
+    assert w.request_card(manual=True)
+    for _ in range(60 * 35):
+        run(w, 1 / 60)
+        if w.card is not None and w.card.phase == 'settled':
+            break
+    assert w.card is not None and w.card.phase == 'settled'
+    ov = make_overlay(w)
+    center = QPointF(w.card.x + w.card.w / 2.0, w.card.y + w.card.h / 2.0)
+    assert card_contains(w.card, center)
+    before = sum(1 for p in w.particles if p.kind == 'heart')
+    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(round(center.x())), int(round(center.y()))))
+    after = sum(1 for p in w.particles if p.kind == 'heart')
+    assert after - before >= 9, 'по клику на фото — целое облачко сердечек'
+
+
+def test_belly_dirty_region_includes_wide_ears_beyond_old_bounds():
+    w = make_world(cat_count=1)
+    cat = w.cats[0]
+    cat.mode = 'belly'; cat.x = w.W / 2.0; cat.y = w.H / 2.0; cat.hop_offset = 0.0; cat.state_t = 0.7
+    ov = make_overlay(w)
+    region = ov._dirty_region()
+    # При старом прямоугольнике ±124 правые ушки лежачего котика (до +152 px) обрезались.
+    assert region.contains(QRectF(cat.x + 120.0, cat.y - 110.0, 36.0, 125.0).toAlignedRect())
+
+
+def test_belly_and_sleep_cats_are_kept_inside_screen_edges():
+    w = make_world(cat_count=1)
+    cat = w.cats[0]
+    cat.mode = 'sit'; cat.x = w.W - w.margin_x; cat.y = w.H / 2.0; cat.next_think = 999.0
+    w._enter_belly(cat)
+    assert cat.x + 155.0 <= w.W + 1.0, 'лежачий котик не должен упираться ушками в край экрана'
+    cat.mode = 'sleep'; cat.x = w.W - w.margin_x; cat.y = w.H / 2.0; cat.sleep_until = w.t + 10.0
+    run(w, 0.1)
+    assert cat.x + 76.0 <= w.W + 1.0, 'сонный котик тоже остаётся целиком в кадре'
+
+
 def test_overlay_click_on_stolen_icon_asks_cat_to_return_it():
     w = make_world(cat_count=1)
     cat = w.cats[0]

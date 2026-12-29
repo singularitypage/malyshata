@@ -244,14 +244,22 @@ def _paint_caption(p: QPainter, quote: str) -> None:
     sf = handwritten(15.5)
     sfm = QFontMetricsF(sf)
     sw = sfm.horizontalAdvance(sign)
-    total = sw + 26.0
+    # Сердечки рисуются только по сторонам подписи и с заметным зазором: раньше правое
+    # сердечко стояло ровно на последних буквах и «слипалось» с текстом.
+    left_size, right_size = 10.5, 8.0
+    left_gap, right_gap = 12.0, 10.5
+    left_half, right_half = left_size * 0.775, right_size * 0.775
+    total = left_half * 2.0 + left_gap + sw + right_gap + right_half * 2.0
     sx = (CARD_DESIGN_W - total) / 2.0
     sy = 526.0
-    draw_heart(p, QPointF(sx + 7.0, sy - 4.0), 11.5, '#ff9ab4')
+    left_cx = sx + left_half
+    text_x = left_cx + left_half + left_gap
+    right_cx = text_x + sw + right_gap + right_half
     p.setFont(sf)
     p.setPen(QColor('#8f6a81'))
-    p.drawText(QPointF(sx + 20.0, sy), sign)
-    draw_heart(p, QPointF(sx + total - 6.0, sy - 4.0), 8.5, '#ffbfd0')
+    p.drawText(QPointF(text_x, sy), sign)
+    draw_heart(p, QPointF(left_cx, sy - 4.0), left_size, '#ff9ab4', rotation=-10)
+    draw_heart(p, QPointF(right_cx, sy - 3.5), right_size, '#ffbfd0', rotation=9)
 
 
 def _paint_close(p: QPainter, hover: bool, t: float) -> None:

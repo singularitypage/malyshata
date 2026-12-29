@@ -15,6 +15,7 @@ def test_settings_roundtrip_and_validation(tmp_path, monkeypatch):
     assert s['sounds_on'] is True and s['icon_stealing'] is True
     assert s['pixel_filter'] is False and s['power_saving'] is False
     assert s['ui_theme'] == 'experimental'
+    assert s['night_schedule'] is True
     assert 'photo' not in s
     s['cat_count'] = 99
     s['icon_curiosity'] = -10
@@ -76,8 +77,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_19_1_everywhere():
-    assert __version__ == config.APP_VERSION == '1.19.1'
+def test_version_is_1_20_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.20.0'
 
 
 def test_resources_are_found():

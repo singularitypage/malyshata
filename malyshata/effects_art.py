@@ -48,8 +48,12 @@ def particle_bounds(part) -> QRectF:
     half = max(24.0, part.size * 1.7 + 5.0)
     return QRectF(part.x - half, part.y - half, half * 2.0, half * 2.0)
 
-def paint_particles(p: QPainter, world) -> None:
+def paint_particles(p: QPainter, world, *, only_speech: bool = False) -> None:
     for part in world.particles:
+        # В режиме экономии декоративные искры не рисуются, но реплики котиков
+        # остаются видимыми — иначе кажется, что они перестали говорить.
+        if only_speech and part.kind not in ('text', 'bubble'):
+            continue
         ratio = _alpha_ratio(part)
         if ratio <= 0.01:
             continue

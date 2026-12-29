@@ -27,7 +27,7 @@ from .settings_dialog import SettingsDialog
 from .theme import font
 from .updater import (ReleaseCheckThread, UpdateDialog, installed_app_dir, is_newer, launch_installer,
                       update_install_supported)
-from .world import TV_BED_COST, World
+from .world import TV_BED_COST, World, moscow_hour
 
 
 def _install_excepthook() -> None:
@@ -78,6 +78,8 @@ class MalyshataApp:
             wallet=int(self.settings.get('wallet', 0)),
             unlimited_cats=bool(self.settings.get('dev_unlimited_cats', False)),
             power_saving=bool(self.settings.get('power_saving', False)),
+            night_schedule=bool(self.settings.get('night_schedule', True)),
+            hour_provider=moscow_hour,
         )
         pixel_filter = bool(self.settings.get('pixel_filter', False))
         pixel_art.set_pixel_filter(pixel_filter)
@@ -696,6 +698,8 @@ class MalyshataApp:
         pixel_art.set_pixel_filter(pixel_filter)
         tv_art.set_pixel_filter(pixel_filter)
         self.world.power_saving = power_saving
+        self.world.night_schedule = bool(vals.get('night_schedule', self.settings.get('night_schedule', True)))
+        self.settings['night_schedule'] = self.world.night_schedule
         ui_theme = vals.get('ui_theme', self.settings.get('ui_theme', 'experimental'))
         self.settings['ui_theme'] = 'classic' if ui_theme == 'classic' else 'experimental'
         self.dock.set_theme(self.settings['ui_theme'])

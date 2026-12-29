@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFrame, QGridLa
 
 from . import __version__
 from .cat_style import STYLES
+from .changelog_dialog import ChangelogDialog
 from .config import asset_path
 from .theme import font
 from .ui_theme import DEFAULT_UI_THEME, THEME_BUTTON_LABELS, normalize_ui_theme
@@ -354,6 +355,10 @@ class SettingsDialog(QDialog):
         self.chk_autostart.setChecked(bool(self._settings.get('autostart', False)))
         self.chk_autostart.setToolTip('Добавляет приложение в автозагрузку текущего пользователя')
         chv.addWidget(self.chk_autostart)
+        self.chk_night = LozengeCheckBox('Ночной сон с 01:00 до 09:00 (МСК)', character)
+        self.chk_night.setChecked(bool(self._settings.get('night_schedule', True)))
+        self.chk_night.setToolTip('С часу ночи до девяти утра котики в основном спят. Выключено — расписание сна не действует')
+        chv.addWidget(self.chk_night)
         right.addWidget(character)
 
         # ---- значки рабочего стола
@@ -439,9 +444,15 @@ class SettingsDialog(QDialog):
         # ---- нижняя строка
         bottom = QHBoxLayout()
         bottom.setSpacing(10)
-        sign = QLabel('сделано с любовью · Artisha Studio', self)
+        sign = QLabel('с любовью для Сашки и Тани · Artisha Studio', self)
         sign.setObjectName('TinyLabel')
         bottom.addWidget(sign)
+        self.btn_changelog = QPushButton('История обновлений', self)
+        self.btn_changelog.setObjectName('SoftButton')
+        self.btn_changelog.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_changelog.setToolTip('Показать все версии Малышат — от первой до последней')
+        self.btn_changelog.clicked.connect(self._open_changelog)
+        bottom.addWidget(self.btn_changelog)
         bottom.addStretch(1)
         cancel = QPushButton('Отмена', self)
         cancel.setObjectName('GhostButton')
@@ -457,6 +468,12 @@ class SettingsDialog(QDialog):
         root.addLayout(bottom)
         for box in self.findChildren(LozengeCheckBox):
             box.set_theme(self._theme)
+
+    def _open_changelog(self) -> None:
+        dlg = ChangelogDialog(self, self._theme)
+        self._changelog_dialog = dlg
+        dlg.exec()
+        dlg.deleteLater()
 
     def _apply_dev_code(self) -> None:
         code = self.dev_code_edit.text().strip()
@@ -528,6 +545,7 @@ class SettingsDialog(QDialog):
             'power_saving': self.chk_power.isChecked(),
             'ui_theme': next((theme for theme, button in self.theme_buttons.items() if button.isChecked()),
                              self._theme),
+            'night_schedule': self.chk_night.isChecked(),
         }
 
 

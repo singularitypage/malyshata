@@ -205,7 +205,9 @@ class Overlay(QWidget):
             elif cat.mode == 'watch_tv':
                 add(QRectF(cat.x - 150, cat.y - 190, 300, 220))
             else:
-                add(QRectF(cat.x - 124, cat.y - 192 + min(0.0, hop), 248, 244))
+                # Лежачий котик вытянут вправо почти на 155 px (ушки-лапки): старый прямоугольник
+                # ±124 обрезал ему уши при частичной перерисовке. Берём запас по полному спрайту.
+                add(QRectF(cat.x - 170, cat.y - 220 + min(0.0, hop), 340, 270))
             if cat.carrying_icon is not None and 0 <= cat.carrying_icon < len(w.icon_anchors):
                 # Верёвка тянется от лап котика к ярлыку — перерисовываем всю связку.
                 ix, iy = w.icon_anchors[cat.carrying_icon]
@@ -662,8 +664,9 @@ class Overlay(QWidget):
             event.accept()
             return
         if card is not None and card_contains(card, pos):
-            # клик по самой открытке — просто облачко сердечек
-            self.world._burst_hearts(pos.x(), pos.y(), 3)
+            # клик по самой открытке — щедрое облачко сердечек
+            self.world._burst_hearts(pos.x(), pos.y(), 10)
+            self.world._burst_hearts(card.x + card.w * 0.5, card.y + 56.0, 4)
             event.accept()
             return
 
@@ -797,9 +800,8 @@ class Overlay(QWidget):
                     int(getattr(w.card, 'quote_idx', 0))) % len(self.photo_covers)]
             paint_card(p, w.card, cover, t)
 
-        # 5. Искры, сердечки и облачка (в режиме экономии эффекты отключены)
-        if not getattr(w, 'power_saving', False):
-            paint_particles(p, w)
+        # 5. Искры, сердечки и облачка. В режиме экономии остаются только реплики котиков.
+        paint_particles(p, w, only_speech=bool(getattr(w, 'power_saving', False)))
 
         # 6. Подсказка-тост
         paint_toast(p, w)
