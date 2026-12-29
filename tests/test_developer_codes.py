@@ -27,7 +27,7 @@ def test_developer_unlock_persists_cat_count_above_normal_limit(tmp_path, monkey
     assert s['dev_unlimited_cats'] is False
     s['cat_count'] = 99
     config.save_settings(s)
-    assert config.load_settings()['cat_count'] == 7, 'без кода разработчика действует обычный лимит'
+    assert config.load_settings()['cat_count'] == 10, 'без кода разработчика действует обычный лимит'
     s = config.load_settings()
     s['dev_unlimited_cats'] = True
     s['cat_count'] = 16
@@ -46,10 +46,12 @@ def test_world_allows_more_than_normal_cats_only_in_developer_mode():
     assert w.total_cat_count() == 16
     assert len({c.id for c in w.cats}) == 16
     assert {c.style.key for c in w.cats} == {s.key for s in STYLES}, 'семь окрасов повторяются по кругу'
-    w.set_cat_count(8)  # обычный вызов ограничен числом окрасов
-    assert w.total_cat_count() == 7
+    w.set_cat_count(8)  # обычный вызов ограничен десятком котиков
+    assert w.total_cat_count() == 8
     assert len(make_world(cat_count=9, unlimited_cats=True).cats) == 9
-    assert len(make_world(cat_count=9).cats) == 7
+    assert len(make_world(cat_count=9).cats) == 9
+    assert len(make_world(cat_count=10).cats) == 10
+    assert len(make_world(cat_count=20).cats) == 10
 
 
 def test_developer_track_asset_is_bundled():

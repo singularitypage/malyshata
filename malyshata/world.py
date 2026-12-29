@@ -9,7 +9,7 @@ from typing import Callable, Iterable, Optional
 
 from PySide6.QtCore import QPointF, QRectF
 
-from .cat_style import CatStyle, STYLES, style_for_key, style_for_slot
+from .cat_style import CatStyle, MAX_CATS, STYLES, style_for_key, style_for_slot
 from .pixel_art import (EAT_FINISH_SECONDS, EAT_MOUTH_DX, EAT_MOUTH_DY, PULL_FRAME_SECONDS,
                         PULL_STEP, WALK_SPEED as KITTEN_WALK_SPEED, pull_frame_index)
 
@@ -313,7 +313,7 @@ class World:
         self.toast_text = ""
         self.toast_started = -99.0
         self.toast_until = -99.0
-        cat_limit = DEV_CATS_HARD_LIMIT if unlimited_cats else len(STYLES)
+        cat_limit = DEV_CATS_HARD_LIMIT if unlimited_cats else MAX_CATS
         self.initial_population = int(_clamp(int(cat_count), 1, cat_limit))
         self._setup_cats(self.initial_population)
         self.next_curiosity_at = 8.0
@@ -445,7 +445,7 @@ class World:
 
     def set_cat_count(self, count: int, *, allow_more: bool = False) -> None:
         """Изменить поголовье. allow_more=True снимает обычный лимит (по числу окрасов)."""
-        limit = DEV_CATS_HARD_LIMIT if allow_more else len(STYLES)
+        limit = DEV_CATS_HARD_LIMIT if allow_more else MAX_CATS
         count = int(_clamp(count, 1, limit))
         while self.total_cat_count() < count:
             style = self._next_unused_style()
@@ -692,7 +692,9 @@ class World:
             base = self.rng.uniform(90.0, 210.0) if cat.sleep_on_icon else self.rng.uniform(75.0, 170.0)
             base *= 0.85 + 0.35 * lazy
         else:
-            base = self.rng.uniform(32.0, 55.0) if cat.sleep_on_icon else self.rng.uniform(20.0, 38.0)
+            # Днём котики в основном гуляют и наблюдают: сон короткий, чтобы
+            # один «тихий час» не съедал большую часть светлого времени.
+            base = self.rng.uniform(20.0, 36.0) if cat.sleep_on_icon else self.rng.uniform(12.0, 26.0)
             base *= 0.85 + 0.30 * lazy
         cat.sleep_until = self.t + base
         cat.next_think = 0.0
@@ -1381,7 +1383,7 @@ class World:
                     'belly': 0.08 + 0.20 * playful}
         return {'walk': 2.2 + 1.7 * energy,
                 'observe': 1.8 + 1.1 * curiosity + 0.5 * social,
-                'sleep': 0.25 + 0.35 * lazy, 'groom': 0.5 + 0.15 * lazy,
+                'sleep': 0.14 + 0.24 * lazy, 'groom': 0.5 + 0.15 * lazy,
                 'belly': 0.35 + 0.55 * playful}
 
     def _pick_stroll_target(self, cat: Cat) -> tuple[float, float]:
@@ -1453,8 +1455,9 @@ class World:
             return
         night = self._is_sleep_time()
         n_sleeping = sum(1 for c in self.cats if c.mode == 'sleep' or (c.mode == 'walk' and c.pending == 'sleep'))
-        # Ночью спать могут все; днём хотя бы один котик остаётся настороже.
-        can_sleep = night or n_sleeping < max(1, len(self.cats) - 1)
+        # Ночью спать могут все; днём — не больше трети компании одновременно,
+        # чтобы большинство котиков гуляли, сидели и наблюдали.
+        can_sleep = night or n_sleeping < max(1, len(self.cats) // 3)
         weights = self._idle_weights(cat)
         if not can_sleep:
             weights['sleep'] = 0.0
@@ -2613,20 +2616,12 @@ class World:
 
     # ------------------------------------------------------------------ separate / bowls
     def _separate_cats(self) -> None:
-        blocked = {'sleep', 'eat', 'drink', 'wake', 'pull_card', 'fetch_card',
-                   'curious', 'sniff_icon', 'drag_icon', 'dragging', 'landing',
-                   'leave', 'to_tv', 'watch_tv'}
-        for i, a in enumerate(self.cats):
-            for b in self.cats[i + 1:]:
-                if a.mode in blocked or b.mode in blocked:
-                    continue
-                dx, dy = b.x - a.x, (b.y - a.y) * 1.7
-                d = math.hypot(dx, dy)
-                min_d = 64.0 * (a.scale + b.scale) * 0.5
-                if 0.01 < d < min_d:
-                    push = (min_d - d) * 0.28 / d
-                    a.x -= dx * push; a.y -= dy * push * 0.55
-                    b.x += dx * push; b.y += dy * push * 0.55
+        """Только мягкие границы экрана.
+
+        Котики не толкаются и не сталкиваются: они спокойно проходят друг
+        сквозь друга. Убирать физику столкновений важно ещё и потому, что
+        спящий или сидящий котик больше не мешает проходу остальных.
+        """
         for c in self.cats:
             if c.mode in ('dragging', 'leave', 'watch_tv', 'away'):
                 continue

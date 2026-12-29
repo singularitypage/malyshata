@@ -22,7 +22,7 @@ def test_settings_roundtrip_and_validation(tmp_path, monkeypatch):
     s['icon_mischief'] = 500
     config.save_settings(s)
     s2 = config.load_settings()
-    assert s2['cat_count'] == 7
+    assert s2['cat_count'] == 10
     assert s2['icon_curiosity'] == 0 and s2['icon_mischief'] == 100
     assert s2['first_run'] is True
 
@@ -80,8 +80,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_22_0_everywhere():
-    assert __version__ == config.APP_VERSION == '1.22.0'
+def test_version_is_1_23_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.23.0'
 
 
 def test_resources_are_found():

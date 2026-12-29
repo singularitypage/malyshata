@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLay
                                QLineEdit, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
 from . import __version__
-from .cat_style import STYLES
+from .cat_style import ALL_STYLES, MAX_CATS
 from .changelog_dialog import ChangelogDialog
 from .config import asset_path
 from .theme import font
@@ -275,10 +275,10 @@ class SettingsDialog(QDialog):
         cv.setContentsMargins(20, 14, 20, 14)
         cv.setSpacing(6)
         cv.addWidget(self._label('Кошачья компания', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
-        names = ' · '.join(style.name for style in STYLES)
-        cv.addWidget(self._label('Семь характеров: ' + names, object_name='MutedLabel', size=12.2))
+        names = ' · '.join(style.name for style in ALL_STYLES)
+        cv.addWidget(self._label('Семь окрасов, десять имён: ' + names, object_name='MutedLabel', size=12.2))
         count = max(1, int(self._settings.get('cat_count', 3)))
-        normal_limit = len(STYLES)
+        normal_limit = MAX_CATS
         if bool(self._settings.get('dev_unlimited_cats', False)):
             count_max = max(normal_limit, count)
         else:
@@ -436,7 +436,7 @@ class SettingsDialog(QDialog):
         self.btn_dev_cats.setObjectName('SoftButton')
         self.btn_dev_cats.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dev_cats.setToolTip('Добавляет 10 котиков. Нажми ещё раз, чтобы подселить ещё. '
-                                     f'Прежний лимит в {len(STYLES)} котиков больше не действует.')
+                                     f'Обычный лимит в {MAX_CATS} котиков больше не действует.')
         self.btn_dev_cats.clicked.connect(self._spawn_dev_cats)
         self.btn_dev_cats.setVisible(bool(self._settings.get('dev_unlimited_cats', False)))
         dv.addWidget(self.btn_dev_cats, 0, Qt.AlignmentFlag.AlignLeft)

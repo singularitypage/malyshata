@@ -186,6 +186,20 @@ def test_tofu_is_now_barsik_but_style_key_is_stable():
     assert [s.name for s in STYLES] == ['Буся', 'Барсик', 'Муся', 'Мурка', 'Рыжик', 'Пушок', 'Черныш']
 
 
+def test_company_allows_ten_distinct_named_cats():
+    from malyshata.cat_style import ALL_STYLES, MAX_CATS, STYLES, style_for_slot
+    assert MAX_CATS == 10 and len(STYLES) == 7 and len(ALL_STYLES) == 10
+    w = make_world(cat_count=10)
+    assert len(w.cats) == 10
+    assert len({c.style.name for c in w.cats}) == 10
+    assert [c.style.name for c in w.cats] == ['Буся', 'Барсик', 'Муся', 'Мурка', 'Рыжик', 'Пушок', 'Черныш',
+                                              'Снежок', 'Мурзик', 'Васька']
+    # Новые имена носят уже нарисованные окрасы — новых спрайтов не нужно.
+    assert style_for_slot(7).key == style_for_slot(2).key
+    assert style_for_slot(8).key == style_for_slot(3).key
+    assert style_for_slot(9).key == style_for_slot(4).key
+
+
 def test_bowl_can_be_found_by_hit_test_and_long_run_is_stable():
     w = make_world(cat_count=3)
     b = w.place_bowl('food', 640, 620)

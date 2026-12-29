@@ -363,6 +363,19 @@ def paint_ui_icon(p: QPainter, name: str, cx: float, cy: float, size: float, *,
         p.drawEllipse(QRectF(-10.0, -5.0, 20.0, 13.0))
         draw_heart(p, QPointF(0.0, 1.2), 8.0, ac, INK, 1.4)
         draw_sparkle(p, QPointF(11.0, -11.0), 4.8, '#ffe28c', 12)
+    elif name == 'clear':
+        # Уютная корзинка: «Убрать все предметы с рабочего стола».
+        p.setBrush(QColor('#fff7ec'))
+        p.setPen(_pen(INK, 2.2))
+        p.drawRoundedRect(QRectF(-9.0, -2.5, 18.0, 17.0), 4.0, 4.0)
+        p.setBrush(QColor(ac))
+        p.setPen(_pen(INK, 2.0))
+        p.drawRoundedRect(QRectF(-11.5, -8.0, 23.0, 4.6), 2.2, 2.2)
+        p.drawLine(QPointF(0.0, -8.2), QPointF(0.0, -11.5))
+        p.setPen(_pen(QColor('#9c6a78'), 1.8))
+        p.drawLine(QPointF(-4.2, 2.2), QPointF(-3.2, 10.0))
+        p.drawLine(QPointF(4.2, 2.2), QPointF(3.2, 10.0))
+        draw_sparkle(p, QPointF(12.5, -12.0), 4.2, '#ffd67e', 12)
     elif name == 'restore':
         # Круговорот-стрелка и маленький значок: «Вернуть значки на место».
         p.setBrush(QColor('#fff7e8'))

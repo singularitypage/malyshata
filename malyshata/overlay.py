@@ -19,6 +19,7 @@ from .effects_art import particle_bounds, paint_particles, paint_toast
 from .fishing_art import paint_fishing
 from .moments import moment_index_for_quote
 from .theme import INK, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
+from .tv_art import tv_frame_name
 from .ui_icons import paint_ui_icon
 from .world import TV_BED_COST
 
@@ -93,6 +94,9 @@ class Overlay(QWidget):
         self.sprites = PIXEL_ART
         self._frame_ms: float = 16.7
         self._prev_dirty = QRegion()
+        # Сигнатуры и прямоугольники объектов с прошлого кадра — умная перерисовка.
+        self._dirty_signatures: dict[tuple[str, int], tuple] = {}
+        self._dirty_rects: dict[tuple[str, int], QRectF] = {}
         self._interval_ms: int = 33
         self._applied_interval: int = 15
         # Нажатие-кандидат (клик или удержание) и активное перетаскивание.
@@ -101,6 +105,8 @@ class Overlay(QWidget):
         self._drag_id: int | None = None
         self._hover_plus_bowl_id: int | None = None
         self._hover_tv_id: int | None = None
+        self._hover_bed_id: int | None = None
+        self._hover_thief = False
 
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -109,13 +115,19 @@ class Overlay(QWidget):
         self.setCursor(Qt.CursorShape.ArrowCursor)
 
     # ------------------------------------------------------------------ показ/скрытие и таймер
+    def _reset_dirty_tracking(self) -> None:
+        """Забыть сигнатуры и старые прямоугольники: следующая отрисовка будет полной."""
+        self._prev_dirty = QRegion()
+        self._dirty_signatures.clear()
+        self._dirty_rects.clear()
+
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._hwnd = int(self.winId())
         self._click_through = None
         self._set_click_through(self._should_pass_through())
         self._last_frame = None
-        self._prev_dirty = QRegion()
+        self._reset_dirty_tracking()
         if not self._timer.isActive():
             self._timer.start()
         self.update()
@@ -191,27 +203,72 @@ class Overlay(QWidget):
             self._timer.setInterval(ms)
 
     def _dirty_region(self) -> QRegion:
-        """Возвращает область, где в этом кадре что-то нарисовано (для частичной перерисовки)."""
+        """Область перерисовки: только объекты, у которых изменилась картинка.
+
+        Раньше каждый кадр перерисовывались все котики, миски и лежанки — при
+        семи-десяти котиках это сотни тысяч пикселей даже в полной тишине.
+        Теперь для каждого объекта хранится компактная сигнатура видимого
+        состояния: позиция, кадр анимации, поворот, подсветка наведения. Если
+        сигнатура не изменилась, объект не перерисовывается. Исчезнувшие
+        объекты возвращаются в область по своему прошлому прямоугольнику.
+        """
         w = self.world
+        t = w.t
         rects: list[QRect] = []
+        current_rects: dict[tuple[str, int], QRectF] = {}
 
         def add(rect: QRectF) -> None:
             r = rect.toAlignedRect().intersected(self.rect())
             if not r.isEmpty():
                 rects.append(r)
 
+        def union_boxes(boxes: list[QRectF]) -> QRectF:
+            result = QRectF()
+            for box in boxes:
+                result = result.united(box)
+            return result
+
+        def changed(key: tuple[str, int], signature: tuple, boxes: list[QRectF]) -> None:
+            current_rects[key] = union_boxes(boxes)
+            if self._dirty_signatures.get(key) != signature:
+                self._dirty_signatures[key] = signature
+                for box in boxes:
+                    add(box)
+
         for cat in w.cats:
+            key = ('cat', cat.id)
+            if cat.mode == 'watch_tv':
+                # Зрителя и его сцену рисует ТВ-кровать; её сигнатура ниже
+                # сама попросит перерисовать нужный прямоугольник.
+                self._dirty_signatures.pop(key, None)
+                continue
             s = cat.scale
             hop = cat.hop_offset
+            boxes = []
+            hover = self._hover_cat_id == cat.id
             if cat.mode == 'dragging':
-                # Подвешенный котик может сильно отклониться и вылезти за обычные границы.
-                add(QRectF(cat.x - 210, cat.y - 360, 420, 390))
-            elif cat.mode == 'watch_tv':
-                add(QRectF(cat.x - 150, cat.y - 190, 300, 220))
+                boxes.append(QRectF(cat.x - 210, cat.y - 360, 420, 390))
+                sig = ('drag', round(cat.drag_anchor_x, 2), round(cat.drag_anchor_y, 2),
+                       round(cat.drag_angle, 4), round(cat.drag_phase, 4), cat.facing,
+                       round(cat.scale, 3), hover)
             else:
-                # Лежачий котик вытянут вправо почти на 155 px (ушки-лапки): старый прямоугольник
-                # ±124 обрезал ему уши при частичной перерисовке. Берём запас по полному спрайту.
-                add(QRectF(cat.x - 170, cat.y - 220 + min(0.0, hop), 340, 270))
+                if cat.mode == 'belly':
+                    # Широкий лежачий спрайт: ушки уходят почти на 155 px в сторону головы.
+                    boxes.append(QRectF(cat.x - 170, cat.y - 220 + min(0.0, hop), 340, 270))
+                elif cat.mode == 'sleep':
+                    # Сонный спрайт компактнее; запас нужен под буквы Zzz и тень.
+                    boxes.append(QRectF(cat.x - 100, cat.y - 195 + min(0.0, hop), 200, 235))
+                else:
+                    # Обычные позы укладываются в 250×240; раньше любой котик тянул за
+                    # собой прямоугольник 340×270 и перерисовывал лишние 40% площади.
+                    boxes.append(QRectF(cat.x - 125, cat.y - 195 + min(0.0, hop), 250, 240))
+                # Во сне плавно плывут буквы Zzz; перерисовываем их 8 раз в секунду,
+                # а не 30, покачивание спинки всё равно идёт по кадрам спрайта.
+                zzz_bucket = int(t * 8) if cat.mode == 'sleep' else 0
+                sig = (cat.mode, round(cat.x, 2), round(cat.y, 2), round(cat.hop_offset, 2),
+                       cat.facing, round(cat.scale, 3), self.sprites.frame_name(cat, t),
+                       zzz_bucket, hover,
+                       cat.carrying_icon if cat.mode in ('drag_icon', 'return_icon') else None)
             if cat.carrying_icon is not None and 0 <= cat.carrying_icon < len(w.icon_anchors):
                 # Верёвка тянется от лап котика к ярлыку — перерисовываем всю связку.
                 ix, iy = w.icon_anchors[cat.carrying_icon]
@@ -219,13 +276,40 @@ class Overlay(QWidget):
                 x1 = max(cat.x, ix) + 100.0
                 y0 = min(cat.y - 190.0, iy - 54.0)
                 y1 = max(cat.y + 46.0, iy + 54.0)
-                add(QRectF(x0, y0, x1 - x0, y1 - y0))
+                boxes.append(QRectF(x0, y0, x1 - x0, y1 - y0))
+            changed(key, sig, boxes)
+
         for bowl in w.bowls:
-            add(QRectF(bowl.x - 76, bowl.y - 82, 152, 118))
+            # Вода и еда колышутся, плюсик покачивается. Квантуем фазу, чтобы
+            # не перерисовывать миску на каждом кадре без видимой разницы.
+            sig = (round(bowl.x, 2), round(bowl.y, 2), round(bowl.amount, 3),
+                   round(bowl.pop, 2), int(bowl.ripple_phase * 2.0), int(t * 6.0),
+                   self._hover_plus_bowl_id == bowl.id, bowl.id == w.hold_bowl_id)
+            changed(('bowl', bowl.id), sig, [QRectF(bowl.x - 76, bowl.y - 82, 152, 118)])
+
         for bed in w.beds:
-            add(QRectF(bed.x - 82, bed.y - 74, 164, 96))
+            # Лежанка мягко «дышит»; 8 обновлений в секунду для этого достаточно.
+            sig = (round(bed.x, 2), round(bed.y, 2), int(t * 8.0))
+            changed(('bed', bed.id), sig, [QRectF(bed.x - 82, bed.y - 74, 164, 96)])
+
         for tv in w.tv_beds:
-            add(QRectF(tv.x - 140, tv.y - 190, 280, 220))
+            watcher = self._cat_by_id(tv.watcher_id)
+            if watcher is not None and watcher.mode != 'watch_tv':
+                watcher = None
+            frame = tv_frame_name(watcher, tv, t) if watcher is not None else ''
+            hover_tv = watcher is not None and self._hover_cat_id == watcher.id
+            sig = (round(tv.x, 2), round(tv.y, 2),
+                   tv.watcher_id if watcher is not None else None, frame, hover_tv)
+            changed(('tv', tv.id), sig, [QRectF(tv.x - 140, tv.y - 190, 280, 220)])
+
+        # Объект исчез (миску убрали, котик ушёл гулять): возвращаем его прошлый
+        # прямоугольник, иначе на прозрачном оверлее останется «призрак».
+        for key, old_rect in self._dirty_rects.items():
+            if key not in current_rects:
+                add(old_rect)
+        self._dirty_rects = current_rects
+
+        # Короткоживущие и активные слои перерисовываем как раньше.
         for part in w.particles:
             add(particle_bounds(part))
         card = w.card
@@ -245,8 +329,7 @@ class Overlay(QWidget):
         if self.placement is not None:
             p = self._pointer
             # Призрак ТВ-кровати/лежанки выше курсора, а плашка подсказки у края экрана
-            # прижимается к другой стороне — перерисовываем обе области целиком,
-            # иначе старые подсказки остаются шлейфом на прозрачном оверлее.
+            # прижимается к другой стороне — перерисовываем обе области целиком.
             add(QRectF(p.x() - 120, p.y() - 175, 240, 210))
             add(self._placement_hint_rect().adjusted(-8, -8, 8, 8))
         if self.placement is None and self._tv_hint_text():
@@ -265,24 +348,18 @@ class Overlay(QWidget):
 
     # ------------------------------------------------------------------ Win32 click-through
     def _should_pass_through(self) -> bool:
+        # Результаты уже посчитаны в _update_hover — не повторяем тяжёлые hit-тесты
+        # (раньше каждый тик заново искал котиков, миски, ТВ и воров).
         if self.placement is not None:
             return False
         if self._press_candidate is not None or self._drag_kind is not None:
             return False
-        p = self._pointer
+        if (self._hover_close or self._hover_cat_id is not None or self._hover_bowl_id is not None
+                or self._hover_plus_bowl_id is not None or self._hover_tv_id is not None
+                or self._hover_bed_id is not None or self._hover_thief):
+            return False
         card = self.world.card
-        if card is not None and card_contains(card, p):
-            return False
-        if self._bowl_plus_at(p) is not None:
-            return False
-        if self.world.cat_at(p) is not None:
-            return False
-        if self.world.bowl_at(p) is not None:
-            return False
-        if self.world.tv_grip_at(p) is not None:
-            return False
-        # Пока котик тащит ярлык (или может его вернуть), клик по нему не должен уходить на рабочий стол.
-        if self.world.icon_thief_at(p) is not None:
+        if card is not None and card_contains(card, self._pointer):
             return False
         return True
 
@@ -324,7 +401,7 @@ class Overlay(QWidget):
         self._set_cursor('cross')
         self._click_through = None
         self._set_click_through(False)
-        self._prev_dirty = QRegion()
+        self._reset_dirty_tracking()
         self._applied_interval = 15
         self._timer.setInterval(15)
         self.update()
@@ -350,7 +427,7 @@ class Overlay(QWidget):
         if changed:
             self.mode_changed.emit(None)
             self._click_through = None
-            self._prev_dirty = QRegion()
+            self._reset_dirty_tracking()
             self.update()
 
     def cancel_placement_only(self) -> None:
@@ -358,7 +435,7 @@ class Overlay(QWidget):
             self.placement = None
             self.mode_changed.emit('rod' if self.world.fishing else None)
             self._click_through = None
-            self._prev_dirty = QRegion()
+            self._reset_dirty_tracking()
             self.update()
 
     def _poll_escape(self) -> None:
@@ -395,6 +472,8 @@ class Overlay(QWidget):
 
     def _update_hover(self, p: QPointF) -> None:
         card = self.world.card
+        self._hover_bed_id = None
+        self._hover_thief = False
         if self._drag_kind is not None:
             self._hover_cat_id = None
             self._hover_bowl_id = None
@@ -461,6 +540,7 @@ class Overlay(QWidget):
             return
         thief = self.world.icon_thief_at(p)
         if thief is not None:
+            self._hover_thief = True
             self._hover_cat_id = None
             self._hover_bowl_id = None
             self._hover_tv_id = None
@@ -485,7 +565,9 @@ class Overlay(QWidget):
             self._set_cursor('hand')
             return
         self._hover_tv_id = None
-        if self.world.bed_at(p) is not None:
+        bed = self.world.bed_at(p)
+        if bed is not None:
+            self._hover_bed_id = bed.id
             self._set_cursor('hand')
             return
         self._set_cursor('arrow')
@@ -823,11 +905,25 @@ class Overlay(QWidget):
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         w = self.world
         t = w.t
+        clip = event.region()
+        known = self._dirty_rects
+
+        def visible(key: tuple[str, int], fallback: QRectF) -> bool:
+            """Пересекается ли объект с областью, которую Qt сейчас просит перерисовать."""
+            if not known:
+                return True
+            rect = known.get(key)
+            if rect is None:
+                return clip.intersects(fallback.toAlignedRect())
+            return clip.intersects(rect.toAlignedRect())
 
         # 0. Лежанки и ТВ-кровати — под котиками
         for bed in w.beds:
-            paint_bed(p, bed, t)
+            if visible(('bed', bed.id), QRectF(bed.x - 82, bed.y - 74, 164, 96)):
+                paint_bed(p, bed, t)
         for tv in w.tv_beds:
+            if not visible(('tv', tv.id), QRectF(tv.x - 140, tv.y - 190, 280, 220)):
+                continue
             watcher = self._cat_by_id(tv.watcher_id)
             if watcher is not None and watcher.mode != 'watch_tv':
                 watcher = None
@@ -835,24 +931,30 @@ class Overlay(QWidget):
 
         # 1. Миски на «полу» — новые кадры еды рисуются без миски, поэтому она всегда видна.
         for bowl in w.bowls:
-            paint_bowl(p, bowl, t)
+            if visible(('bowl', bowl.id), QRectF(bowl.x - 76, bowl.y - 82, 152, 118)):
+                paint_bowl(p, bowl, t)
 
         # 2. Котики (сортируем по глубине, чтобы нижние были впереди)
         for cat in sorted(w.cats, key=lambda c: c.y):
             if cat.mode == 'watch_tv':
                 continue  # этот котик уже нарисован в сцене ТВ-кровати
+            if not visible(('cat', cat.id), QRectF(cat.x - 170, cat.y - 220, 340, 270)):
+                continue
             draw_pixel_cat(p, cat, t)
             if cat.mode == 'sleep':
                 paint_pixel_zzz(p, cat, t)
 
         # 2a. Верёвочки, за которые котики тянут ярлыки с рабочего стола.
         for cat in sorted(w.cats, key=lambda c: c.y):
-            if cat.carrying_icon is not None and cat.mode in ('drag_icon', 'return_icon'):
+            if (cat.carrying_icon is not None and cat.mode in ('drag_icon', 'return_icon')
+                    and visible(('cat', cat.id), QRectF(cat.x - 170, cat.y - 220, 340, 270))):
                 self._paint_icon_rope(p, cat, t)
 
         # 2b. Плюсики рядом с мисками — поверх котиков, чтобы их было легко нажать.
         for bowl in w.bowls:
             if bowl.id == w.hold_bowl_id:
+                continue
+            if not visible(('bowl', bowl.id), QRectF(bowl.x - 76, bowl.y - 82, 152, 118)):
                 continue
             paint_bowl_plus(p, bowl, t, hover=(self._hover_plus_bowl_id == bowl.id),
                             cost=w.refill_cost(bowl))

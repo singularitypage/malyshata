@@ -73,7 +73,7 @@ class DockButton(QWidget):
         self.setMouseTracking(True)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         if compact:
-            self.setFixedSize(30, 36)
+            self.setFixedSize(28, 36)
         else:
             self.setFixedSize(62, 82)
 
@@ -133,7 +133,7 @@ class DockButton(QWidget):
                     p.setBrush(QColor(95, 120, 180, 110) if not self._pressed else QColor(120, 150, 220, 140))
                 else:
                     p.setBrush(QColor(255, 246, 241, 235) if not self._pressed else QColor(255, 235, 231, 245))
-                p.drawEllipse(center, 15.1, 15.1)
+                p.drawEllipse(center, 13.6, 13.6)
             paint_ui_icon(p, self.icon_name, center.x(), center.y(), 22.0, accent=self.accent, active=self.active)
             p.end()
             return
@@ -228,29 +228,35 @@ class DockWindow(QWidget):
         b_update = DockButton('update', 'Обновить игру', 'update',
                               'Обновить игру — проверить новую версию и установить её',
                               accent='#e7bb69', compact=True, parent=self)
-        b_update.move(983, 42)
+        b_update.move(979, 42)
         b_update.clicked.connect(self._on_button)
         self.buttons['update'] = b_update
         b_gear = DockButton('settings', 'Настройки', 'gear', 'Настройки: котики, значки, забота и уют',
                             accent='#e7bb69', compact=True, parent=self)
-        b_gear.move(1015, 42)
+        b_gear.move(1007, 42)
         b_gear.clicked.connect(self._on_button)
         self.buttons['settings'] = b_gear
         b_restore = DockButton('restore', 'Вернуть значки на место', 'restore',
                                'Вернуть значки рабочего стола на родные места',
                                accent='#e7b06a', compact=True, parent=self)
-        b_restore.move(1047, 42)
+        b_restore.move(1035, 42)
         b_restore.clicked.connect(self._on_button)
         self.buttons['restore'] = b_restore
+        b_clear_items = DockButton('clear_items', 'Убрать все предметы', 'clear',
+                                   'Убрать все миски, лежанки и ТВ-кровати с рабочего стола · малышарики за ТВ-кровати вернутся',
+                                   accent='#e7a98a', compact=True, parent=self)
+        b_clear_items.move(1063, 42)
+        b_clear_items.clicked.connect(self._on_button)
+        self.buttons['clear_items'] = b_clear_items
         b_hide = DockButton('hide', 'Спрятать панель', 'hide', 'Спрятать панель в трей (котики останутся на столе)',
                             accent='#e7bb69', compact=True, parent=self)
-        b_hide.move(1079, 42)
+        b_hide.move(1091, 42)
         b_hide.clicked.connect(self._on_button)
         self.buttons['hide'] = b_hide
         b_leave = DockButton('quit', 'Закрыть', 'close',
                              'Закрыть Малышат (закрыть приложение). Отпустить котиков гулять — отдельная кнопка',
                              accent='#e7bb69', compact=True, parent=self)
-        b_leave.move(1111, 42)
+        b_leave.move(1119, 42)
         b_leave.clicked.connect(self._on_button)
         self.buttons['quit'] = b_leave
         self.set_active_key(None)

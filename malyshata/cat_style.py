@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -71,12 +71,21 @@ STYLES: tuple[CatStyle, ...] = (
     ),
 )
 
+# 8–10-й котики получают новые популярные имена, но носят уже нарисованные
+# окрасы: новых спрайтов не требуется, а компания остаётся разнообразной.
+EXTRA_STYLES: tuple[CatStyle, ...] = (
+    replace(STYLES[2], name='Снежок'),
+    replace(STYLES[3], name='Мурзик'),
+    replace(STYLES[4], name='Васька'),
+)
+ALL_STYLES: tuple[CatStyle, ...] = STYLES + EXTRA_STYLES
+MAX_CATS = len(ALL_STYLES)  # обычный лимит ползунка — 10
 STYLE_BY_KEY = {s.key: s for s in STYLES}
 
 
 def style_for_slot(slot: int) -> CatStyle:
-    """Слот появления: Буся, Барсик, Муся, Мурка, Рыжик, Пушок, Черныш."""
-    return STYLES[slot % len(STYLES)]
+    """Слот появления: Буся, Барсик, Муся, Мурка, Рыжик, Пушок, Черныш, Снежок, Мурзик, Васька."""
+    return ALL_STYLES[slot % len(ALL_STYLES)]
 
 
 def style_for_key(key: str) -> CatStyle:

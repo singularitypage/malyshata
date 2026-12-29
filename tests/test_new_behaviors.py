@@ -203,7 +203,7 @@ def test_settings_sliders_and_no_custom_photo_ui():
     dlg = SettingsDialog(settings, ['Муся', 'Мурка', 'Барсик'])
     assert not hasattr(dlg, 'photo_preview') and not hasattr(dlg, 'btn_choose')
     assert dlg.count_row.value() == 3 and dlg.count_row.slider.minimum() == 1
-    assert dlg.count_row.slider.maximum() == 7, 'обычный лимит — по числу окрасов, включая Бусю'
+    assert dlg.count_row.slider.maximum() == 10, 'обычный лимит — десять котиков'
     assert dlg.curiosity_row.slider.value() == 55
     assert dlg.mischief_row.slider.value() == 4
     dlg.count_row.slider.setValue(5)
