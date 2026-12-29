@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops, ImageDraw
 
 from malyshata import pixel_art, tv_art
 from malyshata.cat_style import STYLES, style_for_key, style_for_slot
@@ -61,8 +61,8 @@ def test_new_frames_exist_for_all_styles_with_clean_edges():
             im = load(style.key, name)
             assert im.size == (SPRITE_W, SPRITE_H), (style.key, name, im.size)
             assert_clean_canvas(im, f'{style.key}/{name}')
-            # лапы каждого кадра прогулки стоят на общей опорной линии
-            assert im.getchannel('A').getbbox()[3] == PIVOT_Y, (style.key, name)
+            # лапы каждого кадра прогулки стоят на общей опорной линии (допуск 1 px на сглаживание)
+            assert PIVOT_Y - 1 <= im.getchannel('A').getbbox()[3] <= PIVOT_Y, (style.key, name)
         for name in NEW_TV:
             im = load(style.key, name)
             assert im.size == (tv_art.TV_W, tv_art.TV_H), (style.key, name, im.size)
@@ -104,6 +104,21 @@ def test_drag_constants_are_exported_from_pixel_art():
     assert (pixel_art.DRAG_W, pixel_art.DRAG_H) == (DRAG_W, DRAG_H)
     assert (DRAG_ANCHOR_X, DRAG_ANCHOR_Y) == (168, 64)
     assert DRAG_FEET_DY == 158.0
+
+
+def test_busya_frames_have_transparent_background_without_white_boxes():
+    folder = asset_path('kittens') / 'busya'
+    files = sorted(folder.glob('*.png'))
+    assert len(files) == 62
+    for path in files:
+        im = Image.open(path).convert('RGBA')
+        bbox = im.getchannel('A').getbbox()
+        assert bbox is not None, path.name
+        body = im.getchannel('A').crop(bbox)
+        opaque = sum(body.histogram()[32:])
+        coverage = opaque / (body.width * body.height)
+        # у кадра с белым прямоугольным фоном альфа заполняла бы почти весь bbox
+        assert coverage < 0.9, (path.name, coverage)
 
 
 # ----------------------------------------------------------------- голова висящего котика
@@ -308,6 +323,21 @@ def tight(im):
     return im.crop(bb)
 
 
+def cut_white_background(cell):
+    """Тестовый аналог генератора для RGB-листа: белое от края клетки
+    (у walk_busya.png нет альфа-канала) становится прозрачным."""
+    rgb = cell.convert('RGB')
+    r, g, b = rgb.split()
+    near = ImageChops.darker(ImageChops.darker(r, g), b).point(
+        lambda v: 255 if v >= 245 else 0).copy()
+    for xy in ((0, 0), (near.width - 1, 0), (0, near.height - 1), (near.width - 1, near.height - 1)):
+        if near.getpixel(xy) == 255:
+            ImageDraw.floodfill(near, xy, 128)
+    out = rgb.convert('RGBA')
+    out.putalpha(near.point(lambda v: 0 if v == 128 else 255))
+    return out
+
+
 def ink_map(im, size=(64, 64)):
     gray = im.convert('L')
     mask = im.getchannel('A').point(lambda a: 255 if a >= 32 else 0)
@@ -325,7 +355,9 @@ def corr(a, b):
 
 def test_walk_side_frames_are_mirrored_right_facing_copies_of_sources():
     for style in STYLES:
-        src = Image.open(SRC / f'walk_{SOURCE_SHEETS[style.key]}.png').convert('RGBA')
+        raw = Image.open(SRC / f'walk_{SOURCE_SHEETS[style.key]}.png')
+        needs_cut = raw.mode != 'RGBA'
+        src = raw.convert('RGBA')
         cw = src.width / 4.0
         bands = row_bands(src.getchannel('A'))
         if len(bands) != 4:
@@ -335,13 +367,17 @@ def test_walk_side_frames_are_mirrored_right_facing_copies_of_sources():
         y0, y1 = bands[2]  # третий ряд исходника — боковой вид, котик смотрит влево
         for c in range(4):
             cell = src.crop((round(c * cw), y0, round((c + 1) * cw), y1))
+            if needs_cut:
+                cell = cut_white_background(cell)
             source = tight(cell)
             atlas = tight(load(style.key, f'walk_side_{c + 1}'))
             mirrored = ink_map(source.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
             plain = ink_map(source)
             got = ink_map(atlas)
-            # в атласе кадр — зеркальная копия исходного рисунка (вправо), а не перерисовка
-            assert corr(got, mirrored) > 0.95, (style.key, c + 1)
+            # в атласе кадр — зеркальная копия исходного рисунка (вправо), а не перерисовка.
+            # У срезанного с белого фона Буси кромка дополнительно очищена от белой каймы.
+            limit = 0.93 if needs_cut else 0.95
+            assert corr(got, mirrored) > limit, (style.key, c + 1)
             assert corr(got, mirrored) > corr(got, plain) + 0.5, (style.key, c + 1)
 
 

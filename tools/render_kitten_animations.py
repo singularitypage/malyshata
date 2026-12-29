@@ -36,7 +36,7 @@ W,H=1500,830; bg=Image.new('RGB',(W,H),'#fff8f2'); d=ImageDraw.Draw(bg)
 d.text((50,24),'Проверка прозрачности: светлые и тёмные обои',font=font(41,True),fill='#4b3045')
 for row,bgc,label in [(1,'#fff7ee','светлые обои'),(2,'#211e2d','тёмные обои')]:
     y0=110+(row-1)*345; d.rectangle((0,y0,W,y0+328),fill=bgc); d.text((30,y0+8),label,font=font(21,True),fill='#a46880' if row==1 else '#f0a7be')
-    for i,(sk,nm) in enumerate([('busya','sit_quarter'),('persik','sit_quarter'),('chernika','sit_quarter'),('busya','belly_5')]):
+    for i,(sk,nm) in enumerate([('busya','walk_side_2'),('persik','sit_quarter'),('chernika','sit_quarter'),('busya','belly_5')]):
         im=spr(sk,nm); x=30+i*370; yy=y0+70; bg.paste(im,(x,yy),im)
     # one warning: need dark rows readable; second overlay after draw
 bg.save(Path(ROOT)/'screenshots'/'kitten_alpha_check.png'); print('saved kitten_animations.png and kitten_alpha_check.png')

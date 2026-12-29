@@ -25,7 +25,7 @@ class CatStyle:
 
 # Семь разных шубок: белоснежный Буся с угольным полосатым хвостом и глазами
 # разных цветов (серым и карим), кремовые пятнышки Мии, сиреневые полумесяцы
-# Луны, карамельные пятна Тофу, рыжие полоски Персика, черничный смокинг
+# Луны, карамельные пятна Барсика, рыжие полоски Персика, черничный смокинг
 # Чернички и ванильный трёхцветный окрас Ванили.
 STYLES: tuple[CatStyle, ...] = (
     CatStyle(
@@ -47,7 +47,7 @@ STYLES: tuple[CatStyle, ...] = (
         pattern='moons', pattern_color='#fff0b4', pattern_color2='#b4a8de',
     ),
     CatStyle(
-        key='tofu', name='Тофу',
+        key='tofu', name='Барсик',
         base='#fff4e3', shade='#e7d1ba', patch='#a87452', ear_base='#d9b08b', ear_inner='#ffc8d8',
         eye='#563622', accent='#ffcd76', accessory='bell',
         pattern='patches', pattern_color='#d2a07a', pattern_color2='#9e765b',

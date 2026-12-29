@@ -55,6 +55,68 @@ def clean_tight(cell: Image.Image) -> Image.Image:
     return Image.fromarray(out, 'RGBA')
 
 
+def cut_white_background(img: Image.Image) -> Image.Image:
+    """Срезает белый фон у листа без готовой прозрачности (walk_busya.png — RGB).
+
+    Белое, связанное с краем листа, становится прозрачным; тёмный контур не пускает
+    заливку на белую шерсть. Кромка контура получает частичную альфу и очищается от
+    белого, чтобы на тёмных обоях не оставалось светлой каймы.
+    """
+    rgb = np.asarray(img.convert('RGB'), dtype=np.float32)
+    h, w = rgb.shape[:2]
+    # 1. Фон — светлые пиксели, связанные с краем листа (заливка от углов).
+    mask = Image.fromarray(np.where(rgb.min(axis=2) >= 245.0, 255, 0).astype('uint8'), 'L').copy()
+    for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
+        if mask.getpixel((x, y)) == 255:
+            ImageDraw.floodfill(mask, (x, y), 128, thresh=0)
+    bg = np.asarray(mask) == 128
+    alpha = np.ones((h, w), np.float32)
+    alpha[bg] = 0.0
+    # 2. Кромка: пиксели в 2 px от фона — смесь белого и цвета контура.
+    pad = np.pad(bg, 2, constant_values=False)
+    band = np.zeros((h, w), bool)
+    for dy in range(5):
+        for dx in range(5):
+            band |= pad[dy:dy + h, dx:dx + w]
+    band &= ~bg
+    ys, xs = np.where(band)
+    if ys.size:
+        # Самый тёмный сосед — опорный цвет сплошного контура.
+        best = np.full(ys.size, np.inf, np.float32)
+        ref = np.zeros((ys.size, 3), np.float32)
+        for dy in range(-2, 3):
+            for dx in range(-2, 3):
+                yy = np.clip(ys + dy, 0, h - 1); xx = np.clip(xs + dx, 0, w - 1)
+                lum = rgb[yy, xx].mean(axis=1)
+                lum = np.where(bg[yy, xx], np.inf, lum)
+                better = lum < best
+                best[better] = lum[better]
+                ref[better] = rgb[yy[better], xx[better]]
+        colours = rgb[ys, xs]
+        white = np.float32(255.0)
+        d = ref - white; x = colours - white
+        denom = (d * d).sum(axis=1)
+        a = np.where(denom > 1e-6, (x * d).sum(axis=1) / np.maximum(denom, 1e-6), 1.0)
+        a = np.clip(a, 0.0, 1.0)
+        alpha[ys, xs] = a
+        part = (a > 0.0) & (a < 1.0)
+        if part.any():
+            # Убираем белую подмешку: C = a*F + (1-a)*W  =>  F = W + (C-W)/a.
+            rgb = rgb.copy()
+            rgb[ys[part], xs[part]] = np.clip(white + (colours[part] - white) / a[part, None], 0.0, 255.0)
+    return Image.fromarray(np.dstack([rgb, alpha * 255.0]).astype(np.uint8), 'RGBA')
+
+
+def load_rgba_sheet(path: Path) -> Image.Image:
+    """Открыть лист как RGBA; лист без прозрачности или с полностью непрозрачным фоном
+    сначала очищается от белого фона (у walk_busya.png его не было в альфа-канале)."""
+    raw = Image.open(path)
+    rgba = raw.convert('RGBA')
+    if raw.mode == 'RGBA' and rgba.getchannel('A').getextrema()[0] < 255:
+        return rgba
+    return cut_white_background(rgba)
+
+
 def normalised(img: Image.Image, scale: float, ax: float, ay: float,
                canvas_w: int = CANVAS_W, canvas_h: int = CANVAS_H,
                anchor_x: int = ANCHOR_X, anchor_y: int = ANCHOR_Y) -> Image.Image:
@@ -112,8 +174,8 @@ EYE_BOXES = {
 
 
 def build_base(skin: str) -> dict[str, Image.Image]:
-    s12 = Image.open(SRC / f'{skin}_12.png').convert('RGBA')
-    s6 = Image.open(SRC / f'{skin}_6.png').convert('RGBA')
+    s12 = load_rgba_sheet(SRC / f'{skin}_12.png')
+    s6 = load_rgba_sheet(SRC / f'{skin}_6.png')
     assert s12.size == (1448, 1086) and s6.size == (1536, 1024)
     cw, ch = s12.width // 4, s12.height // 3; twelve = []
     for i in range(12):
@@ -175,7 +237,7 @@ def alpha_bands(mask: np.ndarray):
 
 def split_color_sheet(path: Path):
     """Цветной лист действий 4×6: 4 строки-окраса, 6 кадров. Возвращает строки (кадр, anchor_x, anchor_y)."""
-    img = Image.open(path).convert('RGBA'); a = np.array(img); mask = a[..., 3] >= ALPHA_CUT
+    img = load_rgba_sheet(path); a = np.array(img); mask = a[..., 3] >= ALPHA_CUT
     row_bands = alpha_bands(mask.any(axis=1)); assert len(row_bands) == 4, row_bands
     rows = []; cell_w = img.width / 6.0
     for y0, y1 in row_bands:
@@ -308,11 +370,11 @@ def _drag_row_frames(a: np.ndarray, row: int, registration) -> dict[str, Image.I
 
 def build_drag_frames():
     """Висящие котята: 4 окраса × 6 кадров, голова/загривок в общей точке якоря."""
-    img = Image.open(SRC / 'drag_hang.png').convert('RGBA'); assert img.size == (1536, 1024)
+    img = load_rgba_sheet(SRC / 'drag_hang.png'); assert img.size == (1536, 1024)
     a = np.array(img); by = {}
     for style, r in zip(NEW_SHEET_STYLES, range(4)):
         by[style] = _drag_row_frames(a, r, DRAG_REGISTRATION_SRC)
-    busya = np.array(Image.open(SRC / 'busya_drag_hang.png').convert('RGBA'))
+    busya = np.array(load_rgba_sheet(SRC / 'busya_drag_hang.png'))
     assert busya.shape[:2] == (1024, 1536), busya.shape
     by['busya'] = _drag_row_frames(busya, BUSYA_ROW, BUSYA_DRAG_REGISTRATION_SRC)
     for extra, mul in TINTS:
@@ -324,7 +386,7 @@ def build_walk_frames():
     """Прогулки: 4 ракурса × 4 кадра; исходники смотрят влево, атлас — вправо."""
     by = {}
     for sheet, style in WALK_SHEETS:
-        img = Image.open(SRC / f'walk_{sheet}.png').convert('RGBA'); assert img.size == (1254, 1254)
+        img = load_rgba_sheet(SRC / f'walk_{sheet}.png'); assert img.size == (1254, 1254)
         a = np.array(img); cw, ch = img.width / 4.0, img.height / 4.0
         # Ряды старых листов выровнены по альфа-полосам: уши/лапы соседнего ракурса заходят в чужие
         # клетки сетки. У листа Буси ряды соприкасаются без прозрачных разрывов — режем по сетке 4×4.
@@ -353,7 +415,7 @@ def build_walk_frames():
 
 def build_tv_frames():
     """ТВ-лежанка: вся сценка целиком (котик + кровать + ТВ + звёздочки), 4 окраса × 6 кадров."""
-    img = Image.open(SRC / 'tv_bed.png').convert('RGBA'); assert img.size == (1536, 1024)
+    img = load_rgba_sheet(SRC / 'tv_bed.png'); assert img.size == (1536, 1024)
     a = np.array(img); scale = TV_SCENE_W / TV_SRC_SCENE_W; by = {}
     for style, r in zip(NEW_SHEET_STYLES, range(4)):
         out = {}
@@ -363,7 +425,7 @@ def build_tv_frames():
             out[f'tv_{c + 1}'] = normalised(crop, scale, (bx1 - bx0) / 2.0, float(by1 - by0),
                                             TV_W, TV_H, TV_ANCHOR_X, TV_ANCHOR_Y)
         by[style] = out
-    busya = Image.open(SRC / 'busya_tv_bed.png').convert('RGBA'); assert busya.size == (1536, 1024)
+    busya = load_rgba_sheet(SRC / 'busya_tv_bed.png'); assert busya.size == (1536, 1024)
     ab = np.array(busya); out = {}
     for c in range(6):
         cell, _, _ = grid_cell(ab, BUSYA_ROW, c, 6, 4)
@@ -378,7 +440,7 @@ def build_tv_frames():
 
 def build_tv_icon():
     """Пустая ТВ-лежанка: тот же холст, якорь и ширина, что у сценок."""
-    img = Image.open(SRC / 'tv_bed_icon.png').convert('RGBA'); assert img.size == (1254, 1254)
+    img = load_rgba_sheet(SRC / 'tv_bed_icon.png'); assert img.size == (1254, 1254)
     crop, x0, y0, x1, y1 = visible_crop(np.array(img))
     return normalised(crop, TV_SCENE_W / TV_SRC_ICON_W, crop.width / 2.0, float(crop.height),
                       TV_W, TV_H, TV_ANCHOR_X, TV_ANCHOR_Y)

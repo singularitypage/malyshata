@@ -125,7 +125,7 @@ def test_sprite_state_selection_uses_atlas_cycles_not_vector_eyes():
 def test_settings_sliders_and_no_custom_photo_ui():
     settings = {'cat_count': 3, 'cursor_chase': True, 'auto_cards': True, 'autostart': False,
                 'icon_curiosity': 55, 'icon_mischief': 4}
-    dlg = SettingsDialog(settings, ['Мия', 'Луна', 'Тофу'])
+    dlg = SettingsDialog(settings, ['Мия', 'Луна', 'Барсик'])
     assert not hasattr(dlg, 'photo_preview') and not hasattr(dlg, 'btn_choose')
     assert dlg.count_row.value() == 3 and dlg.count_row.slider.minimum() == 1
     assert dlg.count_row.slider.maximum() == 7, 'обычный лимит — по числу окрасов, включая Бусю'

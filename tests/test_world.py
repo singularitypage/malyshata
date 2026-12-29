@@ -180,6 +180,12 @@ def test_busya_is_the_first_cat_and_others_keep_their_order():
     assert make_world(cat_count=1).cats[0].style.key == 'busya'
 
 
+def test_tofu_is_now_barsik_but_style_key_is_stable():
+    from malyshata.cat_style import STYLES, style_for_key
+    assert style_for_key('tofu').name == 'Барсик'
+    assert [s.name for s in STYLES] == ['Буся', 'Мия', 'Луна', 'Барсик', 'Персик', 'Черничка', 'Ваниль']
+
+
 def test_bowl_can_be_found_by_hit_test_and_long_run_is_stable():
     w = make_world(cat_count=3)
     b = w.place_bowl('food', 640, 620)

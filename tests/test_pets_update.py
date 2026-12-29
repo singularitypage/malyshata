@@ -420,7 +420,7 @@ def test_dock_has_tv_release_buttons_wallet_and_explicit_close():
 def test_settings_explicitly_toggle_gallery_photo_bringing():
     settings = {'cat_count': 3, 'cursor_chase': True, 'auto_cards': True, 'autostart': False,
                 'icon_curiosity': 55, 'icon_mischief': 4}
-    dlg = SettingsDialog(settings, ['Мия', 'Луна', 'Тофу'])
+    dlg = SettingsDialog(settings, ['Мия', 'Луна', 'Барсик'])
     assert 'фото из галереи' in dlg.chk_cards.text()
     assert dlg.chk_cards.isChecked() is True
     dlg.chk_cards.setChecked(False)
