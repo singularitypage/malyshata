@@ -24,7 +24,7 @@ from .settings_dialog import SettingsDialog
 from .theme import font
 from .updater import (ReleaseCheckThread, UpdateDialog, installed_app_dir, is_newer, launch_installer,
                       update_install_supported)
-from .world import World
+from .world import TV_BED_COST, World
 
 
 def _install_excepthook() -> None:
@@ -72,7 +72,10 @@ class MalyshataApp:
             rng_seed=int(time.time()) & 0x7fffffff,
             cursor_chase=bool(self.settings.get('cursor_chase', True)),
             auto_cards=bool(self.settings.get('auto_cards', True)),
+            wallet=int(self.settings.get('wallet', 0)),
         )
+        self.world.wallet_callback = self._on_wallet_changed
+        self._last_wallet_save = time.monotonic()
         self.icon_bridge.attach_world(self.world)
         self.photo_covers = self._build_photo_covers()
         self.photo_cover = self.photo_covers[0]
@@ -82,6 +85,7 @@ class MalyshataApp:
         self.dock.place_at_bottom_center(self.avail, self.settings.get('dock_pos'))
         self.dock.action.connect(self._on_dock_action)
         self.dock.moved.connect(self._on_dock_moved)
+        self.dock.set_wallet(int(self.world.wallet))
 
         self._cats_visible = True
         self._dock_visible = True
@@ -177,6 +181,9 @@ class MalyshataApp:
         self.act_call = QAction('Позвать котиков', self.tray_menu)
         self.act_call.triggered.connect(lambda: self._tray_action('call'))
         self.tray_menu.addAction(self.act_call)
+        self.act_release = QAction('Отпустить котиков гулять', self.tray_menu)
+        self.act_release.triggered.connect(lambda: self._tray_action('release'))
+        self.tray_menu.addAction(self.act_release)
         self.act_card = QAction('Романтическая открытка', self.tray_menu)
         self.act_card.triggered.connect(lambda: self._tray_action('photo'))
         self.tray_menu.addAction(self.act_card)
@@ -198,7 +205,7 @@ class MalyshataApp:
         self.act_toggle_cats.triggered.connect(self._toggle_cats)
         self.tray_menu.addAction(self.act_toggle_cats)
         self.tray_menu.addSeparator()
-        self.act_exit = QAction('Отпустить малышат погулять (закрыть приложение)', self.tray_menu)
+        self.act_exit = QAction('Закрыть Малышат', self.tray_menu)
         self.act_exit.triggered.connect(self.quit)
         self.tray_menu.addAction(self.act_exit)
 
@@ -281,7 +288,12 @@ class MalyshataApp:
 
     # ------------------------------------------------------------------ действия панели
     def _on_dock_action(self, key: str) -> None:
-        if key in ('food', 'water', 'treats', 'bed'):
+        if key in ('food', 'water', 'treats', 'bed', 'tv'):
+            if key == 'tv' and self.world.wallet < TV_BED_COST:
+                self.world.show_toast(
+                    f'Телевизор стоит {TV_BED_COST} малышариков — пока не хватает. Рыбачь удочкой: 1 малышарик в секунду ♥',
+                    4.2)
+                return
             if self.overlay.placement == key:
                 self.overlay.cancel_placement_only()
                 return
@@ -297,6 +309,9 @@ class MalyshataApp:
                 self.world.show_toast("Кликни по рабочему столу — налью водички. Esc — отмена.", 5.2)
             elif key == 'bed':
                 self.world.show_toast("Кликни по котику — постелю лежанку под него. Или по свободному месту — общую. Esc — отмена.", 5.8)
+            elif key == 'tv':
+                self.world.show_toast(
+                    f"Кликни по рабочему столу — поставлю ТВ-кровать за {TV_BED_COST} малышариков. Esc — отмена.", 5.8)
             else:
                 self.world.show_toast("Кликни по рабочему столу — насыплю вкусняшек. Esc — отмена.", 5.2)
             return
@@ -315,6 +330,11 @@ class MalyshataApp:
             n = self.world.call_cats()
             if n:
                 self.world.show_toast("Котята бегут знакомиться! ♥", 2.8)
+            return
+        if key == 'release':
+            self.overlay.cancel_tool()
+            self.world.release_cats()
+            self._sync_tray()
             return
         if key == 'photo':
             self.overlay.cancel_tool()
@@ -343,6 +363,20 @@ class MalyshataApp:
         if key == 'quit':
             self.quit()
             return
+
+    def _on_wallet_changed(self, value: int) -> None:
+        """Кошелёк изменился: обновляем панель и бережно сохраняем настройки."""
+        self.settings['wallet'] = max(0, int(value))
+        dock = getattr(self, 'dock', None)
+        if dock is not None:
+            dock.set_wallet(int(value))
+        now = time.monotonic()
+        if now - getattr(self, '_last_wallet_save', 0.0) >= 2.0:
+            self._last_wallet_save = now
+            try:
+                save_settings(self.settings)
+            except Exception:
+                pass
 
     def _play_cat_sound(self, name: str) -> None:
         try:
@@ -541,7 +575,7 @@ class MalyshataApp:
             # при включении не ждём полчаса, но и не мешаем сразу
             self.world.next_card_at = min(self.world.next_card_at, self.world.t + 35.0)
         new_count = int(vals['cat_count'])
-        if new_count != len(self.world.cats):
+        if new_count != self.world.total_cat_count():
             self.world.set_cat_count(new_count)
         self.settings['cat_count'] = new_count
         curiosity = int(vals.get('icon_curiosity', self.settings.get('icon_curiosity', 55)))
@@ -579,7 +613,8 @@ class MalyshataApp:
             if self.dock.isVisible():
                 p = self.dock.pos()
                 self.settings['dock_pos'] = [int(p.x()), int(p.y())]
-            self.settings['cat_count'] = len(self.world.cats)
+            self.settings['cat_count'] = self.world.total_cat_count()
+            self.settings['wallet'] = int(self.world.wallet)
             save_settings(self.settings)
         except Exception:
             pass

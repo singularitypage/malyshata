@@ -12,13 +12,18 @@ from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetricsF, QPainter, QPai
 from PySide6.QtWidgets import QWidget
 
 from .bed_art import paint_bed
-from .bowl_art import paint_bowl, paint_bowl_hint
+from .bowl_art import bowl_plus_hit, paint_bowl, paint_bowl_plus
 from .card_art import card_contains, close_button_hit, paint_card
 from .pixel_art import _ART as PIXEL_ART, draw_pixel_cat, paint_pixel_zzz, pixel_cat_rope_tip
 from .effects_art import particle_bounds, paint_particles, paint_toast
 from .fishing_art import paint_fishing
 from .theme import INK, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
+from .world import TV_BED_COST
+
+# Удержание ЛКМ дольше этого времени (или сдвиг мыши) начинает перетаскивание.
+DRAG_HOLD_SECONDS = 0.14
+DRAG_START_DISTANCE = 6.0
 
 
 def _pen(color, width: float):
@@ -82,6 +87,11 @@ class Overlay(QWidget):
         self._prev_dirty = QRegion()
         self._interval_ms: int = 33
         self._applied_interval: int = 15
+        # Нажатие-кандидат (клик или удержание) и активное перетаскивание.
+        self._press_candidate: dict | None = None
+        self._drag_kind: str | None = None
+        self._drag_id: int | None = None
+        self._hover_plus_bowl_id: int | None = None
 
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -102,6 +112,9 @@ class Overlay(QWidget):
         self.update()
 
     def hideEvent(self, event) -> None:
+        # Если окно спрятали посреди удержания, аккуратно завершаем жест.
+        if self._press_candidate is not None or self._drag_kind is not None:
+            self._finish_pointer_action(cancelled=True)
         self._timer.stop()
         super().hideEvent(event)
 
@@ -119,6 +132,7 @@ class Overlay(QWidget):
         gp = QCursor.pos()
         local = self.mapFromGlobal(gp)
         self._pointer = QPointF(local)
+        self._maybe_begin_drag()
         try:
             self.world.update(dt, self._pointer)
         except Exception:
@@ -134,7 +148,9 @@ class Overlay(QWidget):
     def _set_adaptive_interval(self) -> None:
         """30 fps в покое и до 60 fps, когда котики играют или пользователь активен."""
         w = self.world
-        if self.placement is not None:
+        if self.placement is not None or self._press_candidate is not None or self._drag_kind is not None:
+            ms = 15
+        elif w.dragged_cat_id is not None or w.hold_bowl_id is not None:
             ms = 15
         elif w.fishing:
             ms = 20
@@ -147,7 +163,7 @@ class Overlay(QWidget):
             active = False
             for c in w.cats:
                 if c.mode in ('wake', 'flee', 'chase_cursor', 'chase_toy', 'fetch_card', 'pull_card',
-                              'to_food', 'to_water', 'eat', 'drink'):
+                              'to_food', 'to_water', 'eat', 'drink', 'landing', 'leave', 'to_tv'):
                     active = True
                     break
                 if w.t < getattr(c, 'pet_until', -1.0) or w.t < getattr(c, 'groom_until', -1.0):
@@ -174,11 +190,19 @@ class Overlay(QWidget):
         for cat in w.cats:
             s = cat.scale
             hop = cat.hop_offset
-            add(QRectF(cat.x - 124, cat.y - 192 + min(0.0, hop), 248, 244))
+            if cat.mode == 'dragging':
+                # Подвешенный котик может сильно отклониться и вылезти за обычные границы.
+                add(QRectF(cat.x - 210, cat.y - 360, 420, 390))
+            elif cat.mode == 'watch_tv':
+                add(QRectF(cat.x - 150, cat.y - 190, 300, 220))
+            else:
+                add(QRectF(cat.x - 124, cat.y - 192 + min(0.0, hop), 248, 244))
         for bowl in w.bowls:
-            add(QRectF(bowl.x - 70, bowl.y - 76, 140, 106))
+            add(QRectF(bowl.x - 76, bowl.y - 82, 152, 118))
         for bed in w.beds:
             add(QRectF(bed.x - 82, bed.y - 74, 164, 96))
+        for tv in w.tv_beds:
+            add(QRectF(tv.x - 140, tv.y - 190, 280, 220))
         for part in w.particles:
             add(particle_bounds(part))
         card = w.card
@@ -214,9 +238,13 @@ class Overlay(QWidget):
     def _should_pass_through(self) -> bool:
         if self.placement is not None:
             return False
+        if self._press_candidate is not None or self._drag_kind is not None:
+            return False
         p = self._pointer
         card = self.world.card
         if card is not None and card_contains(card, p):
+            return False
+        if self._bowl_plus_at(p) is not None:
             return False
         if self.world.cat_at(p) is not None:
             return False
@@ -244,13 +272,15 @@ class Overlay(QWidget):
 
     # ------------------------------------------------------------------ режимы
     def start_placement(self, kind: str) -> None:
-        if kind not in ('food', 'water', 'treats', 'bed'):
+        if kind not in ('food', 'water', 'treats', 'bed', 'tv'):
             return
+        self._finish_pointer_action(cancelled=True)
         if self.world.fishing:
             self.world.set_fishing(False)
         self.placement = kind
         self._hover_cat_id = None
         self._hover_bowl_id = None
+        self._hover_plus_bowl_id = None
         self._hover_close = False
         self._set_cursor('cross')
         self._click_through = None
@@ -311,15 +341,42 @@ class Overlay(QWidget):
             'arrow': Qt.CursorShape.ArrowCursor,
             'hand': Qt.CursorShape.PointingHandCursor,
             'cross': Qt.CursorShape.CrossCursor,
+            'grabbing': Qt.CursorShape.ClosedHandCursor,
         }
         self.setCursor(shapes.get(kind, Qt.CursorShape.ArrowCursor))
 
     # ------------------------------------------------------------------ наведение
+    def _bowl_plus_at(self, p: QPointF):
+        if self.world.hold_bowl_id is not None:
+            return None
+        for bowl in reversed(self.world.bowls):
+            if bowl_plus_hit(bowl, p):
+                return bowl
+        return None
+
     def _update_hover(self, p: QPointF) -> None:
         card = self.world.card
+        if self._drag_kind is not None:
+            self._hover_cat_id = None
+            self._hover_bowl_id = None
+            self._hover_plus_bowl_id = None
+            self._hover_close = False
+            if card is not None:
+                card.hover_close = False
+            self._set_cursor('grabbing')
+            return
+        if self._press_candidate is not None:
+            # Пока держим ЛКМ, не переключаем курсор на стрелку — вот-вот начнётся drag.
+            if card is not None:
+                card.hover_close = False
+            self._hover_close = False
+            self._hover_plus_bowl_id = None
+            self._set_cursor('hand')
+            return
         if self.placement is not None:
             self._hover_cat_id = None
             self._hover_bowl_id = None
+            self._hover_plus_bowl_id = None
             self._hover_close = False
             if card is not None:
                 card.hover_close = False
@@ -332,13 +389,23 @@ class Overlay(QWidget):
         if close:
             self._hover_cat_id = None
             self._hover_bowl_id = None
+            self._hover_plus_bowl_id = None
             self._set_cursor('hand')
             return
         if card is not None and card_contains(card, p):
             self._hover_cat_id = None
             self._hover_bowl_id = None
+            self._hover_plus_bowl_id = None
             self._set_cursor('arrow')
             return
+        plus_bowl = self._bowl_plus_at(p)
+        if plus_bowl is not None:
+            self._hover_plus_bowl_id = plus_bowl.id
+            self._hover_cat_id = None
+            self._hover_bowl_id = None
+            self._set_cursor('hand')
+            return
+        self._hover_plus_bowl_id = None
         cat = self.world.cat_at(p)
         self._hover_cat_id = cat.id if cat is not None else None
         if cat is not None:
@@ -349,21 +416,104 @@ class Overlay(QWidget):
         self._hover_bowl_id = bowl.id if bowl is not None else None
         self._set_cursor('hand' if bowl is not None else 'arrow')
 
+    # ------------------------------------------------------------------ удержание и перетаскивание
+    def _begin_press_candidate(self, kind: str, item_id: int, pos: QPointF) -> None:
+        self._press_candidate = {'kind': kind, 'id': item_id, 'x': float(pos.x()), 'y': float(pos.y()),
+                                 'at': time.perf_counter()}
+        self._drag_kind = None
+        self._drag_id = None
+
+    def _maybe_begin_drag(self) -> None:
+        cand = self._press_candidate
+        if cand is None or self._drag_kind is not None:
+            return
+        moved = math.hypot(self._pointer.x() - cand['x'], self._pointer.y() - cand['y'])
+        held = time.perf_counter() - cand['at']
+        if moved < DRAG_START_DISTANCE and held < DRAG_HOLD_SECONDS:
+            return
+        kind = cand['kind']
+        item_id = cand['id']
+        if kind == 'cat':
+            cat = self._cat_by_id(item_id)
+            if cat is None or cat.mode == 'leave' or not self.world.begin_cat_drag(cat, self._pointer):
+                self._press_candidate = None
+                return
+            self._drag_kind = 'cat'
+            self._drag_id = cat.id
+        else:
+            bowl = next((b for b in self.world.bowls if b.id == item_id), None)
+            if bowl is None or not self.world.begin_bowl_drag(bowl, self._pointer):
+                self._press_candidate = None
+                return
+            self._drag_kind = 'bowl'
+            self._drag_id = item_id
+        self._press_candidate = None
+        self._hover_cat_id = None
+        self._hover_bowl_id = None
+        self._hover_plus_bowl_id = None
+        self._set_cursor('grabbing')
+        self.update()
+
+    def _finish_pointer_action(self, cancelled: bool = False) -> None:
+        drag_kind = self._drag_kind
+        cand = self._press_candidate
+        self._drag_kind = None
+        self._drag_id = None
+        self._press_candidate = None
+        if drag_kind is not None:
+            # Отпускание всегда в точке последнего события мыши, а не прошлого кадра.
+            self.world.cursor = QPointF(self._pointer)
+        if drag_kind == 'cat':
+            self.world.end_cat_drag()
+        elif drag_kind == 'bowl':
+            self.world.end_bowl_drag()
+        elif cand is not None and not cancelled and cand['kind'] == 'cat':
+            # Короткий клик без удержания — старое доброе поглаживание/пробуждение.
+            cat = self._cat_by_id(cand['id'])
+            if cat is not None and cat.mode not in ('dragging', 'leave', 'away'):
+                self.world.poke_cat(cat, self._pointer)
+        self._hover_plus_bowl_id = None
+        self._update_hover(self._pointer)
+        self.update()
+
+
     # ------------------------------------------------------------------ мышь
     def mousePressEvent(self, event) -> None:
         pos = event.position()
+        self._pointer = QPointF(pos)
         if event.button() == Qt.MouseButton.RightButton:
             if self.placement is not None:
                 self.cancel_placement_only()
                 event.accept()
-            else:
+                return
+            if self._press_candidate is not None or self._drag_kind is not None:
+                self._finish_pointer_action(cancelled=True)
+            card = self.world.card
+            if card is not None and card_contains(card, pos):
                 event.ignore()
+                return
+            # ПКМ по конкретному котику — отпустить гулять только его.
+            cat = self.world.cat_at(pos)
+            if cat is not None and cat.mode not in ('leave', 'away'):
+                self.world.release_cats(cat.id)
+                self._hover_cat_id = None
+                self._hover_bowl_id = None
+                self._hover_plus_bowl_id = None
+                self._update_hover(pos)
+                self.update()
+                event.accept()
+                return
+            event.ignore()
             return
         if event.button() != Qt.MouseButton.LeftButton:
             event.ignore()
             return
+        if self._drag_kind is not None:
+            event.accept()
+            return
+        self._press_candidate = None
 
-        # 1) расстановка миски или лежанки
+        # 1) расстановка миски, лежанки или ТВ-кровати
         if self.placement is not None:
             kind = self.placement
             if kind == 'bed':
@@ -374,6 +524,16 @@ class Overlay(QWidget):
                 else:
                     bed = self.world.place_bed(pos.x(), pos.y())
                     self.world.show_toast("Общая лежанка готова! Кто захочет — придёт отдыхать ♥", 3.1)
+                self.placement = None
+                self.mode_changed.emit(None)
+                self._last_frame = None
+                self._click_through = None
+                self._update_hover(pos)
+                self.update()
+                event.accept()
+                return
+            if kind == 'tv':
+                self.world.place_tv_bed(pos.x(), pos.y())
                 self.placement = None
                 self.mode_changed.emit(None)
                 self._last_frame = None
@@ -415,27 +575,47 @@ class Overlay(QWidget):
             event.accept()
             return
 
-        # 3) котик: сонного будим, проснувшегося гладим
-        cat = self.world.cat_at(pos)
-        if cat is not None:
-            self.world.poke_cat(cat, pos)
+        # 3) плюсик рядом с миской — единственное место, где можно пополнить миску
+        plus_bowl = self._bowl_plus_at(pos)
+        if plus_bowl is not None:
+            self.world.try_refill_bowl(plus_bowl)
+            self._hover_plus_bowl_id = plus_bowl.id
             self._update_hover(pos)
             self.update()
             event.accept()
             return
 
-        # 4) миска: досыпать
-        bowl = self.world.bowl_at(pos)
-        if bowl is not None:
-            self.world.refill_bowl(bowl)
-            if bowl.kind == 'food':
-                self.world.show_toast("Досыпала корма — приятного аппетита!", 2.6)
-            elif bowl.kind == 'water':
-                self.world.show_toast("Водички долила — мяу!", 2.6)
-            else:
-                self.world.show_toast("Ещё вкусняшек! Хрум-хрум ♥", 2.6)
-            self._update_hover(pos)
+        # 4) котик или миска: короткий клик — погладить, удержание — поднять/перетащить.
+        #    Клик по телу миски больше НЕ пополняет её: только «+».
+        cat = self.world.cat_at(pos)
+        if cat is not None and cat.mode not in ('leave', 'away'):
+            self._begin_press_candidate('cat', cat.id, pos)
+            self._set_cursor('hand')
             self.update()
+            event.accept()
+            return
+        bowl = self.world.bowl_at(pos)
+        if bowl is not None and bowl.id != self.world.hold_bowl_id:
+            self._begin_press_candidate('bowl', bowl.id, pos)
+            self._set_cursor('hand')
+            self.update()
+            event.accept()
+            return
+        event.ignore()
+
+    def mouseMoveEvent(self, event) -> None:
+        self._pointer = event.position()
+        if self._press_candidate is not None or self._drag_kind is not None:
+            self._maybe_begin_drag()
+            event.accept()
+            return
+        event.ignore()
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and (
+                self._press_candidate is not None or self._drag_kind is not None):
+            self._pointer = event.position()
+            self._finish_pointer_action()
             event.accept()
             return
         event.ignore()
@@ -453,21 +633,33 @@ class Overlay(QWidget):
         w = self.world
         t = w.t
 
-        # 0. Лежанки — под котиками
+        # 0. Лежанки и ТВ-кровати — под котиками
         for bed in w.beds:
             paint_bed(p, bed, t)
+        for tv in w.tv_beds:
+            watcher = self._cat_by_id(tv.watcher_id)
+            if watcher is not None and watcher.mode != 'watch_tv':
+                watcher = None
+            self._paint_tv_scene(p, tv, watcher, t)
 
         # 1. Миски на «полу» — новые кадры еды рисуются без миски, поэтому она всегда видна.
         for bowl in w.bowls:
             paint_bowl(p, bowl, t)
-            if self._hover_bowl_id == bowl.id and self.placement is None:
-                paint_bowl_hint(p, bowl, t)
 
         # 2. Котики (сортируем по глубине, чтобы нижние были впереди)
         for cat in sorted(w.cats, key=lambda c: c.y):
+            if cat.mode == 'watch_tv':
+                continue  # этот котик уже нарисован в сцене ТВ-кровати
             draw_pixel_cat(p, cat, t)
             if cat.mode == 'sleep':
                 paint_pixel_zzz(p, cat, t)
+
+        # 2b. Плюсики рядом с мисками — поверх котиков, чтобы их было легко нажать.
+        for bowl in w.bowls:
+            if bowl.id == w.hold_bowl_id:
+                continue
+            paint_bowl_plus(p, bowl, t, hover=(self._hover_plus_bowl_id == bowl.id),
+                            cost=w.refill_cost(bowl))
 
         # 3. Верёвочка от видимого кончика на спрайте до ближнего края фото, затем сама открытка.
         if w.card is not None and w.card.phase == 'pulling':
@@ -509,6 +701,13 @@ class Overlay(QWidget):
                 return c
         return None
 
+    def _paint_tv_scene(self, p: QPainter, tv, watcher, t: float) -> None:
+        try:
+            from .tv_art import paint_tv_bed
+        except Exception:
+            return
+        paint_tv_bed(p, tv, watcher, t)
+
     def _paint_pull_rope(self, p: QPainter, card, tip) -> None:
         # Продлеваем верёвочку от видимого кончика спрайта к ближнему краю фото.
         edge_x = card.x if card.side > 0 else card.x + card.w
@@ -536,6 +735,13 @@ class Overlay(QWidget):
             paint_bed(p, ghost, w.t)
             p.restore()
             text = "Кликни по котику — его лежанка · по свободному месту — общая  ·  Esc — отмена"
+        elif self.placement == 'tv':
+            ghost = SimpleNamespace(x=pos.x(), y=pos.y(), id=99999, born=w.t)
+            p.save()
+            p.setOpacity(0.78)
+            self._paint_tv_scene(p, ghost, None, w.t)
+            p.restore()
+            text = f"Клик — поставить ТВ-кровать за {TV_BED_COST} малышариков  ·  Esc — отмена"
         else:
             ghost_kind = 'treat' if self.placement == 'treats' else self.placement
             ghost = SimpleNamespace(kind=ghost_kind, x=pos.x(), y=pos.y(), amount=0.95, pop=0.0,
@@ -561,7 +767,8 @@ class Overlay(QWidget):
         p.setBrush(QColor(255, 252, 246, 244))
         p.setPen(_pen(QColor('#e5c1cf'), 1.8))
         p.drawRoundedRect(QRectF(bx, by, bw, bh), 15, 15)
-        placement_accent = {'food': '#ff93ad', 'water': '#76bfe8', 'treats': '#e2a43f', 'bed': '#e78fa9'}.get(self.placement, '#ff93ad')
+        placement_accent = {'food': '#ff93ad', 'water': '#76bfe8', 'treats': '#e2a43f',
+                            'bed': '#e78fa9', 'tv': '#8fa8e7'}.get(self.placement, '#ff93ad')
         paint_ui_icon(p, self.placement, bx + 20.0, by + bh / 2.0, 21.0, accent=placement_accent)
         p.setFont(f)
         p.setPen(QColor('#5c3d52'))

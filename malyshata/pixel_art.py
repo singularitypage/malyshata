@@ -41,9 +41,20 @@ PULL_ROPE_TIP_SRC = ((118.0, -58.5), (108.0, -59.0), (117.0, -59.5),
                      (124.0, -58.0), (118.0, -59.5), (123.0, -59.0))
 PULL_ROPE_TIPS = tuple((dx * PULL_SCALE, dy * PULL_SCALE) for dx, dy in PULL_ROPE_TIP_SRC)
 
+# Перетаскивание за шкирку: 6 кадров висящего котика на собственном холсте (см. tools/build_kitten_sprites.py).
+# Якорь — загривок (верх головы по центру мордочки); положительный drag_angle уводит тельце вправо.
+DRAG_FRAMES = 6
+DRAG_W = 320
+DRAG_H = 232
+DRAG_ANCHOR_X = 168
+DRAG_ANCHOR_Y = 64
+DRAG_FEET_DY = 157.0  # от якоря вниз до самой нижней лапы/низа кадра (для мягкой посадки)
+# Новые прогулки: ракурс задаётся cat.walk_dir; пустая строка — старые кадры walk_1..4.
+WALK_DIRS = ('front', 'front_side', 'side', 'back')
+
 INK = QColor('#3d261c')
-WALK_LIKE = ('walk', 'to_food', 'to_water', 'pull_card', 'chase_cursor', 'flee',
-             'fetch_card', 'drag_icon')
+WALK_LIKE = ('walk', 'to_food', 'to_water', 'to_tv', 'leave', 'pull_card', 'chase_cursor',
+             'flee', 'fetch_card', 'drag_icon')
 FAST_LIKE = ('chase_cursor', 'flee', 'fetch_card')
 
 
@@ -54,6 +65,11 @@ def pull_frame_index(state_t: float) -> int:
             return i
         st -= dur
     return len(PULL_FRAME_SECONDS) - 1
+
+
+def drag_frame_index(drag_phase: float) -> int:
+    """Номер кадра 0..5 по непрерывной фазе 0..6: целая часть, по кругу."""
+    return int(math.floor(float(drag_phase))) % DRAG_FRAMES
 
 
 def _style_key(cat) -> str:
@@ -74,7 +90,13 @@ class PixelCatArt:
     def _walk_frame(self, cat, fast: bool = False) -> str:
         sec = FAST_FRAME_SECONDS if fast else WALK_FRAME_SECONDS
         idx = int(float(getattr(cat, 'state_t', 0.0)) / sec) % 4
+        walk_dir = getattr(cat, 'walk_dir', '') or ''
+        if walk_dir in WALK_DIRS:
+            return f'walk_{walk_dir}_{idx + 1}'
         return f'walk_{idx + 1}'
+
+    def _drag_frame(self, cat) -> str:
+        return f'drag_{drag_frame_index(getattr(cat, "drag_phase", 0.0)) + 1}'
 
     def _eat_frame(self, cat) -> str:
         # Финальный кадр 6 (облизывает носик) показывается один раз после еды.
@@ -109,6 +131,8 @@ class PixelCatArt:
 
     def frame_name(self, cat, t: float) -> str:
         mode = getattr(cat, 'mode', 'sit')
+        if mode == 'dragging':
+            return self._drag_frame(cat)
         if mode == 'belly':
             return self._belly_frame(cat, t)
         if mode == 'sleep':
@@ -127,6 +151,8 @@ class PixelCatArt:
             return self._walk_frame(cat, fast=True)
         if mode in WALK_LIKE:
             return self._walk_frame(cat, fast=(mode in FAST_LIKE))
+        if mode == 'landing':
+            return 'land'  # мягкая посадка после переноски: статичный кадр приземления
         if mode == 'sit':
             front = t < float(getattr(cat, 'look_front_until', -1.0))
             base = 'sit_front' if front else 'sit_quarter'
@@ -166,6 +192,9 @@ class PixelCatArt:
 
     # ---------------------------------------------------------------- рисуем котика
     def draw(self, p: QPainter, cat, t: float) -> None:
+        if getattr(cat, 'mode', '') == 'dragging':
+            self._draw_dragging(p, cat)
+            return
         paint_pixel_shadow(p, cat)
         pm = self.sprite(cat, t)
         cx = int(round(cat.x))
@@ -179,6 +208,35 @@ class PixelCatArt:
         else:
             p.drawPixmap(cx - PIVOT_X, top, pm)
         p.restore()
+
+    def _draw_dragging(self, p: QPainter, cat) -> None:
+        """Котик висит на курсоре: поворот вокруг загривка и плавный кроссфейд кадров."""
+        phase = float(getattr(cat, 'drag_phase', 0.0) or 0.0)
+        cycle = math.floor(phase)
+        frac = phase - cycle
+        i = int(cycle) % DRAG_FRAMES
+        style = _style_key(cat)
+        first = self._pixmap(style, f'drag_{i + 1}')
+        second = self._pixmap(style, f'drag_{(i + 1) % DRAG_FRAMES + 1}') if frac > 1e-6 else None
+        ax = float(getattr(cat, 'drag_anchor_x', getattr(cat, 'x', 0.0)))
+        ay = float(getattr(cat, 'drag_anchor_y', getattr(cat, 'y', 0.0)))
+        # QPainter.rotate(+deg) в экранных координатах (y вниз) вращает по часовой стрелке: тело,
+        # висящее ниже якоря, ушло бы влево. Поэтому для drag_angle > 0 (вправо) знак отрицательный.
+        angle_deg = -math.degrees(float(getattr(cat, 'drag_angle', 0.0) or 0.0))
+        p.save()
+        try:
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+            p.translate(ax, ay)
+            p.rotate(angle_deg)
+            if second is None:
+                p.drawPixmap(-DRAG_ANCHOR_X, -DRAG_ANCHOR_Y, first)
+            else:
+                p.setOpacity(1.0 - frac)
+                p.drawPixmap(-DRAG_ANCHOR_X, -DRAG_ANCHOR_Y, first)
+                p.setOpacity(frac)
+                p.drawPixmap(-DRAG_ANCHOR_X, -DRAG_ANCHOR_Y, second)
+        finally:
+            p.restore()
 
 
 _ART = PixelCatArt()
@@ -194,10 +252,12 @@ def pixel_cat_pixmap(cat, t: float) -> QPixmap:
 
 def paint_pixel_shadow(p: QPainter, cat) -> None:
     """Ступенчатая пиксельная тень под новым спрайтом."""
+    mode = getattr(cat, 'mode', '')
+    if mode == 'dragging':
+        return  # висящего на курсоре котика не «прибиваем» тенью к старой точке пола
     cx = int(round(cat.x))
     cy = int(round(cat.y + 3))
     lift = max(0.0, -float(getattr(cat, 'hop_offset', 0.0)))
-    mode = getattr(cat, 'mode', '')
     if mode == 'sleep':
         rows = ((-8, 42, 18), (-6, 58, 24), (-4, 70, 32), (-2, 76, 38),
                 (0, 70, 42), (2, 56, 32), (4, 36, 24))
@@ -266,6 +326,8 @@ def pixel_cat_rope_tip(cat, t: float) -> tuple[float, float] | None:
 
 __all__ = ['PixelCatArt', 'draw_pixel_cat', 'pixel_cat_pixmap', 'paint_pixel_shadow',
            'paint_pixel_zzz', 'paint_pixel_heart', 'SPRITE_W', 'SPRITE_H', 'PIVOT_X', 'PIVOT_Y',
+           'DRAG_FRAMES', 'DRAG_W', 'DRAG_H', 'DRAG_ANCHOR_X', 'DRAG_ANCHOR_Y', 'DRAG_FEET_DY',
+           'WALK_DIRS', 'WALK_LIKE', 'FAST_LIKE', 'drag_frame_index',
            'WALK_FRAME_SECONDS', 'WALK_SPEED', 'BELLY_ROLL_SECONDS', 'EAT_SCALE', 'EAT_MOUTH_SRC',
            'EAT_MOUTH_DX', 'EAT_MOUTH_DY', 'EAT_FRAME_SECONDS', 'EAT_BITE_SECONDS',
            'EAT_FINISH_SECONDS', 'EAT_LOOP_FRAMES', 'PULL_SCALE', 'PULL_FRAME_SECONDS',

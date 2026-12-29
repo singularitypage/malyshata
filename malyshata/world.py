@@ -27,6 +27,18 @@ TOY_CROUCH_SECONDS = 0.15
 TOY_JUMP_SECONDS = 0.30
 TOY_LAND_SECONDS = 0.22
 
+# Экономика малышат: цены на досыпку миски и ТВ-кровать.
+REFILL_COSTS = {'food': 10, 'treat': 20, 'water': 5}
+TV_BED_COST = 150
+COINS_PER_FISHING_SECOND = 1
+# Физика подвешивания: тело — пружинный маятник с затуханием.
+DRAG_MAX_ANGLE = 0.42
+DRAG_REF_VX = 900.0
+DRAG_OMEGA = 5.4
+DRAG_ZETA = 0.22
+DRAG_LANDING_SECONDS = 0.28
+LEAVE_EDGE = 170.0
+
 
 def _clamp(v: float, lo: float, hi: float) -> float:
     return lo if v < lo else hi if v > hi else v
@@ -94,6 +106,16 @@ class Cat:
     toy_stage_start: float = -99.0
     curious_icon: int | None = None
     carrying_icon: int | None = None
+    # Новые состояния: направление ходьбы (''/front/front_side/side/back),
+    # физика подвешивания и привязка к ТВ-кровати.
+    walk_dir: str = ''
+    drag_anchor_x: float = 0.0
+    drag_anchor_y: float = 0.0
+    drag_angle: float = 0.0
+    drag_ang_vel: float = 0.0
+    drag_phase: float = 0.0
+    leave_dir: int = 0
+    tv_bed_id: int | None = None
 
     @property
     def name(self) -> str:
@@ -121,6 +143,18 @@ class Bed:
     y: float
     owner_id: int | None = None
     born: float = 0.0
+
+
+@dataclass
+class TvBed:
+    """Телевизор с уютной кроватью: котик лежит в ней и смотрит ретро-ТВ."""
+    id: int
+    x: float
+    y: float
+    watcher_id: int | None = None
+    last_watcher_id: int | None = None
+    born: float = 0.0
+    next_at: float = 0.0
 
 
 @dataclass
@@ -173,7 +207,7 @@ class World:
                  cursor_chase: bool = True, auto_cards: bool = True,
                  icon_names: Iterable[str] | None = None,
                  icon_curiosity: int = 55, icon_mischief: int = 4,
-                 icon_stealing: bool = True):
+                 icon_stealing: bool = True, wallet: int = 0):
         self.W = float(width)
         self.H = float(height)
         self.bounds = QRectF(0, 0, self.W, self.H)
@@ -183,7 +217,16 @@ class World:
         self.cats: list[Cat] = []
         self.bowls: list[Bowl] = []
         self.beds: list[Bed] = []
-        self._bowl_reminders: list[tuple[float, int]] = []
+        self.tv_beds: list[TvBed] = []
+        self.away_cats: list[Cat] = []
+        self._bowl_reminders: list[tuple[float, int, int]] = []
+        self.wallet = max(0, int(wallet))
+        self.wallet_callback = None
+        self._fish_income = 0.0
+        self.dragged_cat_id: int | None = None
+        self.hold_bowl_id: int | None = None
+        self.bowl_drag_dx = 0.0
+        self.bowl_drag_dy = 0.0
         self.particles: list[Particle] = []
         self.card: CardState | None = None
         names = list(icon_names) if icon_names is not None else []
@@ -203,6 +246,8 @@ class World:
         self.cursor = QPointF(self.W * 0.5, self.H * 0.55)
         self.prev_cursor = QPointF(self.cursor)
         self.cursor_speed = 0.0
+        self.cursor_vx = 0.0
+        self.cursor_vy = 0.0
         self.last_cursor_move = -10.0
         self.cursor_chase = bool(cursor_chase)
         self.auto_cards = bool(auto_cards)
@@ -274,8 +319,12 @@ class World:
         self.cats.append(cat)
         return cat
 
+    def total_cat_count(self) -> int:
+        """Всего котиков, включая ушедших гулять за краем экрана."""
+        return len(self.cats) + len(self.away_cats)
+
     def _used_style_keys(self) -> set[str]:
-        return {c.style.key for c in self.cats}
+        return {c.style.key for c in (*self.cats, *self.away_cats)}
 
     def _next_unused_style(self) -> CatStyle:
         used = self._used_style_keys()
@@ -283,7 +332,17 @@ class World:
             st = style_for_slot(slot)
             if st.key not in used:
                 return st
-        return style_for_slot(len(self.cats))
+        return style_for_slot(self.total_cat_count())
+
+    def _release_tv(self, cat: Cat) -> None:
+        if cat.tv_bed_id is not None:
+            for bed in self.tv_beds:
+                if bed.id == cat.tv_bed_id and bed.watcher_id == cat.id:
+                    bed.watcher_id = None
+                    bed.last_watcher_id = cat.id
+                    bed.next_at = max(bed.next_at, self.t + self.rng.uniform(7.0, 15.0))
+                    break
+            cat.tv_bed_id = None
 
     def _setup_cats(self, count: int) -> None:
         # Первая кошечка сразу спит на значке — так проще познакомиться с соней.
@@ -326,7 +385,7 @@ class World:
 
     def set_cat_count(self, count: int) -> None:
         count = int(_clamp(count, 1, len(STYLES)))
-        while len(self.cats) < count:
+        while self.total_cat_count() < count:
             style = self._next_unused_style()
             x, y = self._random_point(120, self.W - 120, self.min_y + 60, self.max_y - 20)
             cat = self._new_cat(style, x, y, mode='sit', facing=self.rng.choice((-1, 1)),
@@ -334,12 +393,19 @@ class World:
             self._burst_hearts(x, y - 70, 5)
             if self.fishing:
                 self._start_chase_toy(cat)
-        while len(self.cats) > count:
-            cat = self.cats[-1]
-            if self.card is not None and self.card.carrier_id == cat.id:
-                self._cancel_card()
-            self.cats.pop()
-            self._burst_sparkles(cat.x, cat.y - 55, 7)
+        while self.total_cat_count() > count:
+            if self.away_cats:
+                # Сначала убираем тех, кто и так гуляет за экраном, — видимые котики остаются.
+                self.away_cats.pop()
+            elif self.cats:
+                cat = self.cats[-1]
+                if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
+                    self._cancel_card()
+                if self.dragged_cat_id == cat.id:
+                    self.dragged_cat_id = None
+                self._release_tv(cat)
+                self.cats.pop()
+                self._burst_sparkles(cat.x, cat.y - 55, 7)
 
     # ------------------------------------------------------------------ helpers: toast and particles
     def show_toast(self, text: str, seconds: float = 3.8) -> None:
@@ -356,6 +422,38 @@ class World:
         if len(self.particles) > 260:
             self.particles = self.particles[-240:]
         return p
+
+    def _notify_wallet(self) -> None:
+        cb = getattr(self, 'wallet_callback', None)
+        if cb is None:
+            return
+        try:
+            cb(int(self.wallet))
+        except Exception:
+            pass
+
+    def add_wallet(self, amount: int, *, notify: bool = True) -> int:
+        """Начислить (или списать) малышарики. Возвращает фактическое изменение."""
+        before = self.wallet
+        self.wallet = max(0, int(self.wallet) + int(amount))
+        delta = self.wallet - before
+        if delta and notify:
+            self._notify_wallet()
+        return delta
+
+    def _update_wallet_income(self, dt: float) -> None:
+        if not self.fishing:
+            self._fish_income = 0.0
+            return
+        self._fish_income += dt * COINS_PER_FISHING_SECOND
+        gained = int(self._fish_income)
+        if gained <= 0:
+            return
+        self._fish_income -= gained
+        if self.add_wallet(gained):
+            self.add_particle('text', self.fish_pos.x(), self.fish_pos.y() - 26,
+                              vx=self.rng.uniform(-4, 4), vy=-34, life=1.0, size=15,
+                              text=('+' + str(gained) + ' малышарик'), color='#b9792a')
 
     def _burst_hearts(self, x: float, y: float, count: int = 4) -> None:
         cols = ("#ff8fa9", "#ff8fa9", "#ffb1c4", "#f7a0b8", "#ffd0dc", "#ffd97a")
@@ -425,11 +523,23 @@ class World:
             moved = math.hypot(dx, dy)
             inst = moved / dt if dt > 0 else 0.0
             self.cursor_speed = self.cursor_speed * 0.82 + inst * 0.18
+            # Сглаженная скорость курсора по осям — её использует маятник подвешивания.
+            k = 1.0 - math.exp(-dt * 18.0)
+            target_vx = _clamp(dx / dt, -4000.0, 4000.0)
+            target_vy = _clamp(dy / dt, -4000.0, 4000.0)
+            self.cursor_vx += (target_vx - self.cursor_vx) * k
+            self.cursor_vy += (target_vy - self.cursor_vy) * k
             if moved > 0.6:
                 self.last_cursor_move = self.t
             self.prev_cursor = QPointF(cursor)
             self.cursor = QPointF(cursor)
+        else:
+            decay = math.exp(-dt * 12.0)
+            self.cursor_vx *= decay
+            self.cursor_vy *= decay
+        self._follow_dragged_bowl()
         self._update_fish(dt)
+        self._update_wallet_income(dt)
         for cat in list(self.cats):
             self._update_cat(cat, dt)
         self._separate_cats()
@@ -444,10 +554,12 @@ class World:
         self._bed_request_tick()
         self._icon_curiosity_tick()
         self._icon_mischief_tick()
+        self._tv_tick()
 
     # ------------------------------------------------------------------ cat state helpers
     def _enter_sit(self, cat: Cat, delay: float | None = None) -> None:
         cat.mode = 'sit'
+        self._release_tv(cat)
         cat.eat_finishing = False
         cat.pull_frame = 0
         cat.pull_wait_finish = False
@@ -462,6 +574,11 @@ class World:
         cat.sleep_until = 0.0
         cat.curious_icon = None
         cat.carrying_icon = None
+        cat.walk_dir = ''
+        cat.drag_angle = 0.0
+        cat.drag_ang_vel = 0.0
+        cat.drag_phase = 0.0
+        cat.tv_bed_id = None
         cat.next_think = self.t + (delay if delay is not None else self.rng.uniform(2.4, 5.6))
 
     def _enter_sleep(self, cat: Cat) -> None:
@@ -877,6 +994,9 @@ class World:
 
     def _start_chase_cursor(self, cat: Cat, kind: str, duration: float,
                             offset: tuple[float, float]) -> None:
+        if cat.mode in ('dragging', 'leave'):
+            return
+        self._release_tv(cat)
         cat.curious_icon = None
         cat.carrying_icon = None
         cat.mode = 'chase_cursor'
@@ -896,8 +1016,11 @@ class World:
             cat.pounce_until = -99.0
 
     def _start_chase_toy(self, cat: Cat) -> None:
+        if cat.mode in ('dragging', 'leave'):
+            return
         if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
             return
+        self._release_tv(cat)
         cat.curious_icon = None
         cat.carrying_icon = None
         cat.mode = 'chase_toy'
@@ -916,6 +1039,404 @@ class World:
         cat.toy_stage = ''
         cat.toy_stage_start = -99.0
 
+    # ------------------------------------------------------------------ dragging cats
+    def _cat_by_id(self, cid: int | None) -> Cat | None:
+        if cid is None:
+            return None
+        for c in self.cats:
+            if c.id == cid:
+                return c
+        return None
+
+    def _drag_feet_dy(self) -> float:
+        """Расстояние от точки хвата до лап на спрайтах подвешивания."""
+        try:
+            from .pixel_art import DRAG_FEET_DY
+        except ImportError:
+            return 132.0
+        return float(DRAG_FEET_DY)
+
+    def dragged_cat(self) -> Cat | None:
+        return self._cat_by_id(self.dragged_cat_id)
+
+    def begin_cat_drag(self, cat: Cat, point: QPointF | None = None) -> bool:
+        if cat not in self.cats or cat.mode == 'leave':
+            return False
+        if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
+            self._cancel_card()
+        if self.dragged_cat_id is not None and self.dragged_cat_id != cat.id:
+            self.end_cat_drag()
+        if point is None:
+            point = self.cursor
+        self._release_tv(cat)
+        cat.mode = 'dragging'
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.hop_offset = 0.0
+        cat.pending = ''
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.sleep_until = 0.0
+        cat.groom_until = -1.0
+        cat.pet_until = -1.0
+        cat.curious_icon = None
+        cat.carrying_icon = None
+        cat.eat_finishing = False
+        cat.walk_dir = ''
+        cat.step_phase = -1
+        cat.facing = 1
+        cat.drag_anchor_x = float(point.x())
+        cat.drag_anchor_y = float(point.y())
+        cat.drag_angle = 0.0
+        cat.drag_ang_vel = 0.0
+        cat.drag_phase = 0.0
+        feet = self._drag_feet_dy() * cat.scale
+        cat.x = cat.drag_anchor_x
+        cat.y = cat.drag_anchor_y + feet
+        self.dragged_cat_id = cat.id
+        self._burst_hearts(cat.x + self.rng.uniform(-10, 10), cat.y - 98.0 * cat.scale, 2)
+        self._sound('purr')
+        return True
+
+    def _update_drag(self, cat: Cat, dt: float) -> None:
+        if self.dragged_cat_id != cat.id:
+            cat.mode = 'landing'
+            cat.state_t = 0.0
+            cat.state_dur = DRAG_LANDING_SECONDS
+            return
+        s = cat.scale
+        cat.drag_anchor_x = self.cursor.x()
+        cat.drag_anchor_y = self.cursor.y()
+        # Маятник: курсор вправо — тело отклоняется влево (отрицательный угол).
+        target = -_clamp(self.cursor_vx / DRAG_REF_VX, -1.0, 1.0) * DRAG_MAX_ANGLE
+        still = _clamp(1.0 - abs(self.cursor_vx) / 150.0, 0.0, 1.0)
+        target += 0.028 * math.sin(self.t * 2.15 + cat.seed * 1.7) * still
+        target += _clamp(-self.cursor_vy / 2800.0, -0.10, 0.10)
+        target = _clamp(target, -0.46, 0.46)
+        acc = DRAG_OMEGA * DRAG_OMEGA * (target - cat.drag_angle) - 2.0 * DRAG_ZETA * DRAG_OMEGA * cat.drag_ang_vel
+        cat.drag_ang_vel = _clamp(cat.drag_ang_vel + acc * dt, -11.0, 11.0)
+        # Холст подвешивания рассчитан примерно на ±0.5 рад — не даём спрайту обрезаться.
+        new_angle = cat.drag_angle + cat.drag_ang_vel * dt
+        if new_angle > 0.49:
+            new_angle = 0.49
+            cat.drag_ang_vel = min(0.0, cat.drag_ang_vel)
+        elif new_angle < -0.49:
+            new_angle = -0.49
+            cat.drag_ang_vel = max(0.0, cat.drag_ang_vel)
+        cat.drag_angle = new_angle
+        # Фаза кадров не крутится механически: она ускоряется от движения и затухает.
+        activity = min(1.0, abs(self.cursor_vx) / DRAG_REF_VX) + min(1.0, abs(cat.drag_ang_vel) / 3.2)
+        rate = 0.85 + 4.4 * activity
+        cat.drag_phase = (cat.drag_phase + dt * rate) % 6.0
+        feet = self._drag_feet_dy() * s
+        cat.x = cat.drag_anchor_x
+        cat.y = cat.drag_anchor_y + feet
+        cat.hop_offset = 0.0
+        cat.phase = 0.0
+        cat.step_phase = -1
+
+    def end_cat_drag(self, cat: Cat | None = None) -> Cat | None:
+        cat_id = cat.id if cat is not None else self.dragged_cat_id
+        self.dragged_cat_id = None
+        target = self._cat_by_id(cat_id)
+        if target is None or target not in self.cats:
+            return None
+        if target.mode != 'dragging':
+            return target
+        # Точка отпускания — текущий курсор, даже если кадр физики ещё не успел обновиться.
+        target.drag_anchor_x = self.cursor.x()
+        target.drag_anchor_y = self.cursor.y()
+        feet = self._drag_feet_dy() * target.scale
+        gx = _clamp(target.drag_anchor_x, self.margin_x, self.W - self.margin_x)
+        gy = _clamp(target.drag_anchor_y + feet, self.min_y, self.max_y)
+        target.x = gx
+        target.y = gy
+        target.drag_anchor_x = gx
+        target.drag_anchor_y = gy - feet
+        target.mode = 'landing'
+        target.state_t = 0.0
+        target.state_dur = DRAG_LANDING_SECONDS
+        target.hop_offset = 0.0
+        target.drag_angle = 0.0
+        target.drag_ang_vel = 0.0
+        target.drag_phase = 0.0
+        target.walk_dir = 'front'
+        target.pending = ''
+        target.bowl_id = None
+        self._puff(gx, gy - 2.0, 4, '#f4e4e8')
+        return target
+
+    def _update_landing(self, cat: Cat, dt: float) -> None:
+        u = _clamp(cat.state_t / max(0.01, cat.state_dur), 0.0, 1.0)
+        # Мягкое приседание после приземления, без растягивания картинки.
+        cat.hop_offset = -4.0 * math.sin(math.pi * min(1.0, u * 1.25))
+        if cat.state_t >= cat.state_dur:
+            cat.hop_offset = 0.0
+            self._enter_sit(cat, self.rng.uniform(2.0, 4.2))
+
+    # ------------------------------------------------------------------ TV-кровать
+    def _tv_ready_cat(self, cat: Cat) -> bool:
+        if cat.mode == 'sit' or cat.mode == 'chase_cursor':
+            return not (self.card is not None and self.card.carrier_id == cat.id
+                        and self.card.phase in CARD_ACTIVE_PHASES)
+        if cat.mode == 'walk':
+            return cat.pending not in ('sleep', 'curious', 'drag')
+        return False
+
+    def _assign_tv(self, bed: TvBed) -> Cat | None:
+        if bed.watcher_id is not None:
+            return None
+        candidates = [c for c in self.cats if self._tv_ready_cat(c)]
+        if not candidates:
+            return None
+        # По возможности чередуем зрителей: предыдущий котик уступает место другому.
+        fresh = [c for c in candidates if c.id != bed.last_watcher_id]
+        if fresh:
+            candidates = fresh
+        sitting = [c for c in candidates if c.mode == 'sit']
+        pool = sitting or candidates
+        cat = min(pool, key=lambda c: abs(c.x - bed.x) + abs(c.y - bed.y) * 0.4)
+        cat.mode = 'to_tv'
+        cat.tv_bed_id = bed.id
+        bed.watcher_id = cat.id
+        cat.target_x, cat.target_y = bed.x, bed.y
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.pending = ''
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.hop_offset = 0.0
+        cat.groom_until = -1.0
+        cat.pet_until = -1.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.sleep_until = 0.0
+        cat.curious_icon = None
+        cat.carrying_icon = None
+        cat.eat_finishing = False
+        cat.walk_speed = 155.0
+        cat.phase = 0.0
+        return cat
+
+    def _tv_tick(self) -> None:
+        for bed in self.tv_beds:
+            if bed.watcher_id is not None:
+                watcher = self._cat_by_id(bed.watcher_id)
+                if (watcher is None or watcher.tv_bed_id != bed.id
+                        or watcher.mode not in ('to_tv', 'watch_tv')):
+                    bed.watcher_id = None
+                    bed.next_at = max(bed.next_at, self.t + 1.5)
+                continue
+            if self.t < bed.next_at:
+                continue
+            if self._assign_tv(bed) is None:
+                bed.next_at = self.t + 2.0
+
+    def place_tv_bed(self, x: float, y: float) -> TvBed | None:
+        if self.wallet < TV_BED_COST:
+            self.show_toast(f'Телевизор стоит {TV_BED_COST} малышариков — пока не хватает', 3.0)
+            return None
+        x = _clamp(x, self.margin_x + 96.0, self.W - self.margin_x - 96.0)
+        y = _clamp(y, self.min_y + 24.0, self.max_y - 10.0)
+        rect = self._card_rect()
+        if rect is not None and rect.adjusted(-70, -70, 70, 70).contains(QPointF(x, y)):
+            x = rect.right() + 150.0 if x >= rect.center().x() else rect.left() - 150.0
+            x = _clamp(x, self.margin_x + 96.0, self.W - self.margin_x - 96.0)
+        for _ in range(4):
+            clash = next((b for b in self.tv_beds if _dist(x, y, b.x, b.y) < 265.0), None)
+            if clash is None:
+                break
+            direction = 1 if x >= clash.x else -1
+            nx = _clamp(clash.x + direction * 275.0, self.margin_x + 96.0, self.W - self.margin_x - 96.0)
+            if abs(nx - x) < 1.0:
+                nx = _clamp(clash.x - direction * 275.0, self.margin_x + 96.0, self.W - self.margin_x - 96.0)
+            x = nx
+        self.add_wallet(-TV_BED_COST)
+        bed = TvBed(id=self._next_id, x=x, y=y, born=self.t)
+        self._next_id += 1
+        self.tv_beds.append(bed)
+        self._burst_sparkles(x, y - 46.0, 8)
+        self._puff(x, y - 4.0, 4, '#fff1e6')
+        self._assign_tv(bed)
+        self.show_toast(f'Телевизор с кроватью готов! −{TV_BED_COST} малышариков', 2.9)
+        return bed
+
+    def _update_to_tv(self, cat: Cat, dt: float) -> None:
+        bed = next((b for b in self.tv_beds if b.id == cat.tv_bed_id), None)
+        if bed is None or bed.watcher_id != cat.id:
+            self._enter_sit(cat, self.rng.uniform(1.4, 2.8))
+            return
+        cat.phase += dt * 14.0
+        remaining = self._step_towards(cat, bed.x, bed.y, 155.0, dt)
+        cat.hop_offset = 0.0
+        if remaining <= 4.0 or cat.state_t > 24.0:
+            cat.x, cat.y = bed.x, bed.y
+            cat.mode = 'watch_tv'
+            cat.state_t = 0.0
+            cat.state_dur = self.rng.uniform(17.0, 30.0)
+            cat.hop_offset = 0.0
+            cat.walk_dir = ''
+            cat.facing = 1
+            cat.step_phase = -1
+            self._burst_hearts(bed.x + 6.0, bed.y - 100.0 * cat.scale, 3)
+
+    def _update_watch_tv(self, cat: Cat, dt: float) -> None:
+        bed = next((b for b in self.tv_beds if b.id == cat.tv_bed_id), None)
+        if bed is None or bed.watcher_id != cat.id:
+            self._enter_sit(cat, self.rng.uniform(1.6, 3.0))
+            return
+        cat.hop_offset = 0.0
+        if cat.state_t >= cat.state_dur:
+            self._enter_sit(cat, self.rng.uniform(2.2, 4.4))
+
+    # ------------------------------------------------------------------ прогулки за экран
+    def _prepare_for_leave(self, cat: Cat) -> None:
+        if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
+            self._cancel_card()
+        self._release_tv(cat)
+        if self.dragged_cat_id == cat.id:
+            self.dragged_cat_id = None
+        cat.drag_angle = 0.0
+        cat.drag_ang_vel = 0.0
+        cat.drag_phase = 0.0
+
+    def release_cats(self, cat_id: int | None = None) -> int:
+        """Отпустить гулять: без cat_id — всех, с cat_id — одного конкретного."""
+        targets = [c for c in self.cats if cat_id is None or c.id == cat_id]
+        moved = 0
+        for cat in targets:
+            if cat.mode == 'leave':
+                continue
+            self._prepare_for_leave(cat)
+            direction = -1 if cat.x < self.W / 2.0 else 1
+            cat.leave_dir = direction
+            cat.mode = 'leave'
+            cat.state_t = 0.0
+            cat.state_dur = 0.0
+            cat.pending = ''
+            cat.bowl_id = None
+            cat.bowl_side = 0
+            cat.hop_offset = 0.0
+            cat.sleep_on_icon = False
+            cat.sleep_key = None
+            cat.sleep_until = 0.0
+            cat.groom_until = -1.0
+            cat.pet_until = -1.0
+            cat.curious_icon = None
+            cat.carrying_icon = None
+            cat.eat_finishing = False
+            cat.target_x = (-LEAVE_EDGE) if direction < 0 else (self.W + LEAVE_EDGE)
+            cat.target_y = cat.y
+            cat.facing = direction
+            cat.walk_dir = 'side'
+            cat.phase = 0.0
+            cat.step_phase = -1
+            cat.walk_speed = 145.0
+            self._puff(cat.x - direction * 8.0, cat.y - 3.0, 2, '#efe2e6')
+            moved += 1
+        if moved:
+            if cat_id is None:
+                self.show_toast('Малышата ушли гулять — позови их обратно ♥', 2.8)
+            else:
+                self.show_toast(f'{targets[0].name} убежала гулять ♥', 2.3)
+        elif cat_id is None:
+            self.show_toast('На экране уже никого нет — загляни в «Позвать»', 2.6)
+        return moved
+
+    def _update_leave(self, cat: Cat, dt: float) -> None:
+        cat.phase += dt * 11.0
+        cat.walk_dir = 'side'
+        remaining = self._step_towards(cat, cat.target_x, cat.target_y, 150.0, dt)
+        cat.hop_offset = 0.0
+        if self.t >= cat.next_dust and remaining > 10.0:
+            self._dust(cat)
+        if (remaining <= 2.0 or cat.x <= -110.0 or cat.x >= self.W + 110.0) and cat in self.cats:
+            self.cats.remove(cat)
+            cat.mode = 'away'
+            cat.x = -LEAVE_EDGE if cat.leave_dir < 0 else self.W + LEAVE_EDGE
+            cat.y = _clamp(cat.y, self.min_y, self.max_y)
+            self.away_cats.append(cat)
+            self._bowl_reminders = [e for e in self._bowl_reminders if e[1] != cat.id]
+
+    # ------------------------------------------------------------------ перетаскивание миски
+    def held_bowl(self) -> Bowl | None:
+        return self._bowl_by_id(self.hold_bowl_id)
+
+    def begin_bowl_drag(self, bowl: Bowl, point: QPointF | None = None) -> bool:
+        if bowl not in self.bowls or self.hold_bowl_id is not None:
+            return False
+        if point is None:
+            point = self.cursor
+        self.hold_bowl_id = bowl.id
+        self.bowl_drag_dx = bowl.x - float(point.x())
+        self.bowl_drag_dy = bowl.y - float(point.y())
+        self._bowl_reminders = [e for e in self._bowl_reminders if e[2] != bowl.id]
+        for cat in self.cats:
+            if cat.bowl_id == bowl.id and cat.mode in ('to_food', 'to_water', 'eat', 'drink'):
+                self._enter_sit(cat, self.rng.uniform(1.2, 2.4))
+        bowl.empty_at = None
+        bowl.pop = 0.0
+        return True
+
+    def _follow_dragged_bowl(self) -> None:
+        if self.hold_bowl_id is None:
+            return
+        bowl = self._bowl_by_id(self.hold_bowl_id)
+        if bowl is None:
+            self.hold_bowl_id = None
+            return
+        bowl.x = self.cursor.x() + self.bowl_drag_dx
+        bowl.y = self.cursor.y() + self.bowl_drag_dy
+
+    def end_bowl_drag(self) -> Bowl | None:
+        bowl = self._bowl_by_id(self.hold_bowl_id)
+        was_held = bowl is not None and self.hold_bowl_id == bowl.id
+        self.hold_bowl_id = None
+        if bowl is None or bowl not in self.bowls:
+            return None
+        if was_held:
+            bowl.x = self.cursor.x() + self.bowl_drag_dx
+            bowl.y = self.cursor.y() + self.bowl_drag_dy
+        bowl.x, bowl.y = self._adjust_bowl_position(bowl.x, bowl.y, ignore_id=bowl.id)
+        bowl.empty_at = None
+        bowl.pop = 0.8
+        bowl.last_used = self.t
+        self._burst_sparkles(bowl.x, bowl.y - 28.0, 4)
+        self._puff(bowl.x, bowl.y - 4.0, 3, '#fff1e6')
+        self._queue_bowl_reminder(bowl)
+        if bowl.amount > 0.02:
+            self._assign_bowl(bowl, limit=1)
+        return bowl
+
+    def refill_cost(self, bowl: Bowl) -> int:
+        return int(REFILL_COSTS.get(bowl.kind, REFILL_COSTS['food']))
+
+    def try_refill_bowl(self, bowl: Bowl) -> bool:
+        """Пополнить миску платно. Единственный путь досыпки — кнопка «+»."""
+        if bowl not in self.bowls:
+            return False
+        if self.hold_bowl_id == bowl.id:
+            self.show_toast('Сначала поставь миску на место', 2.1)
+            return False
+        if bowl.amount >= 0.999:
+            self.show_toast('Миска уже полная ♥', 1.9)
+            return False
+        cost = self.refill_cost(bowl)
+        if self.wallet < cost:
+            self.show_toast(f'Нужно {cost} малышариков — пока не хватает', 2.7)
+            return False
+        self.add_wallet(-cost)
+        self.refill_bowl(bowl)
+        if bowl.kind == 'food':
+            self.show_toast(f'Досыпала корма: −{cost} малышариков', 2.4)
+        elif bowl.kind == 'water':
+            self.show_toast(f'Водичка долита: −{cost} малышариков', 2.4)
+        else:
+            self.show_toast(f'Вкусняшки досыпаны: −{cost} малышариков', 2.4)
+        return True
+
     # ------------------------------------------------------------------ per-cat update
     def _update_cat(self, cat: Cat, dt: float) -> None:
         cat.state_t += dt
@@ -924,7 +1445,20 @@ class World:
             cat.blink_count += 1
             cat.next_blink_at = self.t + _blink_gap(cat.seed, cat.blink_count)
         mode = cat.mode
-        if mode == 'sit':
+        if mode == 'dragging':
+            # Наивысший приоритет: никакие другие состояния не трогают котика.
+            self._update_drag(cat, dt)
+            return
+        if mode == 'leave':
+            self._update_leave(cat, dt)
+            return
+        if mode == 'landing':
+            self._update_landing(cat, dt)
+        elif mode == 'to_tv':
+            self._update_to_tv(cat, dt)
+        elif mode == 'watch_tv':
+            self._update_watch_tv(cat, dt)
+        elif mode == 'sit':
             cat.hop_offset = 0.0
             if self.t >= cat.next_think and self.t >= cat.groom_until and self.t >= cat.pet_until:
                 self._choose_idle(cat)
@@ -970,7 +1504,7 @@ class World:
         min_y = 90.0 if (mode == 'sleep' or (mode == 'walk' and cat.pending == 'sleep') or mode == 'wake') else self.min_y
         cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
         cat.y = _clamp(cat.y, min_y, self.max_y)
-        if cat.mode in ('walk', 'to_food', 'to_water', 'chase_cursor', 'chase_toy', 'flee',
+        if cat.mode in ('walk', 'to_food', 'to_water', 'to_tv', 'chase_cursor', 'chase_toy', 'flee',
                         'drag_icon', 'fetch_card', 'pull_card', 'joy'):
             bucket = int(cat.phase / math.pi)
             if bucket != cat.step_phase:
@@ -979,6 +1513,20 @@ class World:
         elif cat.step_phase != -1:
             cat.step_phase = -1
 
+    @staticmethod
+    def _walk_dir_for(dx: float, dy: float) -> str:
+        """Направление ходьбы по вектору: фронт, три четверти, профиль или спина."""
+        ax = abs(dx)
+        if dy > 0.0:
+            if dy > ax * 1.25:
+                return 'front'
+            if dy > ax * 0.42:
+                return 'front_side'
+            return 'side'
+        if ax > abs(dy) * 0.62:
+            return 'side'
+        return 'back'
+
     def _step_towards(self, cat: Cat, tx: float, ty: float, speed: float, dt: float) -> float:
         dx, dy = tx - cat.x, ty - cat.y
         d = math.hypot(dx, dy)
@@ -986,6 +1534,8 @@ class World:
             return 0.0
         if abs(dx) > 0.6:
             cat.facing = 1 if dx > 0 else -1
+        if d > 0.5:
+            cat.walk_dir = self._walk_dir_for(dx, dy)
         step = min(d, speed * dt)
         cat.x += dx / d * step
         cat.y += dy / d * step
@@ -1202,7 +1752,8 @@ class World:
         if self.t < self.next_praise_at:
             return
         self.next_praise_at = self.t + self.rng.uniform(7.0, 14.0)
-        cats = [c for c in self.cats if c.mode not in ('sleep', 'wake', 'fetch_card', 'pull_card')]
+        cats = [c for c in self.cats if c.mode not in ('sleep', 'wake', 'fetch_card', 'pull_card',
+                                                         'dragging', 'landing', 'leave', 'to_tv', 'watch_tv')]
         if not cats:
             return
         cat = self.rng.choice(cats)
@@ -1295,7 +1846,8 @@ class World:
     # ------------------------------------------------------------------ separate / bowls
     def _separate_cats(self) -> None:
         blocked = {'sleep', 'eat', 'drink', 'wake', 'pull_card', 'fetch_card',
-                   'curious', 'sniff_icon', 'drag_icon'}
+                   'curious', 'sniff_icon', 'drag_icon', 'dragging', 'landing',
+                   'leave', 'to_tv', 'watch_tv'}
         for i, a in enumerate(self.cats):
             for b in self.cats[i + 1:]:
                 if a.mode in blocked or b.mode in blocked:
@@ -1308,6 +1860,8 @@ class World:
                     a.x -= dx * push; a.y -= dy * push * 0.55
                     b.x += dx * push; b.y += dy * push * 0.55
         for c in self.cats:
+            if c.mode in ('dragging', 'leave', 'watch_tv', 'away'):
+                continue
             c.x = _clamp(c.x, self.margin_x, self.W - self.margin_x)
             c.y = _clamp(c.y, self.min_y, self.max_y)
 
@@ -1323,6 +1877,10 @@ class World:
         for bowl in list(self.bowls):
             bowl.ripple_phase += dt * 3.2
             bowl.pop = max(0.0, bowl.pop - dt * 3.6)
+            if bowl.id == self.hold_bowl_id:
+                # Пока миску держат, она не исчезает и не наполняется сама.
+                bowl.empty_at = None
+                continue
             if bowl.amount <= 0.003:
                 if bowl.empty_at is None:
                     bowl.empty_at = self.t
@@ -1340,7 +1898,7 @@ class World:
                 self._enter_sit(cat, self.rng.uniform(1.0, 2.2))
         self._puff(bowl.x, bowl.y - 12, 4, "#f3e8ea")
 
-    def _adjust_bowl_position(self, x: float, y: float) -> tuple[float, float]:
+    def _adjust_bowl_position(self, x: float, y: float, ignore_id: int | None = None) -> tuple[float, float]:
         x = _clamp(x, 70.0, self.W - 70.0)
         y = _clamp(y, 122.0, self.H - 154.0)
         rect = self._card_rect()
@@ -1359,6 +1917,8 @@ class World:
                     break
         # не ставим миску точно на другую миску
         for b in self.bowls:
+            if b.id == ignore_id:
+                continue
             if _dist(x, y, b.x, b.y) < 86:
                 direction = 1 if x >= b.x else -1
                 x = _clamp(b.x + direction * 94.0, 70.0, self.W - 70.0)
@@ -1397,7 +1957,10 @@ class World:
                    for c in self.cats)
 
     def _eligible_for_bowl(self, cat: Cat, bowl: Bowl) -> bool:
-        return (cat.mode not in ('fetch_card', 'pull_card', 'wake', 'belly', 'curious', 'sniff_icon', 'drag_icon')
+        if bowl.id == self.hold_bowl_id:
+            return False
+        return (cat.mode not in ('fetch_card', 'pull_card', 'wake', 'belly', 'curious', 'sniff_icon', 'drag_icon',
+                                 'dragging', 'landing', 'leave', 'to_tv', 'watch_tv')
                 and not (cat.mode == 'walk' and cat.pending in ('curious', 'drag'))
                 and not (cat.mode in ('chase_cursor', 'chase_toy') and cat.chase_kind == 'call')
                 and not (cat.bowl_id == bowl.id and cat.mode in ('to_food', 'to_water', 'eat', 'drink'))
@@ -1504,7 +2067,15 @@ class World:
     def _hit_cat(self, cat: Cat, point: QPointF) -> bool:
         s = cat.scale
         px, py = point.x(), point.y()
-        if cat.mode == 'sleep':
+        if cat.mode == 'dragging':
+            cx, cy, rx, ry = cat.drag_anchor_x, cat.drag_anchor_y + 80.0 * s, 98.0 * s, 132.0 * s
+        elif cat.mode == 'watch_tv':
+            bed = next((b for b in self.tv_beds if b.id == cat.tv_bed_id), None)
+            if bed is None:
+                cx, cy, rx, ry = cat.x, cat.y - 70 * s, 78 * s, 78 * s
+            else:
+                cx, cy, rx, ry = bed.x, bed.y - 58.0 * s, 92.0 * s, 78.0 * s
+        elif cat.mode == 'sleep':
             cx, cy, rx, ry = cat.x, cat.y - 55 * s, 76 * s, 62 * s
         elif cat.mode == 'eat':
             # Еда — фронтальный кадр с миской у лап, котик стоит ровно над миской.
@@ -1577,16 +2148,47 @@ class World:
 
     def call_cats(self) -> int:
         offsets = ((-92, -26), (88, -20), (-118, 42), (114, 46), (-15, 76), (26, -78))
+        # Возвращаем тех, кто ушёл гулять за край экрана.
+        for cat in list(self.away_cats):
+            direction = cat.leave_dir or (1 if cat.x > self.W / 2.0 else -1)
+            self.away_cats.remove(cat)
+            cat.x = self.margin_x + 10.0 if direction < 0 else self.W - self.margin_x - 10.0
+            cat.y = self.rng.uniform(self.min_y + 30.0, self.max_y - 10.0)
+            cat.mode = 'sit'
+            cat.leave_dir = 0
+            cat.tv_bed_id = None
+            cat.bowl_id = None
+            cat.bowl_side = 0
+            cat.pending = ''
+            cat.hop_offset = 0.0
+            cat.state_t = 0.0
+            cat.state_dur = 0.0
+            cat.facing = 1 if direction > 0 else -1
+            cat.walk_dir = ''
+            cat.groom_until = -1.0
+            cat.pet_until = -1.0
+            cat.sleep_until = 0.0
+            cat.sleep_on_icon = False
+            cat.sleep_key = None
+            cat.curious_icon = None
+            cat.carrying_icon = None
+            cat.eat_finishing = False
+            self.cats.append(cat)
+            self._burst_hearts(cat.x, cat.y - 70.0 * cat.scale, 3)
         count = 0
+        first = None
         for i, cat in enumerate(self.cats):
             if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
+                continue
+            if cat.mode in ('dragging', 'leave'):
                 continue
             off = offsets[i % len(offsets)]
             self._start_chase_cursor(cat, 'call', 6.5, off)
             self._burst_sparkles(cat.x, cat.y - 95 * cat.scale, 3)
+            first = first or cat
             count += 1
-        if count:
-            self._say(self.cats[0], self.rng.choice(tuple(CALL_LINES) + tuple(TANYA_PRAISE)), 126.0)
+        if count and first is not None:
+            self._say(first, self.rng.choice(tuple(CALL_LINES) + tuple(TANYA_PRAISE)), 126.0)
             self._sound('meow')
         return count
 
@@ -1605,6 +2207,8 @@ class World:
             self.fish_catches = 0
             self.fish_kick_until = -99.0
             for cat in self.cats:
+                if cat.mode in ('dragging', 'landing', 'leave', 'to_tv', 'watch_tv'):
+                    continue
                 self._start_chase_toy(cat)
             self._burst_sparkles(self.fish_pos.x(), self.fish_pos.y(), 5)
         else:
@@ -1677,16 +2281,22 @@ class World:
                     self.show_toast("Ещё немного тёплых слов для тебя ♥", 2.8)
                 return False
             return False
-        # выбираем того, кто понесёт открытку
+        # выбираем того, кто понесёт открытку; ушедшие гулять не в счёт
+        if not self.cats:
+            if manual:
+                self.show_toast('Никого нет рядом — позови малышат с прогулки ♥', 2.6)
+            return False
         idle = [c for c in self.cats if c.mode == 'sit' and self.t >= c.groom_until]
         if not idle:
-            idle = [c for c in self.cats if c.mode == 'walk' and c.pending != 'sleep']
+            idle = [c for c in self.cats if c.mode == 'walk' and c.pending not in ('sleep', 'curious', 'drag')]
         if not idle:
-            idle = [c for c in self.cats if c.mode not in ('wake', 'fetch_card', 'pull_card')]
+            idle = [c for c in self.cats if c.mode not in ('wake', 'fetch_card', 'pull_card',
+                                                           'dragging', 'landing', 'leave', 'to_tv', 'watch_tv')]
         if not idle:
             if not manual:
                 return False
-            idle = list(self.cats)
+            self.show_toast('Сейчас все заняты — попробуй чуть позже ♥', 2.2)
+            return False
         carrier = min(idle, key=lambda c: abs(c.x - self.W * 0.5))
         if carrier.mode == 'sleep' and not manual:
             return False

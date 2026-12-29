@@ -1,4 +1,4 @@
-"""Сборка игровых спрайтов из трёх утверждённых листов (оранжевый, чёрно-белый, белый)."""
+"""Сборка игровых спрайтов из утверждённых листов: позы, еда, фото, подвешивание, ходьба и ТВ."""
 from __future__ import annotations
 
 import json
@@ -54,12 +54,14 @@ def clean_tight(cell: Image.Image) -> Image.Image:
     return Image.fromarray(out, 'RGBA')
 
 
-def normalised(img: Image.Image, scale: float, ax: float, ay: float) -> Image.Image:
+def normalised(img: Image.Image, scale: float, ax: float, ay: float,
+               canvas_w: int = CANVAS_W, canvas_h: int = CANVAS_H,
+               anchor_x: int = ANCHOR_X, anchor_y: int = ANCHOR_Y) -> Image.Image:
     tw, th = max(1, round(img.width * scale)), max(1, round(img.height * scale))
     r = img.resize((tw, th), Image.Resampling.LANCZOS)
-    canvas = Image.new('RGBA', (CANVAS_W, CANVAS_H), (0, 0, 0, 0))
-    left = round(ANCHOR_X - ax * scale); top = round(ANCHOR_Y - ay * scale)
-    assert left >= 0 and top >= 0 and left + tw <= CANVAS_W and top + th <= CANVAS_H, (left, top, tw, th)
+    canvas = Image.new('RGBA', (canvas_w, canvas_h), (0, 0, 0, 0))
+    left = round(anchor_x - ax * scale); top = round(anchor_y - ay * scale)
+    assert left >= 0 and top >= 0 and left + tw <= canvas_w and top + th <= canvas_h, (left, top, tw, th)
     canvas.alpha_composite(r, (left, top))
     arr = np.array(canvas); arr[..., 3][arr[..., 3] < 8] = 0
     return Image.fromarray(arr, 'RGBA')
@@ -200,6 +202,29 @@ EAT_BITE_SECONDS = 0.22
 EAT_FINISH_SECONDS = 0.14
 EAT_LOOP_FRAMES = (2, 3, 4, 5, 4, 5)
 
+# ---- Листы обновления 1.13: болтающийся котик, прогулки в четырёх ракурсах, ТВ-лежанка ----
+# Строки всех новых цветных листов сверху вниз: рыжий, персиковый, чёрно-белый, белый.
+NEW_SHEET_STYLES = ('persik', 'tofu', 'chernika', 'miya')
+TINTS = (('luna', (0.92, 0.88, 1.0)), ('vanil', (1.0, 0.95, 0.86)))
+# Висящий котик: клетки 256×256, голова наверху. Якорь — загривок (верх головы по центру мордочки);
+# небольшие сдвиги регистрации выравнивают голову по первому кадру (замер по шаблону головы).
+DRAG_SCALE = 0.74
+# Холст с запасом под поворот вокруг якоря до ±60° (мир ограничивает drag_angle ±0.92 рад).
+DRAG_W, DRAG_H = 320, 232
+DRAG_ANCHOR_SRC = (176.0, 34.0)
+DRAG_ANCHOR_X, DRAG_ANCHOR_Y = 168, 64
+DRAG_REGISTRATION_SRC = ((0, 0), (0, 0), (7, 0), (2, 0), (-1, 0), (6, -1))
+# Прогулки: 4 ракурса × 4 кадра, клетки 1254/4. В атласе все кадры развёрнуты вправо, лапы на линии пола.
+WALK_SCALE = 0.50
+WALK_VIEWS = ('front', 'front_side', 'side', 'back')
+WALK_SHEETS = (('white', 'miya'), ('tuxedo', 'chernika'), ('peach', 'tofu'), ('orange', 'persik'))
+# ТВ-лежанка: сценка и пустой значок приводятся к одной ширине 160 px и общему низу по центру.
+TV_SCENE_W = 160.0
+TV_SRC_SCENE_W = 239.0
+TV_SRC_ICON_W = 999.0
+TV_W, TV_H = 176, 160
+TV_ANCHOR_X, TV_ANCHOR_Y = 88, 150
+
 
 
 def build_action_frames():
@@ -226,17 +251,129 @@ def build_action_frames():
 
 
 
+def alpha_bbox(cell: np.ndarray, cut: int = ALPHA_CUT) -> tuple[int, int, int, int]:
+    """Границы всех видимых пикселей клетки (без фильтрации компонент)."""
+    ys, xs = np.where(cell[..., 3] >= cut)
+    assert len(xs), 'пустая клетка листа'
+    return int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+
+
+def grid_cell(a: np.ndarray, r: int, c: int, cols: int, rows: int):
+    """Клетка регулярной сетки листа и её начало в координатах листа."""
+    h, w = a.shape[:2]
+    x0, x1 = round(c * w / cols), round((c + 1) * w / cols)
+    y0, y1 = round(r * h / rows), round((r + 1) * h / rows)
+    return a[y0:y1, x0:x1], x0, y0
+
+
+def visible_crop(cell: np.ndarray):
+    """Плотная обрезка по всем видимым компонентам: ТВ, лежанка и звёздочки остаются в кадре."""
+    x0, y0, x1, y1 = alpha_bbox(cell)
+    return Image.fromarray(cell[y0:y1, x0:x1].copy(), 'RGBA'), x0, y0, x1, y1
+
+
+def build_drag_frames():
+    """Висящие котята: 4 окраса × 6 кадров, голова/загривок в общей точке якоря."""
+    img = Image.open(SRC / 'drag_hang.png').convert('RGBA'); assert img.size == (1536, 1024)
+    a = np.array(img); by = {}
+    for style, r in zip(NEW_SHEET_STYLES, range(4)):
+        out = {}
+        for c in range(6):
+            cell, _, _ = grid_cell(a, r, c, 6, 4)
+            crop, bx0, by0, bx1, by1 = visible_crop(cell)
+            reg_x, reg_y = DRAG_REGISTRATION_SRC[c]
+            # Сдвиг регистрации двигает сам кадр, поэтому якорь в координатах кропа смещается навстречу.
+            ax = DRAG_ANCHOR_SRC[0] - reg_x - bx0
+            ay = DRAG_ANCHOR_SRC[1] - reg_y - by0
+            out[f'drag_{c + 1}'] = normalised(crop, DRAG_SCALE, ax, ay,
+                                              DRAG_W, DRAG_H, DRAG_ANCHOR_X, DRAG_ANCHOR_Y)
+        by[style] = out
+    for extra, mul in TINTS:
+        by[extra] = {n: tint(im, mul) for n, im in by['miya'].items()}
+    return by
+
+
+def build_walk_frames():
+    """Прогулки: 4 ракурса × 4 кадра; исходники смотрят влево, атлас — вправо."""
+    by = {}
+    for sheet, style in WALK_SHEETS:
+        img = Image.open(SRC / f'walk_{sheet}.png').convert('RGBA'); assert img.size == (1254, 1254)
+        a = np.array(img); cw, ch = img.width / 4.0, img.height / 4.0
+        # Ряды листа выровнены по альфа-полосам: уши/лапы соседнего ракурса заходят в чужие клетки сетки.
+        bands = alpha_bands((a[..., 3] >= ALPHA_CUT).any(axis=1)); assert len(bands) == 4, bands
+        out = {}
+        for r, view in enumerate(WALK_VIEWS):
+            band_y0, band_y1 = bands[r]
+            for c in range(4):
+                cell, ox, oy = grid_cell(a, r, c, 4, 4)
+                top = max(oy, band_y0); bottom = min(oy + cell.shape[0], band_y1)
+                cell = a[top:bottom, ox:ox + cell.shape[1]]
+                crop, bx0, by0, bx1, by1 = visible_crop(cell)
+                flipped = crop.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                # Горизонтальная привязка — центр клетки листа (как в actions_pull), низ кропа — линия лап.
+                ax = (c + 0.5) * cw - (ox + bx0)
+                out[f'walk_{view}_{c + 1}'] = normalised(
+                    flipped, WALK_SCALE, flipped.width - ax, float(by1 - by0),
+                    CANVAS_W, CANVAS_H, ANCHOR_X, ANCHOR_Y)
+        by[style] = out
+    for extra, mul in TINTS:
+        by[extra] = {n: tint(im, mul) for n, im in by['miya'].items()}
+    return by
+
+
+def build_tv_frames():
+    """ТВ-лежанка: вся сценка целиком (котик + кровать + ТВ + звёздочки), 4 окраса × 6 кадров."""
+    img = Image.open(SRC / 'tv_bed.png').convert('RGBA'); assert img.size == (1536, 1024)
+    a = np.array(img); scale = TV_SCENE_W / TV_SRC_SCENE_W; by = {}
+    for style, r in zip(NEW_SHEET_STYLES, range(4)):
+        out = {}
+        for c in range(6):
+            cell, _, _ = grid_cell(a, r, c, 6, 4)
+            crop, bx0, by0, bx1, by1 = visible_crop(cell)
+            out[f'tv_{c + 1}'] = normalised(crop, scale, (bx1 - bx0) / 2.0, float(by1 - by0),
+                                            TV_W, TV_H, TV_ANCHOR_X, TV_ANCHOR_Y)
+        by[style] = out
+    for extra, mul in TINTS:
+        by[extra] = {n: tint(im, mul) for n, im in by['miya'].items()}
+    return by
+
+
+def build_tv_icon():
+    """Пустая ТВ-лежанка: тот же холст, якорь и ширина, что у сценок."""
+    img = Image.open(SRC / 'tv_bed_icon.png').convert('RGBA'); assert img.size == (1254, 1254)
+    crop, x0, y0, x1, y1 = visible_crop(np.array(img))
+    return normalised(crop, TV_SCENE_W / TV_SRC_ICON_W, crop.width / 2.0, float(crop.height),
+                      TV_W, TV_H, TV_ANCHOR_X, TV_ANCHOR_Y)
+
+
+def drag_feet_dy(drag_by) -> float:
+    """Насколько ниже якоря опускаются лапы/низ самого нижнего кадра (px нормализованного холста)."""
+    lowest = 0
+    for frames in drag_by.values():
+        for im in frames.values():
+            bb = im.getchannel('A').getbbox()
+            if bb is not None:
+                lowest = max(lowest, bb[3] - DRAG_ANCHOR_Y)
+    return float(lowest)
+
+
 def main():
     if OUT.exists():
         shutil.rmtree(OUT)
     OUT.mkdir(parents=True)
     bases = {skin: build_base(skin) for skin in SKINS}
     eat_by, pull_by = build_action_frames()
+    drag_by = build_drag_frames(); walk_by = build_walk_frames()
+    tv_by = build_tv_frames(); tv_icon = build_tv_icon()
+    feet_dy = drag_feet_dy(drag_by)
     all_names = sorted(bases['orange'].keys())
     for style in STYLE_SKIN:
         d = OUT / style; d.mkdir()
         for name in sorted(eat_by[style]): eat_by[style][name].save(d / f'{name}.png')
         for name in sorted(pull_by[style]): pull_by[style][name].save(d / f'{name}.png')
+        for bank in (drag_by, walk_by, tv_by):
+            for name in sorted(bank[style]): bank[style][name].save(d / f'{name}.png')
+    tv_icon.save(OUT.parent / 'tv_bed_icon.png')
     for style, skin in STYLE_SKIN.items():
         if skin in bases:
             frames = bases[skin]
@@ -257,17 +394,27 @@ def main():
         'walk_frame_seconds': WALK_FRAME_SECONDS, 'walk_stride_source_px': WALK_STRIDE_SRC,
         'walk_speed_px_s': round(WALK_SPEED, 2), 'belly_roll_seconds': 0.8,
         'belly_frame_cuts': [0.12, 0.24, 0.37, 0.50, 0.80],
-        'styles': {k: v for k, v in STYLE_SKIN.items()}, 'frames': sorted(all_names + list(eat_by['persik']) + list(pull_by['persik'])),
+        'styles': {k: v for k, v in STYLE_SKIN.items()},
+        'frames': sorted(all_names + list(eat_by['persik']) + list(pull_by['persik'])
+                         + list(drag_by['persik']) + list(tv_by['persik']) + list(walk_by['persik'])),
+        'drag_canvas': [DRAG_W, DRAG_H], 'drag_anchor': [DRAG_ANCHOR_X, DRAG_ANCHOR_Y],
+        'drag_scale': DRAG_SCALE, 'drag_anchor_src': list(DRAG_ANCHOR_SRC),
+        'drag_registration_src': [list(t) for t in DRAG_REGISTRATION_SRC], 'drag_feet_dy': feet_dy,
+        'walk_scale': WALK_SCALE, 'walk_views': list(WALK_VIEWS),
+        'tv_canvas': [TV_W, TV_H], 'tv_anchor': [TV_ANCHOR_X, TV_ANCHOR_Y],
+        'tv_scene_width': TV_SCENE_W, 'tv_icon': 'tv_bed_icon.png',
         'eat_frame_seconds': EAT_FRAME_SECONDS, 'eat_bite_seconds': EAT_BITE_SECONDS,
         'eat_finish_seconds': EAT_FINISH_SECONDS, 'eat_loop_frames': list(EAT_LOOP_FRAMES),
         'eat_scale': EAT_SCALE, 'eat_mouth_src': list(EAT_MOUTH_SRC),
         'pull_frame_seconds': list(PULL_FRAME_SECONDS), 'pull_step_source_px': PULL_STEP_SRC,
         'pull_rope_tip_src': [list(t) for t in PULL_ROPE_TIP_SRC], 'action_scale': ACTION_SCALE,
-        'source_sheets': ['orange_12', 'orange_6', 'tuxedo_12', 'tuxedo_6', 'white_12', 'white_6', 'actions_eat', 'actions_pull'],
+        'source_sheets': ['orange_12', 'orange_6', 'tuxedo_12', 'tuxedo_6', 'white_12', 'white_6', 'actions_eat', 'actions_pull',
+                          'drag_hang', 'tv_bed', 'tv_bed_icon', 'walk_white', 'walk_tuxedo', 'walk_peach', 'walk_orange'],
         'sources': 'tools/kitten_sources (утверждённые листы пользователя)',
     }
     (OUT / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
-    print('built', len(STYLE_SKIN), 'styles x', len(manifest['frames']), 'frames; walk_speed', round(WALK_SPEED, 2))
+    print('built', len(STYLE_SKIN), 'styles x', len(manifest['frames']), 'frames; walk_speed', round(WALK_SPEED, 2),
+          '; drag_feet_dy', feet_dy)
 
 
 if __name__ == '__main__':

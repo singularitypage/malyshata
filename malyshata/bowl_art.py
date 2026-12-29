@@ -3,9 +3,14 @@ from __future__ import annotations
 import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 
-from .theme import INK, INK_SOFT, draw_heart, draw_sparkle
+from .theme import INK, INK_SOFT, draw_heart, draw_sparkle, font
+
+# Постоянная кнопка «+» рядом с миской — единственный способ досыпать корм.
+BOWL_PLUS_DX = 37.0
+BOWL_PLUS_DY = -52.0
+BOWL_PLUS_R = 13.5
 
 
 def _clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -218,4 +223,64 @@ def paint_bowl_hint(p: QPainter, bowl, t: float) -> None:
     p.setPen(_pen(INK_SOFT, 2.6))
     p.drawLine(QPointF(cx - 4.5, cy), QPointF(cx + 4.5, cy))
     p.drawLine(QPointF(cx, cy - 4.5), QPointF(cx, cy + 4.5))
+    p.restore()
+
+
+def bowl_plus_center(bowl):
+    """Центр кнопки пополнения в координатах оверлея."""
+    return bowl.x + BOWL_PLUS_DX, bowl.y + BOWL_PLUS_DY
+
+
+def bowl_plus_hit(bowl, point) -> bool:
+    """Попал ли клик в кнопку «+» (вместе с плашкой цены)."""
+    cx, cy = bowl_plus_center(bowl)
+    x, y = point.x(), point.y()
+    if (x - cx) ** 2 + (y - cy) ** 2 <= (BOWL_PLUS_R + 3.0) ** 2:
+        return True
+    return abs(x - cx) <= 17.0 and cy + 7.0 <= y <= cy + 32.0
+
+
+def paint_bowl_plus(p: QPainter, bowl, t: float, hover: bool = False, cost: int | None = None) -> None:
+    """Круглая кнопка-плюсик с ценой в малышариках. Всегда видна рядом с миской."""
+    cx, cy = bowl_plus_center(bowl)
+    cy += math.sin(t * 2.6 + bowl.id * 0.9) * 1.4
+    if bowl.kind == 'water':
+        accent, soft = '#69b7e6', '#e3f4fd'
+    elif bowl.kind == 'treat':
+        accent, soft = '#e0a03d', '#fff1d6'
+    else:
+        accent, soft = '#e77f9c', '#fff0f4'
+    rr = BOWL_PLUS_R + (1.6 if hover else 0.0)
+    p.save()
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(66, 40, 60, 34))
+    p.drawEllipse(QRectF(cx - rr, cy - rr + 2.6, rr * 2.0, rr * 2.0))
+    p.setBrush(QColor(255, 252, 246, 250))
+    p.setPen(_pen(QColor(accent), 2.1 if not hover else 2.7))
+    p.drawEllipse(QRectF(cx - rr, cy - rr, rr * 2.0, rr * 2.0))
+    if hover:
+        p.setBrush(soft)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QRectF(cx - rr + 3.0, cy - rr + 3.0, (rr - 3.0) * 2.0, (rr - 3.0) * 2.0))
+    ink = QColor(accent).darker(135)
+    p.setPen(_pen(ink, 3.2))
+    p.drawLine(QPointF(cx - 5.2, cy), QPointF(cx + 5.2, cy))
+    p.drawLine(QPointF(cx, cy - 5.2), QPointF(cx, cy + 5.2))
+    if cost is not None:
+        p.setFont(font(9.0, QFont.Weight.DemiBold))
+        label = str(int(cost))
+        bw = 15.0 + 5.6 * len(label)
+        badge = QRectF(cx - bw / 2.0, cy + 11.0, bw, 14.0)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(65, 38, 57, 30))
+        p.drawRoundedRect(badge.translated(0.0, 1.4), 7.0, 7.0)
+        p.setBrush(QColor(255, 247, 232, 252))
+        p.setPen(_pen(QColor('#e6bd7c'), 1.3))
+        p.drawRoundedRect(badge, 7.0, 7.0)
+        # маленькая монетка-малышарик
+        p.setBrush(QColor('#ffd36f'))
+        p.setPen(_pen(QColor('#c78d2f'), 1.0))
+        p.drawEllipse(QRectF(badge.left() + 4.0, badge.center().y() - 3.4, 6.8, 6.8))
+        p.setPen(QColor('#8a5c22'))
+        p.drawText(badge.adjusted(10.0, -0.5, 0.0, 0.0), Qt.AlignmentFlag.AlignCenter, label)
     p.restore()
