@@ -51,6 +51,62 @@ def _set_windows_app_id() -> None:
             pass
 
 
+class LazyPhotoCovers:
+    """Ленивая галерея открыток: фото читается только в момент показа.
+
+    Раньше при запуске готовились все 11 обложек 744×700 — около 23 МБ,
+    которые лежали в памяти до конца работы. Теперь хранятся лишь текущая
+    и предыдущая открытки (LRU на две штуки), а остальные читаются с диска,
+    когда котик действительно принесёт фото.
+    """
+
+    def __init__(self, moments, *, max_cached: int = 2, width: int = 372,
+                 height: int = 350, dpr: float = 2.0):
+        self._moments = tuple(moments)
+        self._max_cached = max(1, int(max_cached))
+        self._width = int(width)
+        self._height = int(height)
+        self._dpr = float(dpr)
+        self._cache = {}
+        self._fallback = None
+        self.loads = 0
+
+    def __len__(self) -> int:
+        return len(self._moments)
+
+    def _prepare(self, path):
+        self.loads += 1
+        return prepare_photo_cover(str(path), width=self._width, height=self._height, dpr=self._dpr)
+
+    def _fallback_cover(self):
+        if self._fallback is None:
+            self._fallback = prepare_photo_cover(str(asset_path('default_photo.png')),
+                                                 width=self._width, height=self._height, dpr=self._dpr)
+        return self._fallback
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        total = len(self._moments)
+        if total == 0:
+            raise IndexError(index)
+        idx = int(index)
+        if idx < 0:
+            idx += total
+        if idx < 0 or idx >= total:
+            raise IndexError(index)
+        cover = self._cache.pop(idx, None)
+        if cover is None:
+            cover = self._prepare(self._moments[idx].photo_path)
+            if cover is None or cover.isNull():
+                cover = self._fallback_cover()
+        if cover is not None:
+            self._cache[idx] = cover
+            if len(self._cache) > self._max_cached:
+                self._cache.pop(next(iter(self._cache)))
+        return cover
+
+
 class MalyshataApp:
     def __init__(self, app: QApplication, lock: QLockFile):
         self.app = app
@@ -88,11 +144,10 @@ class MalyshataApp:
         self._last_wallet_save = time.monotonic()
         self.icon_bridge.attach_world(self.world)
         self.photo_covers = self._build_photo_covers()
-        self.photo_cover = self.photo_covers[0]
         self.overlay = Overlay(self.world, self.photo_covers, self.avail.topLeft(), self.avail.size())
         self.overlay.mode_changed.connect(self._on_mode_changed)
         self.dock = DockWindow()
-        self.dock.set_theme(str(self.settings.get('ui_theme', 'experimental')))
+        self.dock.set_theme('classic')
         self.dock.place_at_bottom_center(self.avail, self.settings.get('dock_pos'))
         self.dock.action.connect(self._on_dock_action)
         self.dock.moved.connect(self._on_dock_moved)
@@ -148,16 +203,9 @@ class MalyshataApp:
         self._update_timer.timeout.connect(self._auto_check_updates)
         self._update_timer.start()
 
-    def _build_photo_covers(self) -> list:
-        """Встроенная галерея: одиннадцать фото-моментов."""
-        covers = []
-        fallback = prepare_photo_cover(str(asset_path('default_photo.png')), width=372, height=350, dpr=2.0)
-        for moment in MOMENTS:
-            cover = prepare_photo_cover(str(moment.photo_path), width=372, height=350, dpr=2.0)
-            if cover is None or cover.isNull():
-                cover = fallback
-            covers.append(cover)
-        return covers
+    def _build_photo_covers(self) -> LazyPhotoCovers:
+        """Встроенная галерея: одиннадцать фото-моментов, читаются по требованию."""
+        return LazyPhotoCovers(MOMENTS, max_cached=2, width=372, height=350, dpr=2.0)
 
     def _show_first_run_toast(self) -> None:
         self.world.show_toast(
@@ -213,6 +261,10 @@ class MalyshataApp:
         self.act_restore_icons = QAction('Вернуть значки на место', self.tray_menu)
         self.act_restore_icons.triggered.connect(lambda: self.restore_desktop_icons())
         self.tray_menu.addAction(self.act_restore_icons)
+        self.act_clear_items = QAction('Убрать все предметы с рабочего стола', self.tray_menu)
+        self.act_clear_items.setToolTip('Миски, лежанки и ТВ-кровати; за ТВ-кровати малышарики вернутся')
+        self.act_clear_items.triggered.connect(lambda: self.clear_all_items())
+        self.tray_menu.addAction(self.act_clear_items)
         self.tray_menu.addSeparator()
 
         self.act_update = QAction('Проверить обновления…', self.tray_menu)
@@ -328,10 +380,10 @@ class MalyshataApp:
             elif key == 'water':
                 self.world.show_toast("Кликни по рабочему столу — налью водички. Esc — отмена.", 5.2)
             elif key == 'bed':
-                self.world.show_toast("Кликни по котику — постелю лежанку под него. Или по свободному месту — общую. Esc — отмена.", 5.8)
+                self.world.show_toast("Кликни по котику — постелю лежанку под него. Или по свободному месту — общую. Потом её можно перетащить, а ПКМ — убрать. Esc — отмена.", 6.2)
             elif key == 'tv':
                 self.world.show_toast(
-                    f"Кликни по котику — ТВ-кровать встанет под него, и он пойдёт смотреть. {TV_BED_COST} малышариков · Esc — отмена.", 5.8)
+                    f"Кликни по котику — ТВ-кровать встанет под него. {TV_BED_COST} малышариков · потяни — перетащить, ПКМ — убрать с возвратом монет. Esc — отмена.", 6.2)
             else:
                 self.world.show_toast("Кликни по рабочему столу — насыплю вкусняшек. Esc — отмена.", 5.2)
             return
@@ -563,6 +615,21 @@ class MalyshataApp:
             self.world.show_toast(text, 2.8)
         return restored
 
+    def clear_all_items(self, announce: bool = True) -> tuple[int, int]:
+        """Убрать все миски, лежанки и ТВ-кровати. Возвращает (убрано, возвращено монет)."""
+        removed, refund = self.world.remove_all_items()
+        if announce:
+            if removed:
+                text = f'Убрано предметов: {removed}'
+                if refund:
+                    text += f' · вернулось {refund} малышариков ♥'
+                else:
+                    text += ' ♥'
+            else:
+                text = 'На рабочем столе нет предметов ♥'
+            self.world.show_toast(text, 3.2)
+        return removed, refund
+
     # ------------------------------------------------------------------ обновления
     def _auto_check_updates(self) -> None:
         if self._quitting or self._settings_open or self._update_dialog_open or self._gift_open:
@@ -642,7 +709,8 @@ class MalyshataApp:
             names = [c.name for c in self.world.cats]
             dlg = SettingsDialog(self.settings, names, restore_callback=self.restore_desktop_icons,
                                  developer_callback=self._apply_developer_code,
-                                 spawn_cats_callback=self._spawn_developer_cats)
+                                 spawn_cats_callback=self._spawn_developer_cats,
+                                 items_callback=self.clear_all_items)
             # центрируем на экране
             dlg.adjustSize()
             avail = self.primary.availableGeometry()
@@ -700,9 +768,9 @@ class MalyshataApp:
         self.world.power_saving = power_saving
         self.world.night_schedule = bool(vals.get('night_schedule', self.settings.get('night_schedule', True)))
         self.settings['night_schedule'] = self.world.night_schedule
-        ui_theme = vals.get('ui_theme', self.settings.get('ui_theme', 'experimental'))
-        self.settings['ui_theme'] = 'classic' if ui_theme == 'classic' else 'experimental'
-        self.dock.set_theme(self.settings['ui_theme'])
+        # Выбор темы отключён — всегда классика 1.16.
+        self.settings['ui_theme'] = 'classic'
+        self.dock.set_theme('classic')
         sounds_on = bool(vals.get('sounds_on', self.settings.get('sounds_on', True)))
         self.settings['sounds_on'] = sounds_on
         self.sounds.set_enabled(sounds_on)

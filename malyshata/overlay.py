@@ -64,6 +64,10 @@ class Overlay(QWidget):
         if isinstance(photo_cover, (list, tuple)):
             self.photo_covers = list(photo_cover)
             self.photo_cover = next((p for p in self.photo_covers if p is not None and not p.isNull()), None)
+        elif photo_cover is not None and hasattr(photo_cover, '__len__') and hasattr(photo_cover, '__getitem__'):
+            # Ленивая галерея: QPixmap читается только при показе открытки.
+            self.photo_covers = photo_cover
+            self.photo_cover = None
         else:
             self.photo_cover = photo_cover
             self.photo_covers = None
@@ -481,6 +485,9 @@ class Overlay(QWidget):
             self._set_cursor('hand')
             return
         self._hover_tv_id = None
+        if self.world.bed_at(p) is not None:
+            self._set_cursor('hand')
+            return
         self._set_cursor('arrow')
 
     # ------------------------------------------------------------------ удержание и перетаскивание
@@ -514,6 +521,13 @@ class Overlay(QWidget):
                 return
             self._drag_kind = 'tvbed'
             self._drag_id = item_id
+        elif kind == 'bed':
+            bed = next((b for b in self.world.beds if b.id == item_id), None)
+            if bed is None or not self.world.begin_bed_drag(bed, self._pointer):
+                self._press_candidate = None
+                return
+            self._drag_kind = 'bed'
+            self._drag_id = item_id
         else:
             bowl = next((b for b in self.world.bowls if b.id == item_id), None)
             if bowl is None or not self.world.begin_bowl_drag(bowl, self._pointer):
@@ -542,6 +556,8 @@ class Overlay(QWidget):
             self.world.end_cat_drag()
         elif drag_kind == 'bowl':
             self.world.end_bowl_drag()
+        elif drag_kind == 'bed':
+            self.world.end_bed_drag()
         elif drag_kind == 'tvbed':
             self.world.end_tv_bed_drag()
         elif cand is not None and not cancelled and cand['kind'] == 'cat':
@@ -570,6 +586,17 @@ class Overlay(QWidget):
             if card is not None and card_contains(card, pos):
                 event.ignore()
                 return
+            # Если на лежанке спит котик, нижняя часть коврика — это сама лежанка:
+            # ПКМ по ней убирает лежанку и мягко будит соню. По голове — как раньше,
+            # отпускает только этого котика.
+            sleeper_bed = self.world.bed_at(pos)
+            if sleeper_bed is not None and self.world.bed_has_sleeper(sleeper_bed):
+                self.world.remove_bed(sleeper_bed)
+                self.world.show_toast('Лежанка убрана, соня проснулся ♥', 2.2)
+                self._update_hover(pos)
+                self.update()
+                event.accept()
+                return
             # ПКМ по конкретному котику — отпустить гулять только его.
             cat = self.world.cat_at(pos)
             if cat is not None and cat.mode not in ('leave', 'away'):
@@ -577,6 +604,33 @@ class Overlay(QWidget):
                 self._hover_cat_id = None
                 self._hover_bowl_id = None
                 self._hover_plus_bowl_id = None
+                self._update_hover(pos)
+                self.update()
+                event.accept()
+                return
+            # ПКМ по предмету — убрать его. Миска и лежанка бесплатные, а за
+            # ТВ-кровать при удалении возвращаются потраченные малышарики.
+            bowl = self.world.bowl_at(pos)
+            if bowl is not None and bowl.id != self.world.hold_bowl_id:
+                if self.world.remove_bowl(bowl):
+                    self.world.show_toast('Миска убрана ♥', 1.9)
+                    self._update_hover(pos)
+                    self.update()
+                    event.accept()
+                    return
+            tv_bed = self.world.tv_grip_at(pos)
+            if tv_bed is not None:
+                refund = self.world.remove_tv_bed(tv_bed)
+                self.world.show_toast(
+                    f'ТВ-кровать убрана, +{refund} малышариков ♥' if refund else 'ТВ-кровать убрана ♥', 2.5)
+                self._update_hover(pos)
+                self.update()
+                event.accept()
+                return
+            bed = self.world.bed_at(pos)
+            if bed is not None:
+                self.world.remove_bed(bed)
+                self.world.show_toast('Лежанка убрана ♥', 1.9)
                 self._update_hover(pos)
                 self.update()
                 event.accept()
@@ -598,10 +652,10 @@ class Overlay(QWidget):
                 chosen_cat = self.world.cat_at(pos)
                 if chosen_cat is not None:
                     bed = self.world.place_bed(chosen_cat.x, chosen_cat.y, owner_id=chosen_cat.id)
-                    self.world.show_toast(f"Лежанка для {chosen_cat.name} готова! Пусть отдыхает, где захочет ♥", 3.6)
+                    self.world.show_toast(f"Лежанка для {chosen_cat.name} готова! Потяни её — можно двигать, ПКМ — убрать ♥", 4.2)
                 else:
                     bed = self.world.place_bed(pos.x(), pos.y())
-                    self.world.show_toast("Общая лежанка готова! Кто захочет — придёт отдыхать ♥", 3.1)
+                    self.world.show_toast("Общая лежанка готова! Потяни её — можно двигать, ПКМ — убрать ♥", 4.2)
                 self.placement = None
                 self.mode_changed.emit(None)
                 self._last_frame = None
@@ -642,11 +696,11 @@ class Overlay(QWidget):
             self._last_frame = None
             self._click_through = None
             if kind == 'food':
-                self.world.show_toast("Ням-ням! Котики уже бегут к корму.", 3.3)
+                self.world.show_toast("Ням-ням! Котики уже бегут к корму. ПКМ по миске — убрать.", 3.7)
             elif kind == 'water':
-                self.world.show_toast("Водичка налита — мяу-мяу!", 3.1)
+                self.world.show_toast("Водичка налита — мяу-мяу! ПКМ по миске — убрать.", 3.7)
             else:
-                self.world.show_toast("Вкусняшки рассыпаны! Ням-ням… ♥", 3.1)
+                self.world.show_toast("Вкусняшки рассыпаны! Ням-ням… ПКМ по миске — убрать. ♥", 3.7)
             self.placed_bowl.emit(bowl)
             self._update_hover(pos)
             self.update()
@@ -699,6 +753,16 @@ class Overlay(QWidget):
             event.accept()
             return
 
+        # 4b) лежанка под спящим котиком: её нижняя часть — ручка для перетаскивания.
+        #     Клик по голове выше коврика по-прежнему гладит/будит самого котика.
+        sleeper_bed = self.world.bed_at(pos)
+        if sleeper_bed is not None and self.world.bed_has_sleeper(sleeper_bed):
+            self._begin_press_candidate('bed', sleeper_bed.id, pos)
+            self._set_cursor('hand')
+            self.update()
+            event.accept()
+            return
+
         # 5) котик, миска или пустая ТВ-кровать: короткий клик — погладить,
         #    удержание — поднять/перетащить. Клик по телу миски её НЕ пополняет.
         cat = self.world.cat_at(pos)
@@ -717,6 +781,13 @@ class Overlay(QWidget):
             return
         if grip_bed is not None:
             self._begin_press_candidate('tvbed', grip_bed.id, pos)
+            self._set_cursor('hand')
+            self.update()
+            event.accept()
+            return
+        bed = self.world.bed_at(pos)
+        if bed is not None:
+            self._begin_press_candidate('bed', bed.id, pos)
             self._set_cursor('hand')
             self.update()
             event.accept()

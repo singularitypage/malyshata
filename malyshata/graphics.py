@@ -4,8 +4,9 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 
-# Размер «ретро-пикселя»: кадр 280×208 превращается в 70×52 и растягивается обратно.
-PIXEL_BLOCK = 4
+# Размер «ретро-пикселя»: блок 2 px вместо прежних 4 — ретро-сетка остаётся,
+# но котики выглядят заметно мягче и детали мордочки не рассыпаются.
+PIXEL_BLOCK = 2
 _FILTER = False
 
 

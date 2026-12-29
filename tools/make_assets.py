@@ -15,7 +15,7 @@ sys.path.insert(0, ROOT)
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import (QColor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen,
-                           QRadialGradient)
+                           QPixmap, QRadialGradient)
 from PySide6.QtWidgets import QApplication
 
 from malyshata.cat_style import style_for_slot
@@ -618,11 +618,26 @@ def make_app_icon(path_png: str, path_ico: str) -> None:
         sleep_on_icon=False, look_front_until=999.0, blink_until=-1.0, next_blink_at=99.0,
     )
     pm = pixel_cat_pixmap(proxy, 0.5)
+    # Котик в логотипе и на ярлыке должен быть крупным. Раньше вписывался весь
+    # холст спрайта вместе с прозрачными полями, и мордочка занимала лишь треть
+    # иконки. Теперь обрезаем прозрачные поля по альфа-каналу и вписываем сам
+    # рисунок почти во всю внутреннюю площадь (запас 18 px до светлой рамки).
+    cat_img = pm.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+    left, top, right, bottom = cat_img.width(), cat_img.height(), -1, -1
+    for yy in range(cat_img.height()):
+        for xx in range(cat_img.width()):
+            if ((cat_img.pixel(xx, yy) >> 24) & 0xFF) >= 8:
+                left = min(left, xx); top = min(top, yy)
+                right = max(right, xx); bottom = max(bottom, yy)
+    if right <= left or bottom <= top:
+        left, top, right, bottom = 0, 0, cat_img.width() - 1, cat_img.height() - 1
+    cropped = QPixmap.fromImage(cat_img.copy(left, top, right - left + 1, bottom - top + 1))
     p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-    k = min(416.0 / pm.width(), 416.0 / pm.height())
-    tw, th = pm.width() * k, pm.height() * k
-    p.drawPixmap(QRectF(48.0 + (416.0 - tw) / 2.0, 40.0 + (416.0 - th) / 2.0, tw, th), pm,
-                 QRectF(0, 0, pm.width(), pm.height()))
+    box = 404.0
+    k = min(box / cropped.width(), box / cropped.height())
+    tw, th = cropped.width() * k, cropped.height() * k
+    p.drawPixmap(QRectF((size - tw) / 2.0, (size - th) / 2.0, tw, th), cropped,
+                 QRectF(0, 0, cropped.width(), cropped.height()))
     p.end()
     img.save(path_png)
     print('icon png:', path_png, img.size())
@@ -641,4 +656,10 @@ def main() -> None:
     print('fonts:', len(__import__('PySide6.QtGui', fromlist=['QFontDatabase']).QFontDatabase.families()))
 
 if __name__ == '__main__':
-    main()
+    if '--icon-only' in sys.argv:
+        # Быстро пересобрать только иконку (и .ico для ярлыка), не трогая портрет.
+        _app = QApplication(sys.argv)
+        _assets = os.path.join(ROOT, 'malyshata', 'assets')
+        make_app_icon(os.path.join(_assets, 'app_icon.png'), os.path.join(_assets, 'app_icon.ico'))
+    else:
+        main()

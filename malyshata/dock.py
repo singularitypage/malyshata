@@ -193,14 +193,14 @@ class DockWindow(QWidget):
         self.wallet = 0
         self.buttons: dict[str, DockButton] = {}
         specs = (
-            ('food', 'Корм', 'food', 'Покормить: поставить миску с кормом', '#ff93ad'),
-            ('treats', 'Вкусняшки', 'treats', 'Угостить вкусняшками: насыпать лакомство', '#f0ad46'),
-            ('water', 'Вода', 'water', 'Поставить водичку', '#76bfe8'),
+            ('food', 'Корм', 'food', 'Покормить: поставить миску с кормом · миску можно перетащить, ПКМ — убрать', '#ff93ad'),
+            ('treats', 'Вкусняшки', 'treats', 'Угостить вкусняшками: насыпать лакомство · ПКМ по миске — убрать', '#f0ad46'),
+            ('water', 'Вода', 'water', 'Поставить водичку · миску можно перетащить, ПКМ — убрать', '#76bfe8'),
             ('rod', 'Удочка', 'rod', 'Удочка с рыбкой: котики будут за ней бегать', '#ffa283'),
             ('call', 'Позвать', 'call', 'Позвать всех котиков к курсору', '#f3b553'),
             ('photo', 'Сюрприз', 'photo', 'Романтическая открытка с тёплыми словами', '#bb9bea'),
-            ('bed', 'Лежанка', 'bed', 'Постелить лежанку: кликни по котику или по свободному месту', '#e79ab5'),
-            ('tv', 'Телевизор', 'tv', 'Телевизор с кроватью за 150 малышариков · кликни по котику, чтобы поставить кроватку под него', '#8fa8e7'),
+            ('bed', 'Лежанка', 'bed', 'Постелить лежанку: кликни по котику или по свободному месту · потом её можно перетащить, ПКМ — убрать', '#e79ab5'),
+            ('tv', 'Телевизор', 'tv', 'Телевизор с кроватью за 150 малышариков · перетаскивается мышью, ПКМ — убрать и вернуть малышарики', '#8fa8e7'),
             ('release', 'Отпустить', 'leave',
              'Отпустить всех котиков гулять за край экрана · вернуть — кнопка «Позвать»', '#e7b06a'),
         )
@@ -339,10 +339,10 @@ class DockWindow(QWidget):
         p.setBrush(border)
         p.setPen(Qt.PenStyle.NoPen)  # без контурной рамки — только тёплая заливка и тень
         p.drawRoundedRect(PANEL_RECT, 30, 30)
-        logo_rect = QRectF(34, 32, 50, 50)
+        logo_rect = QRectF(30, 30, 56, 56)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(255, 255, 255, 100))
-        p.drawRoundedRect(logo_rect.adjusted(-3, -3, 3, 3), 17, 17)
+        p.drawRoundedRect(logo_rect.adjusted(-2, -2, 2, 2), 18, 18)
         if not self._logo.isNull():
             p.drawPixmap(logo_rect, self._logo, QRectF(0, 0, self._logo.width(), self._logo.height()))
         tf = font(17.0, QFont.Weight.Bold)
@@ -366,10 +366,10 @@ class DockWindow(QWidget):
         p.setBrush(bg)
         p.setPen(Qt.PenStyle.NoPen)  # чистое стекло: без внешней и внутренней обводки
         p.drawRoundedRect(PANEL_RECT, 30, 30)
-        logo_rect = QRectF(34, 32, 50, 50)
+        logo_rect = QRectF(30, 30, 56, 56)
         p.setBrush(QColor(255, 255, 255, 28))
         p.setPen(Qt.PenStyle.NoPen)  # мягкая подложка логотипа без рамки
-        p.drawRoundedRect(logo_rect.adjusted(-3, -3, 3, 3), 17, 17)
+        p.drawRoundedRect(logo_rect.adjusted(-2, -2, 2, 2), 18, 18)
         if not self._logo.isNull():
             p.drawPixmap(logo_rect, self._logo, QRectF(0, 0, self._logo.width(), self._logo.height()))
         tf = font(17.0, QFont.Weight.Bold)
@@ -385,77 +385,78 @@ class DockWindow(QWidget):
         draw_heart(p, QPointF(947, 94), 10.0, QColor(132, 170, 255, 165), rotation=-8)
 
     def _paint_wallet(self, p: QPainter) -> None:
-        """Красивая капсула малышариков: сияющая монетка, крупное число и мягкая подпись."""
+        """Заметная капсула малышариков: крупное число, подпись под ним и сияющая монетка."""
         dark = self._theme == 'experimental'
         number = str(self.wallet)
         unit = _coins_word(self.wallet)
-        max_w = 128.0  # от x=92 до разделителя на x=224
-        num_size, unit_size = 12, 9
+        max_w = 132.0  # от x=92 до разделителя на x=224
+        num_size, unit_size = 16, 9.5
         while True:
-            nf = font(num_size, QFont.Weight.Bold)
-            uf = font(unit_size, QFont.Weight.Medium)
+            nf = font(num_size, QFont.Weight.Bold, 'Georgia')
+            uf = font(unit_size, QFont.Weight.DemiBold)
             nfm, ufm = QFontMetricsF(nf), QFontMetricsF(uf)
-            gap = 3.0
-            text_w = nfm.horizontalAdvance(number) + gap + ufm.horizontalAdvance(unit)
-            if 23.0 + text_w + 10.0 <= max_w or num_size <= 8:
+            if max(nfm.horizontalAdvance(number), ufm.horizontalAdvance(unit)) + 31.0 <= max_w or num_size <= 9:
                 break
             num_size -= 1
-            unit_size = max(7, unit_size - 1)
-        number_text = number
-        available = max_w - 33.0
-        if text_w > available:
-            number_text = nfm.elidedText(number, Qt.TextElideMode.ElideRight,
-                                         max(12.0, available - ufm.horizontalAdvance(unit) - gap))
-        pill_w = int(round(min(max_w, 23.0 + nfm.horizontalAdvance(number_text) + gap +
-                              ufm.horizontalAdvance(unit) + 10.0)))
-        pill = QRectF(92.0, 79.0, float(pill_w), 19.0)
-        # мягкая тень
+            unit_size = max(8.0, unit_size - 0.4)
+        unit_text = unit
+        text_space = max_w - 30.0
+        if ufm.horizontalAdvance(unit_text) > text_space:
+            unit_text = ufm.elidedText(unit_text, Qt.TextElideMode.ElideRight, text_space)
+        pill = QRectF(92.0, 77.0, max_w, 30.0)
+        # мягкая тень под капсулой
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 66) if dark else QColor(120, 77, 39, 30))
-        p.drawRoundedRect(pill.translated(0.0, 1.5), 9.5, 9.5)
-        # стеклянно-золотая заливка без рамки
+        p.setBrush(QColor(0, 0, 0, 80) if dark else QColor(125, 80, 38, 38))
+        p.drawRoundedRect(pill.translated(0.0, 1.8), 15.0, 15.0)
+        # тёплая золотистая / стеклянная заливка без рамки
         grad = QLinearGradient(0, pill.top(), 0, pill.bottom())
         if dark:
-            grad.setColorAt(0.0, QColor(82, 64, 102, 210))
-            grad.setColorAt(0.5, QColor(50, 45, 84, 212))
-            grad.setColorAt(1.0, QColor(28, 27, 58, 220))
+            grad.setColorAt(0.0, QColor(98, 72, 96, 225))
+            grad.setColorAt(0.55, QColor(60, 48, 79, 225))
+            grad.setColorAt(1.0, QColor(34, 29, 58, 228))
         else:
-            grad.setColorAt(0.0, QColor(255, 253, 244, 250))
-            grad.setColorAt(0.5, QColor(255, 246, 224, 250))
-            grad.setColorAt(1.0, QColor(255, 224, 188, 250))
+            grad.setColorAt(0.0, QColor(255, 253, 242, 252))
+            grad.setColorAt(0.55, QColor(255, 239, 205, 252))
+            grad.setColorAt(1.0, QColor(255, 214, 160, 252))
         p.setBrush(grad)
         p.setPen(Qt.PenStyle.NoPen)
-        p.drawRoundedRect(pill, 9.5, 9.5)
+        p.drawRoundedRect(pill, 15.0, 15.0)
         # блик по верхнему краю капсулы
-        p.setBrush(QColor(255, 255, 255, 26 if dark else 90))
-        p.drawRoundedRect(QRectF(pill.left() + 6.0, pill.top() + 2.0, pill.width() - 12.0, 2.6), 1.3, 1.3)
-        # сияющая монетка
-        coin_c = QPointF(pill.left() + 11.0, pill.center().y() + 0.1)
-        glow = QRadialGradient(coin_c.x(), coin_c.y(), 10.5)
-        glow.setColorAt(0.0, QColor(255, 222, 138, 125))
+        p.setBrush(QColor(255, 255, 255, 34 if dark else 115))
+        p.drawRoundedRect(QRectF(pill.left() + 9.0, pill.top() + 2.2, pill.width() - 18.0, 3.0), 1.5, 1.5)
+        # крупная сияющая монетка
+        coin_c = QPointF(pill.left() + 13.0, pill.center().y())
+        glow = QRadialGradient(coin_c.x(), coin_c.y(), 15.0)
+        glow.setColorAt(0.0, QColor(255, 222, 138, 150))
+        glow.setColorAt(0.55, QColor(255, 214, 120, 52))
         glow.setColorAt(1.0, QColor(255, 222, 138, 0))
         p.setBrush(glow)
-        p.drawEllipse(coin_c, 10.5, 10.5)
-        coin = QRadialGradient(coin_c.x() - 2.0, coin_c.y() - 2.1, 8.2)
-        coin.setColorAt(0.0, QColor('#fff6c9'))
-        coin.setColorAt(0.45, QColor('#ffd969'))
-        coin.setColorAt(0.82, QColor('#eeb13c'))
-        coin.setColorAt(1.0, QColor('#c98a25'))
+        p.drawEllipse(coin_c, 15.0, 15.0)
+        coin = QRadialGradient(coin_c.x() - 2.6, coin_c.y() - 2.8, 10.8)
+        coin.setColorAt(0.0, QColor('#fffbe5'))
+        coin.setColorAt(0.38, QColor('#ffe37c'))
+        coin.setColorAt(0.78, QColor('#f2b63f'))
+        coin.setColorAt(1.0, QColor('#c98620'))
         p.setBrush(coin)
-        p.drawEllipse(coin_c, 6.4, 6.4)
+        p.drawEllipse(coin_c, 9.2, 9.2)
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(QPen(QColor(255, 247, 206, 145), 0.9))
-        p.drawEllipse(coin_c, 4.7, 4.7)
-        draw_sparkle(p, QPointF(coin_c.x() + 0.2, coin_c.y() + 0.3), 4.0, '#fffbe2', rotation=18)
-        # число и подпись разными кеглями — сумма читается легче
-        text_x = pill.left() + 21.0
-        baseline = pill.center().y() + nfm.capHeight() / 2.0 - 0.3
+        p.setPen(QPen(QColor(255, 247, 206, 175), 1.15))
+        p.drawEllipse(coin_c, 6.7, 6.7)
+        p.setPen(QPen(QColor(160, 104, 24, 95), 0.8))
+        p.drawEllipse(coin_c, 9.2, 9.2)
+        draw_sparkle(p, QPointF(coin_c.x() + 0.4, coin_c.y() + 0.4), 5.8, '#fffbe8', rotation=18)
+        # число — крупно и контрастно; подпись — второй строкой, чтобы всё читалось
+        text_x = pill.left() + 26.5
+        num_baseline = pill.top() + 14.4
         p.setFont(nf)
-        p.setPen(QColor('#ffe9b2') if dark else QColor('#8a571f'))
-        p.drawText(QPointF(text_x, baseline), number_text)
+        # лёгкая тень придаёт цифрам объём и помогает читаться на любом фоне
+        p.setPen(QColor(255, 255, 255, 130) if dark else QColor(255, 255, 255, 160))
+        p.drawText(QPointF(text_x, num_baseline + 1.0), number)
+        p.setPen(QColor('#ffe7a6') if dark else QColor('#6b3e14'))
+        p.drawText(QPointF(text_x, num_baseline), number)
         p.setFont(uf)
-        p.setPen(QColor('#cdb78c') if dark else QColor('#a37a48'))
-        p.drawText(QPointF(text_x + nfm.horizontalAdvance(number_text) + gap, baseline), unit)
+        p.setPen(QColor('#f0d29a') if dark else QColor('#94622c'))
+        p.drawText(QPointF(text_x + 0.5, pill.bottom() - 4.0), unit_text)
 
     def _paint_divider(self, p: QPainter, color: QColor, alpha: int) -> None:
         line_grad = QLinearGradient(224, 28, 224, 90)

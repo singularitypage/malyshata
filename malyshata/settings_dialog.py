@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
 from . import __version__
@@ -10,7 +10,7 @@ from .cat_style import STYLES
 from .changelog_dialog import ChangelogDialog
 from .config import asset_path
 from .theme import font
-from .ui_theme import DEFAULT_UI_THEME, THEME_BUTTON_LABELS, normalize_ui_theme
+from .ui_theme import DEFAULT_UI_THEME, normalize_ui_theme
 from .win_effects import apply_acrylic
 
 
@@ -161,12 +161,14 @@ class SettingsDialog(QDialog):
     """Романтичное окно настроек: ползунки, мягкие переключатели, без лишнего."""
 
     def __init__(self, settings: dict, cat_names: list[str] | None = None, parent=None,
-                 restore_callback=None, developer_callback=None, spawn_cats_callback=None):
+                 restore_callback=None, developer_callback=None, spawn_cats_callback=None,
+                 items_callback=None):
         super().__init__(parent)
         self._settings = dict(settings)
         self._restore_callback = restore_callback
         self._developer_callback = developer_callback
         self._spawn_cats_callback = spawn_cats_callback
+        self._items_callback = items_callback
         self.setWindowTitle('Настройки Малышат')
         self.setWindowIcon(QIcon(str(asset_path('app_icon.ico'))))
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
@@ -283,7 +285,7 @@ class SettingsDialog(QDialog):
             count_max = normal_limit
             count = min(count, normal_limit)
         self.count_row = SliderRow('Сколько котиков гуляет?',
-                                   'Первым всегда появляется Буся — он и засыпает на значке первым',
+                                   'Первым всегда появляется Буся, за ним — Барсик, потом остальные',
                                    1, count_max, count, _count_word, ('1', str(count_max)), company)
         cv.addWidget(self.count_row)
         left.addWidget(company)
@@ -306,31 +308,30 @@ class SettingsDialog(QDialog):
                                  object_name='MutedLabel', size=12.2))
         left.addWidget(graphics)
 
-        # ---- оформление: классика 1.16 или экспериментальное тёмное стекло
-        look = self._card()
-        lv = QVBoxLayout(look)
-        lv.setContentsMargins(20, 14, 20, 14)
-        lv.setSpacing(5)
-        lv.addWidget(self._label('Оформление', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
-        lv.addWidget(self._label('Эксперимент — тёмное полупрозрачное стекло в духе Artisha Connect. Классика — тёплый светлый стиль 1.16. Применится после сохранения.',
+        # ---- предметы на рабочем столе: перетаскивание, удаление и возврат монет
+        things = self._card()
+        tv = QVBoxLayout(things)
+        tv.setContentsMargins(20, 14, 20, 14)
+        tv.setSpacing(5)
+        tv.addWidget(self._label('Предметы на столе', object_name='CardTitle', size=18.0,
+                                  weight=QFont.Weight.Bold))
+        tv.addWidget(self._label('Миски, лежанки и ТВ-кровати можно перетаскивать, а ПКМ по предмету — убрать. Кнопка ниже убирает всё сразу; за ТВ-кровати малышарики вернутся.',
                                  object_name='MutedLabel', size=12.2))
-        theme_row = QHBoxLayout()
-        theme_row.setSpacing(8)
-        self.theme_group = QButtonGroup(self)
-        self.theme_group.setExclusive(True)
-        self.theme_buttons = {}
-        for theme in ('experimental', 'classic'):
-            button = QPushButton(THEME_BUTTON_LABELS[theme], look)
-            button.setObjectName('ChoiceButton')
-            button.setCheckable(True)
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setToolTip('Экспериментальное тёмное стекло' if theme == 'experimental' else 'Тёплый классический стиль 1.16')
-            self.theme_group.addButton(button)
-            theme_row.addWidget(button, 1)
-            self.theme_buttons[theme] = button
-        self.theme_buttons[self._theme].setChecked(True)
-        lv.addLayout(theme_row)
-        left.addWidget(look)
+        items_row = QHBoxLayout()
+        items_row.setSpacing(12)
+        self.btn_clear_items = QPushButton('Убрать все предметы', things)
+        self.btn_clear_items.setObjectName('SoftButton')
+        self.btn_clear_items.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_clear_items.setToolTip('Убрать все миски, лежанки и ТВ-кровати; потраченные на ТВ-кровати малышарики вернутся')
+        self.btn_clear_items.clicked.connect(self._clear_items)
+        items_row.addWidget(self.btn_clear_items)
+        self.items_status = QLabel('', things)
+        self.items_status.setObjectName('MutedLabel')
+        self.items_status.setWordWrap(True)
+        items_row.addWidget(self.items_status, 1)
+        tv.addLayout(items_row)
+        left.addWidget(things)
+        # Выбор темы отключён: используется только классика 1.16.
         left.addStretch(1)
 
         # ---- характер и забота
@@ -531,6 +532,23 @@ class SettingsDialog(QDialog):
         self.restore_status.setText('Готово: значки снова на своих местах ♥' if n
                                     else 'Все значки уже на своих местах ♥')
 
+    def _clear_items(self) -> None:
+        if self._items_callback is None:
+            self.items_status.setText('Кнопка доступна в приложении')
+            return
+        try:
+            removed, refund = self._items_callback(False)
+        except Exception:
+            self.items_status.setText('Не удалось убрать предметы')
+            return
+        if removed:
+            text = f'Убрано предметов: {removed}'
+            if refund:
+                text += f' · вернулось {refund} малышариков ♥'
+            self.items_status.setText(text + ' ♥')
+        else:
+            self.items_status.setText('На столе пока нет предметов ♥')
+
     def result_values(self) -> dict:
         return {
             'cursor_chase': self.chk_chase.isChecked(),
@@ -543,8 +561,7 @@ class SettingsDialog(QDialog):
             'icon_stealing': self.chk_steal.isChecked(),
             'pixel_filter': self.chk_pixel.isChecked(),
             'power_saving': self.chk_power.isChecked(),
-            'ui_theme': next((theme for theme, button in self.theme_buttons.items() if button.isChecked()),
-                             self._theme),
+            'ui_theme': 'classic',
             'night_schedule': self.chk_night.isChecked(),
         }
 

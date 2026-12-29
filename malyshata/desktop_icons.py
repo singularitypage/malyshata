@@ -35,6 +35,13 @@ LVM_GETITEMRECT = 0x100E
 LVM_SETITEMPOSITION = 0x100F
 LVM_GETITEMPOSITION = 0x1010
 LVM_GETITEMTEXTW = 0x1073
+LVM_SETEXTENDEDLISTVIEWSTYLE = 0x1036
+LVM_GETEXTENDEDLISTVIEWSTYLE = 0x1037
+LVS_EX_SNAPTOGRID = 0x00080000
+
+# Список значков рабочего стола ищем один раз и переиспользуем, пока окно живо.
+# При перетаскивании значков это сотни миллисекунд экономии на каждом кадре.
+_LV_CACHE: tuple[int, int] | None = None
 
 
 def _find_desktop_listview() -> tuple[int, int] | tuple[None, None]:
@@ -65,6 +72,57 @@ def _find_desktop_listview() -> tuple[int, int] | tuple[None, None]:
                 user32.GetWindowThreadProcessId(lv, ctypes.byref(pid))
                 return int(lv), int(pid.value)
     return None, None
+
+
+def _cached_desktop_listview() -> tuple[int, int] | tuple[None, None]:
+    """Кэшированный хендл списка значков; при перезапуске проводника найдёт заново."""
+    global _LV_CACHE
+    if _LV_CACHE is not None:
+        lv, pid = _LV_CACHE
+        try:
+            if ctypes.windll.user32.IsWindow(lv):
+                return lv, pid
+        except Exception:
+            pass
+        _LV_CACHE = None
+    lv, pid = _find_desktop_listview()
+    if lv and pid:
+        _LV_CACHE = (int(lv), int(pid))
+        return _LV_CACHE
+    return lv, pid
+
+
+def set_desktop_icon_snap(enabled: bool) -> bool:
+    """Включить/снять привязку ярлыков к сетке рабочего стола на время переноса.
+
+    Проводник по умолчанию включает LVS_EX_SNAPTOGRID: тогда LVM_SETITEMPOSITION
+    округляет позицию до клетки, и значок «прыгает блоками». Пока котик тащит
+    ярлык, привязку снимаем, а после переноса возвращаем как было.
+    """
+    if os.name != 'nt':
+        return False
+    user32 = _user32_args()
+    lv, _pid = _cached_desktop_listview()
+    if not lv:
+        return False
+    old = int(user32.SendMessageW(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0)) & 0xFFFFFFFF
+    new = (old | LVS_EX_SNAPTOGRID) if enabled else (old & ~LVS_EX_SNAPTOGRID)
+    if new == old:
+        return True
+    user32.SendMessageW(lv, LVM_SETEXTENDEDLISTVIEWSTYLE, LVS_EX_SNAPTOGRID, new)
+    now = int(user32.SendMessageW(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0)) & 0xFFFFFFFF
+    return bool(now & LVS_EX_SNAPTOGRID) == bool(enabled)
+
+
+def desktop_icon_snap_enabled() -> bool | None:
+    if os.name != 'nt':
+        return None
+    user32 = _user32_args()
+    lv, _pid = _cached_desktop_listview()
+    if not lv:
+        return None
+    style = int(user32.SendMessageW(lv, LVM_GETEXTENDEDLISTVIEWSTYLE, 0, 0)) & 0xFFFFFFFF
+    return bool(style & LVS_EX_SNAPTOGRID)
 
 
 def _kernel32_args():
@@ -106,7 +164,7 @@ def query_desktop_icons() -> list[DesktopIconInfo]:
         return []
     user32 = _user32_args()
     kernel32 = _kernel32_args()
-    lv, pid = _find_desktop_listview()
+    lv, pid = _cached_desktop_listview()
     if not lv or not pid:
         return []
     PROCESS_VM = 0x0008 | 0x0010 | 0x0020 | 0x0400
@@ -173,7 +231,7 @@ def get_desktop_icon_position(index: int) -> tuple[int, int] | None:
         return None
     user32 = _user32_args()
     kernel32 = _kernel32_args()
-    lv, pid = _find_desktop_listview()
+    lv, pid = _cached_desktop_listview()
     if not lv or not pid:
         return None
     handle = kernel32.OpenProcess(0x0008 | 0x0010 | 0x0020 | 0x0400, False, pid)
@@ -191,18 +249,33 @@ def get_desktop_icon_position(index: int) -> tuple[int, int] | None:
 
 
 def set_desktop_icon_position(index: int, raw_x: int, raw_y: int) -> tuple[int, int] | None:
-    """Передвигает значок (LVM_SETITEMPOSITION) и возвращает фактическую позицию после привязки к сетке."""
+    """Передвигает значок и возвращает фактическую позицию.
+
+    Открытие процесса и буфер в памяти проводника переиспользуются для чтения
+    результата — это вдвое меньше обращений к системе на каждый кадр переноса.
+    """
     if os.name != 'nt':
         return None
     user32 = _user32_args()
     kernel32 = _kernel32_args()
-    lv, pid = _find_desktop_listview()
+    lv, pid = _cached_desktop_listview()
     if not lv or not pid:
         return None
-    lp = ((int(raw_y) & 0xFFFF) << 16) | (int(raw_x) & 0xFFFF)
-    if not user32.SendMessageW(lv, LVM_SETITEMPOSITION, int(index), lp):
+    handle = kernel32.OpenProcess(0x0008 | 0x0010 | 0x0020 | 0x0400, False, pid)
+    if not handle:
         return None
-    return get_desktop_icon_position(index)
+    remote = kernel32.VirtualAllocEx(handle, None, 8, 0x1000 | 0x2000, 0x04)
+    if not remote:
+        kernel32.CloseHandle(handle)
+        return None
+    try:
+        lp = ((int(raw_y) & 0xFFFF) << 16) | (int(raw_x) & 0xFFFF)
+        if not user32.SendMessageW(lv, LVM_SETITEMPOSITION, int(index), lp):
+            return None
+        return _read_icon_position(lv, handle, remote, int(index))
+    finally:
+        kernel32.VirtualFreeEx(handle, ctypes.c_void_p(remote), 0, 0x8000)
+        kernel32.CloseHandle(handle)
 
 
 def fallback_icon_anchors(width: float, height: float) -> list[tuple[float, float]]:

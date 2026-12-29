@@ -174,7 +174,7 @@ def test_busya_is_the_first_cat_and_others_keep_their_order():
     from malyshata.cat_style import STYLES, style_for_slot
     w = make_world(cat_count=7)
     assert w.cats[0].style.key == 'busya' and w.cats[0].style.name == 'Буся'
-    assert [c.style.key for c in w.cats] == ['busya', 'miya', 'luna', 'tofu', 'persik', 'vanil', 'chernika']
+    assert [c.style.key for c in w.cats] == ['busya', 'tofu', 'miya', 'luna', 'persik', 'vanil', 'chernika']
     assert [style_for_slot(i).key for i in range(len(STYLES))] == [c.style.key for c in w.cats]
     # и одинокой первой кошечкой тоже становится Буся
     assert make_world(cat_count=1).cats[0].style.key == 'busya'
@@ -183,7 +183,7 @@ def test_busya_is_the_first_cat_and_others_keep_their_order():
 def test_tofu_is_now_barsik_but_style_key_is_stable():
     from malyshata.cat_style import STYLES, style_for_key
     assert style_for_key('tofu').name == 'Барсик'
-    assert [s.name for s in STYLES] == ['Буся', 'Мия', 'Луна', 'Барсик', 'Персик', 'Черничка', 'Ваниль']
+    assert [s.name for s in STYLES] == ['Буся', 'Барсик', 'Мия', 'Луна', 'Персик', 'Ваниль', 'Черничка']
 
 
 def test_bowl_can_be_found_by_hit_test_and_long_run_is_stable():

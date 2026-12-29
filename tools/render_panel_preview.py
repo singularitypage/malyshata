@@ -24,11 +24,12 @@ def backdrop(w, h, dark):
         p.setBrush(QColor(12, 22, 44, 120) if dark else QColor(255, 250, 245, 145))
         p.drawRoundedRect(QRectF(x * w, y * h, ww * w, hh * h), 16, 16)
     p.end(); return im
-for theme, name in (('experimental', 'dock_experimental.png'), ('classic', 'dock_classic.png')):
+# Выбор темы отключён: панель всегда в классике 1.16.
+for theme, name in (('classic', 'dock_classic.png'),):
     d = DockWindow(); d.set_wallet(99531); d.set_theme(theme); d.show(); app.processEvents()
     shot = d.grab(); d.hide()
     W, H = OUTER_W + 80, OUTER_H + 80
-    bg = backdrop(W, H, theme == 'experimental')
+    bg = backdrop(W, H, False)
     p = QPainter(bg); p.drawPixmap(40, 36, shot); p.end()
     bg.save(os.path.join(ROOT, 'screenshots', name))
     print(theme, 'panel saved', shot.size().toTuple())

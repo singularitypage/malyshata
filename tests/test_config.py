@@ -14,7 +14,7 @@ def test_settings_roundtrip_and_validation(tmp_path, monkeypatch):
     assert s['icon_curiosity'] == 55 and s['icon_mischief'] == 4
     assert s['sounds_on'] is True and s['icon_stealing'] is True
     assert s['pixel_filter'] is False and s['power_saving'] is False
-    assert s['ui_theme'] == 'experimental'
+    assert s['ui_theme'] == 'classic'
     assert s['night_schedule'] is True
     assert 'photo' not in s
     s['cat_count'] = 99
@@ -55,7 +55,10 @@ def test_ui_theme_setting_accepts_classic_and_falls_back(tmp_path, monkeypatch):
     (data / 'settings.json').write_text(json.dumps({'ui_theme': 'classic'}), encoding='utf-8')
     assert config.load_settings()['ui_theme'] == 'classic'
     (data / 'settings.json').write_text(json.dumps({'ui_theme': 'чего-то неизвестное'}), encoding='utf-8')
-    assert config.load_settings()['ui_theme'] == 'experimental'
+    assert config.load_settings()['ui_theme'] == 'classic'
+    # Выбор темы отключён: даже старая экспериментальная настройка становится классикой.
+    (data / 'settings.json').write_text(json.dumps({'ui_theme': 'experimental'}), encoding='utf-8')
+    assert config.load_settings()['ui_theme'] == 'classic'
 
 
 def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
@@ -77,8 +80,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_20_0_everywhere():
-    assert __version__ == config.APP_VERSION == '1.20.0'
+def test_version_is_1_21_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.21.0'
 
 
 def test_resources_are_found():

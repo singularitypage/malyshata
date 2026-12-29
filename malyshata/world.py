@@ -145,6 +145,9 @@ class Cat:
     drag_phase: float = 0.0
     leave_dir: int = 0
     tv_bed_id: int | None = None
+    # Куда положим котика после мягкой посадки: на лежанку или к ТВ.
+    drop_bed_id: int | None = None
+    drop_tv_id: int | None = None
 
     @property
     def name(self) -> str:
@@ -184,6 +187,7 @@ class TvBed:
     last_watcher_id: int | None = None
     born: float = 0.0
     next_at: float = 0.0
+    price_paid: int = 0  # сколько малышариков заплатили при покупке — вернётся при удалении
 
 
 @dataclass
@@ -266,6 +270,9 @@ class World:
         self.hold_tv_id: int | None = None
         self.tv_drag_dx = 0.0
         self.tv_drag_dy = 0.0
+        self.hold_bed_id: int | None = None
+        self.bed_drag_dx = 0.0
+        self.bed_drag_dy = 0.0
         self.particles: list[Particle] = []
         self.card: CardState | None = None
         names = list(icon_names) if icon_names is not None else []
@@ -281,6 +288,9 @@ class World:
         self.icon_stealing = bool(icon_stealing)
         self._last_curious_icon = -1
         self.on_icon_moved = None  # app подключает сюда перенос настоящего значка
+        # app временно снимает привязку значков к сетке, пока котик тащит ярлык
+        self.on_icon_drag_state = None
+        self._icon_drag_active = False
 
         self.cursor = QPointF(self.W * 0.5, self.H * 0.55)
         self.prev_cursor = QPointF(self.cursor)
@@ -618,6 +628,7 @@ class World:
             self.cursor_vx *= decay
             self.cursor_vy *= decay
         self._follow_dragged_bowl()
+        self._follow_dragged_bed()
         self._follow_dragged_tv()
         self._update_fish(dt)
         self._update_wallet_income(dt)
@@ -636,6 +647,7 @@ class World:
         self._icon_curiosity_tick()
         self._icon_mischief_tick()
         self._tv_tick()
+        self._sync_icon_drag_state()
 
     # ------------------------------------------------------------------ cat state helpers
     def _enter_sit(self, cat: Cat, delay: float | None = None) -> None:
@@ -655,6 +667,8 @@ class World:
         cat.sleep_until = 0.0
         cat.curious_icon = None
         cat.carrying_icon = None
+        cat.drop_bed_id = None
+        cat.drop_tv_id = None
         cat.walk_dir = ''
         cat.drag_angle = 0.0
         cat.drag_ang_vel = 0.0
@@ -806,6 +820,107 @@ class World:
                 return bed
         return None
 
+    def bed_has_sleeper(self, bed: Bed) -> bool:
+        """Спит ли на этой лежанке котик (тогда её нижнюю часть можно схватить за коврик)."""
+        return any(c.sleep_bed_id == bed.id and c.mode == 'sleep' for c in self.cats)
+
+    # ------------------------------------------------------------------ перетаскивание лежанок
+    def _bed_by_id(self, bid: int | None) -> Bed | None:
+        if bid is None:
+            return None
+        for bed in self.beds:
+            if bed.id == bid:
+                return bed
+        return None
+
+    def held_bed(self) -> Bed | None:
+        return self._bed_by_id(self.hold_bed_id)
+
+    def begin_bed_drag(self, bed: Bed, point: QPointF | None = None) -> bool:
+        """Взять лежанку за коврик. Сонный котик на ней едет вместе с лежанкой."""
+        if bed not in self.beds or self.hold_bed_id is not None:
+            return False
+        if self.hold_bowl_id is not None or self.hold_tv_id is not None:
+            return False
+        if point is None:
+            point = self.cursor
+        self.hold_bed_id = bed.id
+        self.bed_drag_dx = bed.x - float(point.x())
+        self.bed_drag_dy = bed.y - float(point.y())
+        return True
+
+    def _follow_dragged_bed(self) -> None:
+        if self.hold_bed_id is None:
+            return
+        bed = self._bed_by_id(self.hold_bed_id)
+        if bed is None:
+            self.hold_bed_id = None
+            return
+        bed.x = _clamp(self.cursor.x() + self.bed_drag_dx, 82.0, self.W - 82.0)
+        bed.y = _clamp(self.cursor.y() + self.bed_drag_dy, self.min_y + 24.0, self.max_y)
+        for cat in self.cats:
+            if cat.sleep_bed_id != bed.id:
+                continue
+            if cat.mode == 'sleep':
+                cat.x, cat.y = bed.x, bed.y
+            elif cat.mode == 'walk' and cat.pending == 'sleep':
+                cat.target_x, cat.target_y = bed.x, bed.y
+
+    def _cat_for_bed_drop(self, bed: Bed) -> Cat | None:
+        for cat in sorted(self.cats, key=lambda c: c.y, reverse=True):
+            if cat.mode in ('dragging', 'leave', 'away'):
+                continue
+            if cat.sleep_bed_id == bed.id and (cat.mode == 'sleep' or
+                                               (cat.mode == 'walk' and cat.pending == 'sleep')):
+                continue  # этот котик уже едет на лежанке — второго жильца не подселяем
+            if self._hit_cat(cat, self.cursor):
+                return cat
+        return None
+
+    def end_bed_drag(self) -> Bed | None:
+        bed = self._bed_by_id(self.hold_bed_id)
+        was_held = bed is not None and self.hold_bed_id == bed.id
+        self.hold_bed_id = None
+        if bed is None or bed not in self.beds:
+            return None
+        if was_held:
+            bed.x = _clamp(self.cursor.x() + self.bed_drag_dx, 82.0, self.W - 82.0)
+            bed.y = _clamp(self.cursor.y() + self.bed_drag_dy, self.min_y + 24.0, self.max_y)
+        occupied = any(c.mode == 'sleep' and c.sleep_bed_id == bed.id for c in self.cats)
+        chosen = None if occupied else self._cat_for_bed_drop(bed)
+        if chosen is not None:
+            # Бросили лежанку на котика — она становится его и он идёт спать.
+            bed.owner_id = chosen.id
+            if chosen.mode == 'sit' and self.t >= chosen.pet_until:
+                self._start_going_to_sleep(chosen, bed=bed)
+        for cat in self.cats:
+            if cat.sleep_bed_id != bed.id:
+                continue
+            if cat.mode == 'sleep':
+                cat.x, cat.y = bed.x, bed.y
+            elif cat.mode == 'walk' and cat.pending == 'sleep':
+                cat.target_x, cat.target_y = bed.x, bed.y
+        self._puff(bed.x, bed.y - 4.0, 3, '#ffeaf1')
+        return bed
+
+    def remove_bed(self, bed: Bed) -> bool:
+        """Убрать лежанку. Спящий на ней котик мягко просыпается, идущий — остаётся на месте."""
+        if bed not in self.beds:
+            return False
+        self.beds.remove(bed)
+        if self.hold_bed_id == bed.id:
+            self.hold_bed_id = None
+        for cat in list(self.cats):
+            if cat.sleep_bed_id != bed.id:
+                continue
+            if cat.mode == 'sleep':
+                self._gentle_wake(cat)
+            elif cat.mode == 'walk' and cat.pending == 'sleep':
+                self._enter_sit(cat, self.rng.uniform(1.0, 2.2))
+            cat.sleep_bed_id = None
+        self._puff(bed.x, bed.y - 12.0, 4, '#f3e8ea')
+        return True
+
     def _bed_request_tick(self) -> None:
         if self.t < self.next_bed_request_at:
             return
@@ -946,6 +1061,19 @@ class World:
     def _update_icon_sniff(self, cat: Cat, dt: float) -> None:
         if cat.state_t >= cat.state_dur:
             self._begin_icon_drag(cat)
+
+    def _sync_icon_drag_state(self) -> None:
+        """Сообщить приложению, тащит ли сейчас хоть один котик ярлык."""
+        active = any(c.mode in ('drag_icon', 'return_icon') for c in (*self.cats, *self.away_cats))
+        if active == self._icon_drag_active:
+            return
+        self._icon_drag_active = active
+        hook = getattr(self, 'on_icon_drag_state', None)
+        if hook is not None:
+            try:
+                hook(active)
+            except Exception:
+                pass
 
     def _begin_icon_drag(self, cat: Cat) -> None:
         idx = cat.curious_icon
@@ -1097,6 +1225,7 @@ class World:
         cat.pet_until = -1.0
         cat.next_think = 0.0
         self._say(cat, self._pick_phrase(cat, ('мяу~', 'иду-иду!', 'сейчас верну!', 'лапки уже несут!')), 118.0)
+        self._sync_icon_drag_state()
         return True
 
     def _begin_icon_return(self, cat: Cat) -> None:
@@ -1183,6 +1312,7 @@ class World:
         self._last_curious_icon = -1
         self.next_curiosity_at = self.t + 3.0
         self.next_icon_drag_at = (self.t + self.rng.uniform(30.0, 50.0) if self.icon_mischief > 0 and self.icon_stealing else 1e12)
+        self._sync_icon_drag_state()
 
     def _icon_curiosity_tick(self) -> None:
         if self.t < self.next_curiosity_at:
@@ -1468,6 +1598,8 @@ class World:
         cat.pet_until = -1.0
         cat.curious_icon = None
         cat.carrying_icon = None
+        cat.drop_bed_id = None
+        cat.drop_tv_id = None
         cat.eat_finishing = False
         cat.walk_dir = ''
         cat.step_phase = -1
@@ -1550,6 +1682,22 @@ class World:
         target.walk_dir = 'front'
         target.pending = ''
         target.bowl_id = None
+        target.drop_bed_id = None
+        target.drop_tv_id = None
+        # Бросили котика на предмет — после посадки он ляжет спать на лежанку
+        # или станет зрителем ТВ-кровати.
+        drop_point = QPointF(gx, gy - 30.0)
+        if self._bed_by_id(target.sleep_bed_id) is not None:
+            target.sleep_bed_id = None
+        # Ориентируемся на точку, куда встанут лапки: случайный курсор над
+        # предметом не должен отправлять котика спать, если он сел мимо.
+        tv_hit = self.tv_bed_at(drop_point)
+        if tv_hit is not None:
+            target.drop_tv_id = tv_hit.id
+        else:
+            bed_hit = self.bed_at(drop_point)
+            if bed_hit is not None:
+                target.drop_bed_id = bed_hit.id
         self._puff(gx, gy - 2.0, 4, '#f4e4e8')
         return target
 
@@ -1559,7 +1707,26 @@ class World:
         cat.hop_offset = -4.0 * math.sin(math.pi * min(1.0, u * 1.25))
         if cat.state_t >= cat.state_dur:
             cat.hop_offset = 0.0
+            drop_tv_id, drop_bed_id = cat.drop_tv_id, cat.drop_bed_id
+            cat.drop_tv_id = None
+            cat.drop_bed_id = None
+            if drop_tv_id is not None:
+                tv = self._tv_bed_by_id(drop_tv_id)
+                if tv is not None and self._send_cat_to_tv(cat, tv):
+                    return
+            if drop_bed_id is not None:
+                bed = self._bed_by_id(drop_bed_id)
+                if bed is not None and not self._bed_busy(bed, ignore_id=cat.id):
+                    bed.owner_id = cat.id
+                    self._start_going_to_sleep(cat, bed=bed)
+                    return
             self._enter_sit(cat, self.rng.uniform(2.0, 4.2))
+
+    def _bed_busy(self, bed: Bed, ignore_id: int | None = None) -> bool:
+        """Занята ли лежанка спящим или идущим к ней котиком."""
+        return any(c.id != ignore_id and c.sleep_bed_id == bed.id and
+                   (c.mode == 'sleep' or (c.mode == 'walk' and c.pending == 'sleep'))
+                   for c in self.cats)
 
     # ------------------------------------------------------------------ TV-кровать
     def _tv_ready_cat(self, cat: Cat) -> bool:
@@ -1579,6 +1746,13 @@ class World:
         # Шире, чем было: кровать можно ставить почти к любому краю, как миску.
         return (_clamp(x, 88.0, self.W - 88.0),
                 _clamp(y, 152.0, self.max_y - 10.0))
+
+    def tv_bed_at(self, point: QPointF) -> TvBed | None:
+        """Полная сценка ТВ-кровати под точкой — для броска котика на кроватку."""
+        for bed in reversed(self.tv_beds):
+            if QRectF(bed.x - 88.0, bed.y - 152.0, 176.0, 166.0).contains(point):
+                return bed
+        return None
 
     def tv_grip_at(self, point: QPointF) -> TvBed | None:
         """Куда нажать, чтобы тащить кровать: занятую — за телевизор, пустую — целиком."""
@@ -1690,7 +1864,7 @@ class World:
         # Ставим ровно туда, куда попросили: без сдвигов из-за карточки, котиков или других кроватей.
         x, y = self._clamp_tv_position(x, y)
         self.add_wallet(-TV_BED_COST)
-        bed = TvBed(id=self._next_id, x=x, y=y, born=self.t)
+        bed = TvBed(id=self._next_id, x=x, y=y, born=self.t, price_paid=TV_BED_COST)
         self._next_id += 1
         self.tv_beds.append(bed)
         self._burst_sparkles(x, y - 46.0, 8)
@@ -1699,7 +1873,9 @@ class World:
             self._send_cat_to_tv(chosen, bed)
         else:
             self._assign_tv(bed)
-        self.show_toast(f'Телевизор с кроватью готов! −{TV_BED_COST} малышариков', 2.9)
+        self.show_toast(
+            f'Телевизор с кроватью готов! −{TV_BED_COST} малышариков · потяни — перетащить, ПКМ — убрать и вернуть монетки',
+            4.6)
         return bed
 
     # ------------------------------------------------------------------ перетаскивание ТВ-кровати
@@ -1707,7 +1883,8 @@ class World:
         return self._tv_bed_by_id(self.hold_tv_id)
 
     def begin_tv_bed_drag(self, bed: TvBed, point: QPointF | None = None) -> bool:
-        if bed not in self.tv_beds or self.hold_tv_id is not None or self.hold_bowl_id is not None:
+        if (bed not in self.tv_beds or self.hold_tv_id is not None
+                or self.hold_bowl_id is not None or self.hold_bed_id is not None):
             return False
         if point is None:
             point = self.cursor
@@ -1774,6 +1951,57 @@ class World:
             elif cat.mode == 'to_tv':
                 cat.target_x, cat.target_y = bed.x, bed.y
         return bed
+
+    def remove_tv_bed(self, bed: TvBed, *, notify: bool = True) -> int:
+        """Убрать ТВ-кровать и вернуть заплаченные за неё малышарики."""
+        if bed not in self.tv_beds:
+            return 0
+        refund = max(0, int(getattr(bed, 'price_paid', 0) or 0))
+        for cat in list(self.cats):
+            if cat.tv_bed_id != bed.id:
+                continue
+            was_inside = cat.mode == 'watch_tv'
+            self._release_tv(cat)
+            if cat.mode in ('watch_tv', 'to_tv'):
+                self._enter_sit(cat, self.rng.uniform(1.2, 2.6))
+                if was_inside:
+                    # Бывший зритель вылезает рядом с тем местом, где стояла кровать.
+                    side = -1 if cat.x <= bed.x else 1
+                    cat.x = _clamp(bed.x + side * 110.0, self.margin_x, self.W - self.margin_x)
+                    cat.y = _clamp(bed.y, self.min_y, self.max_y)
+        self.tv_beds.remove(bed)
+        if self.hold_tv_id == bed.id:
+            self.hold_tv_id = None
+        if refund and notify:
+            # При массовой уборке монеты возвращаются одним общим начислением ниже.
+            self.add_wallet(refund)
+        self._burst_sparkles(bed.x, bed.y - 46.0, 5)
+        self._puff(bed.x, bed.y - 4.0, 4, '#fff1e6')
+        return refund
+
+    def remove_bowl(self, bowl: Bowl) -> bool:
+        """Убрать миску вручную. Наполнение — уже съеденное лакомство, его стоимость не возвращается."""
+        if bowl not in self.bowls:
+            return False
+        self._remove_bowl(bowl)
+        return True
+
+    def remove_all_items(self) -> tuple[int, int]:
+        """Убрать все миски, лежанки и ТВ-кровати. Возвращает (сколько убрано, сколько монет вернулось)."""
+        removed = 0
+        refund = 0
+        for bowl in list(self.bowls):
+            if self.remove_bowl(bowl):
+                removed += 1
+        for bed in list(self.beds):
+            if self.remove_bed(bed):
+                removed += 1
+        for bed in list(self.tv_beds):
+            refund += self.remove_tv_bed(bed, notify=False)
+            removed += 1
+        if refund:
+            self.add_wallet(refund)
+        return removed, refund
 
     def _update_to_tv(self, cat: Cat, dt: float) -> None:
         bed = next((b for b in self.tv_beds if b.id == cat.tv_bed_id), None)
@@ -1878,7 +2106,8 @@ class World:
         return self._bowl_by_id(self.hold_bowl_id)
 
     def begin_bowl_drag(self, bowl: Bowl, point: QPointF | None = None) -> bool:
-        if bowl not in self.bowls or self.hold_bowl_id is not None:
+        if (bowl not in self.bowls or self.hold_bowl_id is not None
+                or self.hold_tv_id is not None or self.hold_bed_id is not None):
             return False
         if point is None:
             point = self.cursor
@@ -2020,8 +2249,9 @@ class World:
         cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
         cat.y = _clamp(cat.y, min_y, self.max_y)
         if cat.mode == 'belly':
-            # Широкий лежачий спрайт: не даём ушкам уехать за правый край экрана.
-            cat.x = _clamp(cat.x, self.margin_x, max(self.margin_x, self.W - 158.0))
+            # Лежачий спрайт широкий и несимметричный; при развороте влево ушки
+            # уезжают уже в левую сторону, поэтому край зависит от facing.
+            cat.x = self._clamp_belly_x(cat.x, cat.facing)
         elif cat.mode == 'sleep':
             pad = max(self.margin_x, 82.0)
             cat.x = _clamp(cat.x, pad, max(pad, self.W - pad))
@@ -2224,11 +2454,22 @@ class World:
                 self._enter_sit(cat, self.rng.uniform(2.3, 4.5))
                 return
 
+    def _clamp_belly_x(self, x: float, facing: int) -> float:
+        """Держит лежачего котика целиком в кадре: спрайт вытянут на 152 px в сторону головы."""
+        if facing < 0:
+            # При развороте влево широкие ушки и поднятые лапки — слева.
+            lo = min(max(self.margin_x, 158.0), self.W - self.margin_x)
+            hi = self.W - self.margin_x
+        else:
+            lo = self.margin_x
+            hi = max(self.margin_x, self.W - 158.0)
+        return _clamp(x, lo, max(lo, hi))
+
     def _enter_belly(self, cat: Cat) -> None:
         """Котик переворачивается на спинку — пузико готово к почёсыванию."""
-        # На спинке котик вытянут вправо почти на 155 px: у края экрана сдвигаем его левее,
-        # чтобы уши и поднятые лапки не срезались краем оверлея.
-        cat.x = min(cat.x, max(self.margin_x, self.W - 158.0))
+        # На спинке котик вытянут на 155 px в сторону головы; у края экрана сдвигаем
+        # его так, чтобы ушки и поднятые лапки не срезались ни справа, ни слева.
+        cat.x = self._clamp_belly_x(cat.x, cat.facing)
         cat.mode = 'belly'
         cat.state_t = 0.0
         cat.state_dur = self.rng.uniform(9.0, 15.0)
@@ -2419,6 +2660,8 @@ class World:
     def _remove_bowl(self, bowl: Bowl) -> None:
         if bowl in self.bowls:
             self.bowls.remove(bowl)
+        if self.hold_bowl_id == bowl.id:
+            self.hold_bowl_id = None
         self._bowl_reminders = [entry for entry in self._bowl_reminders if entry[2] != bowl.id]
         for cat in self.cats:
             if cat.bowl_id == bowl.id:

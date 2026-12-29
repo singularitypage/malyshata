@@ -13,7 +13,7 @@ from .ui_theme import DEFAULT_UI_THEME, normalize_ui_theme
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.20.0'
+APP_VERSION = '1.21.0'
 
 DEFAULTS: dict = {
     'cursor_chase': True,

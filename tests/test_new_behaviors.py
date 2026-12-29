@@ -185,17 +185,16 @@ def test_settings_graphics_options_roundtrip():
     dlg2.close()
 
 
-def test_settings_theme_choice_roundtrips():
-    classic = SettingsDialog({'cat_count': 3, 'autostart': False, 'ui_theme': 'classic'}, ['Буся'])
-    assert classic.theme_buttons['classic'].isChecked()
-    assert classic.result_values()['ui_theme'] == 'classic'
-    classic.theme_buttons['experimental'].click()
-    assert classic.result_values()['ui_theme'] == 'experimental'
-    classic.close()
-    default = SettingsDialog({'cat_count': 3, 'autostart': False}, ['Буся'])
-    assert default.theme_buttons['experimental'].isChecked()
-    assert default.result_values()['ui_theme'] == 'experimental'
-    default.close()
+def test_settings_has_no_theme_choice_and_always_uses_classic():
+    for stored in ('classic', 'experimental', 'что угодно', None):
+        settings = {'cat_count': 3, 'autostart': False}
+        if stored is not None:
+            settings['ui_theme'] = stored
+        dlg = SettingsDialog(settings, ['Буся'])
+        assert not hasattr(dlg, 'theme_buttons'), 'выбора темы в настройках больше нет'
+        assert dlg.result_values()['ui_theme'] == 'classic'
+        assert dlg._theme == 'classic'
+        dlg.close()
 
 
 def test_settings_sliders_and_no_custom_photo_ui():

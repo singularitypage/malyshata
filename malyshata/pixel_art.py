@@ -78,9 +78,14 @@ def _style_key(cat) -> str:
 
 
 class PixelCatArt:
-    """Лениво читает готовые PNG-кадры из assets/kittens/<style>/ и кэширует QPixmap."""
+    """Лениво читает готовые PNG-кадры из assets/kittens/<style>/ и кэширует QPixmap.
 
-    def __init__(self, max_entries: int = 500):
+    Кэш ограничен 128 кадрами (около 30 МБ): раньше лимит в 500 позволял
+    накопить все 434 кадра всех окрасов и держать в памяти сотню мегабайт.
+    Активные кадры текущих поз остаются в кэше, редкие перечитываются с диска.
+    """
+
+    def __init__(self, max_entries: int = 128):
         self._cache: OrderedDict[tuple[str, str], QPixmap] = OrderedDict()
         self.max_entries = max_entries
         self.hits = 0

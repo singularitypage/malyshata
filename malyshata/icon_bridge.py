@@ -1,7 +1,8 @@
 """Мост между симуляцией котиков и настоящими значками рабочего стола."""
 from __future__ import annotations
 
-from .desktop_icons import (fallback_icon_anchors, query_desktop_icons, set_desktop_icon_position)
+from .desktop_icons import (fallback_icon_anchors, query_desktop_icons, set_desktop_icon_position,
+                            set_desktop_icon_snap)
 
 
 class DesktopIconBridge:
@@ -17,6 +18,7 @@ class DesktopIconBridge:
         self.anchors: list[tuple[float, float]] = []
         self.initial_anchors: list[tuple[float, float]] = []
         self._changed: set[int] = set()
+        self._snap_restore_needed = False
         self._load()
 
     def _load(self) -> None:
@@ -46,6 +48,36 @@ class DesktopIconBridge:
     def attach_world(self, world) -> None:
         self.world = world
         world.on_icon_moved = self._on_world_icon_moved
+        world.on_icon_drag_state = self._on_world_icon_drag_state
+
+    def _on_world_icon_drag_state(self, active: bool) -> None:
+        """Пока котик тащит ярлык, временно снимаем привязку к сетке.
+
+        Иначе LVM_SETITEMPOSITION округляет позицию до клетки и значок прыгает
+        блоками. Как только перенос закончен, возвращаем настройку рабочего стола.
+        """
+        if active:
+            if not self._snap_restore_needed:
+                try:
+                    if set_desktop_icon_snap(False):
+                        self._snap_restore_needed = True
+                except Exception:
+                    self._snap_restore_needed = False
+        elif self._snap_restore_needed:
+            try:
+                set_desktop_icon_snap(True)
+            except Exception:
+                pass
+            finally:
+                self._snap_restore_needed = False
+
+    def _restore_snap(self) -> None:
+        if self._snap_restore_needed:
+            try:
+                set_desktop_icon_snap(True)
+            except Exception:
+                pass
+            self._snap_restore_needed = False
 
     def _raw_origin(self, wi: int) -> tuple[float, float]:
         info = self.infos[wi]
@@ -108,4 +140,5 @@ class DesktopIconBridge:
         self._changed.clear()
         if self.world is not None:
             self.world.reset_icon_activity(self.initial_anchors)
+        self._restore_snap()
         return restored

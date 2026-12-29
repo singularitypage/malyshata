@@ -28,13 +28,14 @@ def backdrop(w, h, dark):
         p.setPen(Qt.PenStyle.NoPen); p.drawRoundedRect(QRectF(x * w, y * h, ww * w, hh * h), 18, 18)
     p.end(); return im
 
-for theme, name in (('experimental', 'settings.png'), ('classic', 'settings_classic.png')):
+# Выбор темы отключён: окно настроек всегда в классике 1.16.
+for theme, name in (('classic', 'settings.png'),):
     settings = load_settings(); settings['ui_theme'] = theme
     d = SettingsDialog(settings, ['Буся'])
     d.adjustSize(); d.show(); app.processEvents()
     shot = d.grab()
     W, H = d.width() + 120, d.height() + 110
-    bg = backdrop(W, H, theme == 'experimental')
+    bg = backdrop(W, H, False)
     p = QPainter(bg); p.drawPixmap(60, 55, shot); p.end()
     bg.save(os.path.join(ROOT, 'screenshots', name))
     print(theme, 'settings saved', d.size().toTuple())

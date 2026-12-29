@@ -28,12 +28,13 @@ def backdrop(w, h, dark):
     p.end(); return im
 
 
-for theme, name in (('experimental', 'changelog.png'), ('classic', 'changelog_classic.png')):
+# Выбор темы отключён: история обновлений всегда в классике 1.16.
+for theme, name in (('classic', 'changelog.png'),):
     d = ChangelogDialog(None, theme)
     d.show(); app.processEvents()
     shot = d.grab()
     W, H = d.width() + 120, d.height() + 110
-    bg = backdrop(W, H, theme == 'experimental')
+    bg = backdrop(W, H, False)
     p = QPainter(bg); p.drawPixmap(60, 55, shot); p.end()
     bg.save(os.path.join(ROOT, 'screenshots', name))
     print(theme, 'changelog saved', d.size().toTuple())

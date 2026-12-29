@@ -71,7 +71,13 @@ def _wrap_lines(text: str, fm: QFontMetricsF, max_width: float) -> list[str]:
 
 
 def prepare_photo_cover(path: str | None, *, width: int = 372, height: int = 350, dpr: float = 2.0) -> QPixmap | None:
-    """Загружает фото с учётом EXIF-поворота и обрезает по центру (чуть выше середины)."""
+    """Загружает фото с учётом EXIF-поворота и обрезает по центру (чуть выше середины).
+
+    Только Qt: раньше здесь открывался Pillow, который тянул в процесс целый
+    набор кодеков и заметный объём памяти. QImageReader сам читает JPEG/PNG,
+    учитывает EXIF-поворот и умеет плавное масштабирование — качество то же,
+    а лишняя библиотека в собранной игре больше не нужна.
+    """
     if not path:
         return None
     reader = QImageReader(path)
@@ -79,32 +85,18 @@ def prepare_photo_cover(path: str | None, *, width: int = 372, height: int = 350
     image = reader.read()
     if image.isNull():
         return None
-    try:
-        from PIL import Image, ImageOps  # Pillow умеет больше форматов и EXIF
-        with Image.open(path) as im:
-            im = ImageOps.exif_transpose(im).convert('RGB')
-            tw, th = int(width * dpr), int(height * dpr)
-            image = im.copy()  # fallback below handles resampling
-            # Кадрируем исходник с приоритетом области лица/верхней части.
-            sw, sh = image.size
-            scale = max(tw / sw, th / sh)
-            nw, nh = max(tw, int(round(sw * scale))), max(th, int(round(sh * scale)))
-            image = image.resize((nw, nh), Image.Resampling.LANCZOS)
-            left = (nw - tw) // 2
-            top = int((nh - th) * 0.28)
-            image = image.crop((left, top, left + tw, top + th))
-            data = image.convert('RGBA').tobytes('raw', 'RGBA')
-            from PySide6.QtGui import QImage
-            qimg = QImage(data, tw, th, tw * 4, QImage.Format.Format_RGBA8888).copy()
-            return QPixmap.fromImage(qimg)
-    except Exception:
-        # Резервный путь без Pillow.
-        tw, th = int(width * dpr), int(height * dpr)
-        scaled = QPixmap.fromImage(image).scaled(tw, th, Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                                               Qt.TransformationMode.SmoothTransformation)
-        left = max(0, (scaled.width() - tw) // 2)
-        top = int(max(0, scaled.height() - th) * 0.28)
-        return scaled.copy(left, top, tw, th)
+    tw, th = int(width * dpr), int(height * dpr)
+    if tw <= 0 or th <= 0:
+        return None
+    sw, sh = image.width(), image.height()
+    scale = max(tw / sw, th / sh)
+    nw = max(tw, int(round(sw * scale)))
+    nh = max(th, int(round(sh * scale)))
+    scaled = image.scaled(nw, nh, Qt.AspectRatioMode.IgnoreAspectRatio,
+                          Qt.TransformationMode.SmoothTransformation)
+    left = max(0, (scaled.width() - tw) // 2)
+    top = int(max(0, scaled.height() - th) * 0.28)
+    return QPixmap.fromImage(scaled.copy(left, top, tw, th))
 
 
 def _paint_photo_fallback(p: QPainter) -> None:

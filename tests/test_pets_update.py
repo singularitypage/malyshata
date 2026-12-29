@@ -203,17 +203,15 @@ def test_overlay_plus_refills_but_holding_the_bowl_moves_it_without_charging():
     assert bowl.y == pytest.approx(468.0, abs=3.0), 'миска сохраняет точку захвата под курсором'
 
 
-def test_dock_supports_classic_and_experimental_themes():
+def test_dock_always_uses_classic_theme():
     d = DockWindow()
-    assert d._theme == 'experimental' and not d.mask().isEmpty()
-    assert not d.grab().isNull()
-    d.set_theme('classic')
     assert d._theme == 'classic' and d.mask().isEmpty()
-    assert all(b.theme == 'classic' for b in d.buttons.values())
     assert not d.grab().isNull()
-    d.set_theme('experimental')
-    assert d._theme == 'experimental' and not d.mask().isEmpty()
-    assert all(b.theme == 'experimental' for b in d.buttons.values())
+    for stored in ('classic', 'experimental', 'что угодно'):
+        d.set_theme(stored)
+        assert d._theme == 'classic', 'тема всегда классическая, выбор отключён'
+        assert all(b.theme == 'classic' for b in d.buttons.values())
+        assert not d.grab().isNull()
     d.close()
 
 
@@ -273,9 +271,16 @@ def test_belly_dirty_region_includes_wide_ears_beyond_old_bounds():
 def test_belly_and_sleep_cats_are_kept_inside_screen_edges():
     w = make_world(cat_count=1)
     cat = w.cats[0]
-    cat.mode = 'sit'; cat.x = w.W - w.margin_x; cat.y = w.H / 2.0; cat.next_think = 999.0
+    cat.mode = 'sit'; cat.facing = 1; cat.x = w.W - w.margin_x; cat.y = w.H / 2.0; cat.next_think = 999.0
     w._enter_belly(cat)
     assert cat.x + 155.0 <= w.W + 1.0, 'лежачий котик не должен упираться ушками в край экрана'
+    # Развернулся влево — широкие ушки теперь слева; у левого края их тоже нельзя резать.
+    cat.mode = 'sit'; cat.facing = -1; cat.x = w.margin_x; cat.y = w.H / 2.0; cat.next_think = 999.0
+    w._enter_belly(cat)
+    assert cat.x - 155.0 >= -1.0, 'лежачий котик, развёрнутый влево, не режется левым краем'
+    cat.x = w.margin_x
+    run(w, 0.1)
+    assert cat.mode == 'belly' and cat.x - 155.0 >= -1.0, 'и при каждом кадре ушки остаются в кадре'
     cat.mode = 'sleep'; cat.x = w.W - w.margin_x; cat.y = w.H / 2.0; cat.sleep_until = w.t + 10.0
     run(w, 0.1)
     assert cat.x + 76.0 <= w.W + 1.0, 'сонный котик тоже остаётся целиком в кадре'
