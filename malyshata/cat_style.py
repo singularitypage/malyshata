@@ -40,31 +40,31 @@ STYLES: tuple[CatStyle, ...] = (
         pattern='patches', pattern_color='#d2a07a', pattern_color2='#9e765b',
     ),
     CatStyle(
-        key='miya', name='Мия',
+        key='miya', name='Муся',
         base='#fff4e6', shade='#ead3bf', patch='#ffd0bd', ear_base='#fff4e6', ear_inner='#ffc6d5',
         eye='#6b4329', accent='#ff8fa9', accessory='heart',
         pattern='spots', pattern_color='#efb398', pattern_color2='#ffe3cf',
     ),
     CatStyle(
-        key='luna', name='Луна',
+        key='luna', name='Мурка',
         base='#e5e0fb', shade='#c4bce6', patch='#fff2c7', ear_base='#e5e0fb', ear_inner='#f7c4dc',
         eye='#463c6f', accent='#ffe08a', accessory='moon',
         pattern='moons', pattern_color='#fff0b4', pattern_color2='#b4a8de',
     ),
     CatStyle(
-        key='persik', name='Персик',
+        key='persik', name='Рыжик',
         base='#ffd5aa', shade='#efb37e', patch='#fff0d8', ear_base='#ffd5aa', ear_inner='#ffc0c9',
         eye='#6a3d27', accent='#ff9967', accessory='star',
         pattern='tabby', pattern_color='#d48755', pattern_color2='#8d5a3b',
     ),
     CatStyle(
-        key='vanil', name='Ваниль',
+        key='vanil', name='Пушок',
         base='#fff3d8', shade='#ead2ae', patch='#c29f7c', ear_base='#fff3d8', ear_inner='#ffcbd7',
         eye='#68452f', accent='#ea9ecd', accessory='flower',
         pattern='calico', pattern_color='#f0ab73', pattern_color2='#9b8db8',
     ),
     CatStyle(
-        key='chernika', name='Черничка',
+        key='chernika', name='Черныш',
         base='#625c86', shade='#474166', patch='#fff4e5', ear_base='#625c86', ear_inner='#e898bd',
         eye='#ffcf63', accent='#b3a1ff', accessory='star',
         pattern='tuxedo', pattern_color='#fff3e0', pattern_color2='#d1c7ff',
@@ -75,7 +75,7 @@ STYLE_BY_KEY = {s.key: s for s in STYLES}
 
 
 def style_for_slot(slot: int) -> CatStyle:
-    """Слот появления: Буся, Барсик, Мия, Луна, Персик, Ваниль, Черничка."""
+    """Слот появления: Буся, Барсик, Муся, Мурка, Рыжик, Пушок, Черныш."""
     return STYLES[slot % len(STYLES)]
 
 

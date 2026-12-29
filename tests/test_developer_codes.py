@@ -103,7 +103,7 @@ def test_developer_settings_codes_reveal_button_and_update_count():
         return 16
 
     settings = {'cat_count': 3, 'cursor_chase': True, 'auto_cards': True, 'autostart': False}
-    dlg = SettingsDialog(settings, ['Мия'], developer_callback=developer, spawn_cats_callback=spawn)
+    dlg = SettingsDialog(settings, ['Муся'], developer_callback=developer, spawn_cats_callback=spawn)
     assert dlg.btn_dev_cats.isHidden(), 'кнопка подселения скрыта до кода 27032000'
     dlg.dev_code_edit.setText(DEV_CATS_CODE)
     dlg._apply_dev_code()

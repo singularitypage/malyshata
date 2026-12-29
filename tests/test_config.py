@@ -33,7 +33,7 @@ def test_upgrade_from_full_company_adds_busya_without_dropping_anyone(tmp_path, 
     (data / 'settings.json').write_text(json.dumps({'cat_count': 6, 'wallet': 123}), encoding='utf-8')
     monkeypatch.setenv('MALYSHATA_DATA_DIR', str(data))
     s = config.load_settings()
-    assert s['cat_count'] == 7, 'прежний максимум 6 расширяется до 7, чтобы Черничка не пропала'
+    assert s['cat_count'] == 7, 'прежний максимум 6 расширяется до 7, чтобы Черныш не пропал'
     saved = json.loads((data / 'settings.json').read_text(encoding='utf-8'))
     assert saved['cat_count'] == 7 and saved['cats_limit_7'] is True
     # если пользователь сам вернёт шестёрку, миграция больше не сработает
@@ -80,8 +80,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_21_0_everywhere():
-    assert __version__ == config.APP_VERSION == '1.21.0'
+def test_version_is_1_22_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.22.0'
 
 
 def test_resources_are_found():
