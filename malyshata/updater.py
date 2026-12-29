@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import json
 import os
 import re
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +32,8 @@ GITHUB_OWNER = 'singularitypage'
 GITHUB_REPO = 'malyshata'
 RELEASES_URL = f'https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases'
 DEFAULT_API_URL = f'https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest'
+# Публичная Atom-лента релизов: не расходует лимит api.github.com (60 запросов/час с IP).
+DEFAULT_FEED_URL = f'{RELEASES_URL}.atom'
 RELEASE_ASSET_RE = re.compile(r'^Malyshata-.*-win64\.zip$')
 
 
@@ -118,19 +122,127 @@ def _request(url: str, timeout: float = 20.0, stream: bool = False):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def fetch_latest_release(api: str | None = None, timeout: float = 20.0) -> ReleaseInfo:
-    url = api or api_url()
+def _http_error_message(exc: urllib.error.HTTPError) -> str:
+    if exc.code in (403, 429):
+        return (f'GitHub временно ограничил частоту проверок обновлений (код {exc.code}). '
+                'Это не связано с интернетом.')
+    if exc.code == 404:
+        return 'Релизы ещё не опубликованы или репозиторий недоступен.'
+    return f'GitHub ответил кодом {exc.code}.'
+
+
+def _fetch_api_release(url: str, timeout: float = 20.0) -> ReleaseInfo:
     try:
         with _request(url, timeout=timeout) as resp:
             raw = resp.read()
         data = json.loads(raw.decode('utf-8'))
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
-            raise UpdateError('Релизы ещё не опубликованы или репозиторий недоступен.') from exc
-        raise UpdateError(f'GitHub ответил кодом {exc.code}.') from exc
+        raise UpdateError(_http_error_message(exc)) from exc
     except Exception as exc:
         raise UpdateError(f'Нет связи с сервером обновлений: {exc}') from exc
     return parse_release(data)
+
+
+def _html_to_text(value: str) -> str:
+    """Аккуратно превратить HTML из Atom-ленты в текст для окна обновления."""
+    text = html.unescape(str(value or '')).replace('\r\n', '\n').replace('\r', '\n')
+    text = re.sub(r'<h[1-6][^>]*>', '\n## ', text)
+    text = re.sub(r'</h[1-6]>', '\n', text)
+    text = re.sub(r'<li[^>]*>', '\n- ', text)
+    text = re.sub(r'</li>', '', text)
+    text = re.sub(r'<br\s*/?>', '\n', text)
+    text = re.sub(r'</p>', '\n\n', text)
+    text = re.sub(r'<[^>]+>', '', text)
+    text = html.unescape(text)
+    text = re.sub(r'[ \t]+\n', '\n', text)
+    text = re.sub(r'\n{3,}', '\n\n', text)
+    return text.strip()
+
+
+def parse_atom_feed(raw: bytes | str) -> ReleaseInfo:
+    """Разбор публичной ленты GitHub Releases (обходит лимит api.github.com)."""
+    try:
+        text = raw.decode('utf-8', errors='replace') if isinstance(raw, (bytes, bytearray)) else str(raw)
+        root = ET.fromstring(text)
+    except ET.ParseError as exc:
+        raise UpdateError('Не удалось разобрать публичную ленту релизов GitHub.') from exc
+    ns = {'a': 'http://www.w3.org/2005/Atom'}
+    best = None
+    best_key: tuple[int, ...] | None = None
+    for entry in root.findall('a:entry', ns):
+        link = ''
+        for node in entry.findall('a:link', ns):
+            href = str(node.attrib.get('href') or '')
+            if node.attrib.get('rel', 'alternate') == 'alternate' and '/releases/tag/' in href:
+                link = href
+                break
+        if not link:
+            ident = entry.findtext('a:id', '', ns) or ''
+            m = re.search(r'(?:/releases/tag/|Repository/\d+/)(v?\d[^/]*)$', ident)
+            if m:
+                link = f'{RELEASES_URL}/tag/{m.group(1)}'
+        if '/releases/tag/' not in link:
+            continue
+        tag = link.rstrip('/').rsplit('/releases/tag/', 1)[-1]
+        version = tag.lstrip('v')
+        if not tag or not re.match(r'^\d', version):
+            continue
+        key = version_key(version)
+        if best_key is None or key > best_key:
+            best_key = key
+            best = (entry, tag, version, link)
+    if best is None:
+        raise UpdateError('В публичной ленте релизов пока нет подходящих версий.')
+    entry, tag, version, link = best
+    name = str(entry.findtext('a:title', '', ns) or tag)
+    notes = _html_to_text(entry.findtext('a:content', '', ns) or entry.findtext('a:summary', '', ns) or '')
+    updated = str(entry.findtext('a:updated', '', ns) or entry.findtext('a:published', '', ns) or '')
+    zip_name = f'Malyshata-{version}-win64.zip'
+    checksum_name = zip_name + '.sha256'
+    download = f'{RELEASES_URL}/download/{tag}'
+    return ReleaseInfo(
+        version=version,
+        tag=tag,
+        name=name,
+        notes=notes,
+        published_at=updated,
+        html_url=link or RELEASES_URL,
+        zip_url=f'{download}/{zip_name}',
+        zip_name=zip_name,
+        zip_size=0,
+        checksum_url=f'{download}/{checksum_name}',
+        checksum_name=checksum_name,
+        digest=None,
+    )
+
+
+def fetch_atom_release(timeout: float = 20.0) -> ReleaseInfo:
+    try:
+        with _request(DEFAULT_FEED_URL, timeout=timeout) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        raise UpdateError(_http_error_message(exc)) from exc
+    except Exception as exc:
+        raise UpdateError(f'Нет связи с сервером обновлений: {exc}') from exc
+    return parse_atom_feed(raw)
+
+
+def fetch_latest_release(api: str | None = None, timeout: float = 20.0) -> ReleaseInfo:
+    url = api or api_url()
+    if api is not None or url != DEFAULT_API_URL:
+        # Явно заданный адрес (тесты, локальное зеркало) не подменяем другим каналом.
+        return _fetch_api_release(url, timeout=timeout)
+    try:
+        return _fetch_api_release(url, timeout=timeout)
+    except UpdateError as primary:
+        try:
+            return fetch_atom_release(timeout=timeout)
+        except UpdateError as fallback:
+            if 'ограничил' in str(primary):
+                raise UpdateError('GitHub временно ограничил проверку обновлений (код 403). '
+                                  'Это не связано с интернетом: повтори позже или скачай '
+                                  'новую версию вручную со страницы релизов.') from fallback
+            raise UpdateError(f'{primary} Запасной канал GitHub тоже не ответил: {fallback}') from fallback
 
 
 def fetch_expected_sha(info: ReleaseInfo, timeout: float = 20.0) -> str:
@@ -421,7 +533,11 @@ class UpdateDialog(QDialog):
         if error:
             self._state = 'check_error'
             self.status.setText('Не удалось проверить обновления')
-            self.notes.setPlainText(error + '\n\nПроверь подключение к интернету и попробуй ещё раз.')
+            message = error.strip()
+            if 'ограничил' not in message:
+                message += '\n\nПроверь подключение к интернету и попробуй ещё раз.'
+            message += f'\n\n[Открыть страницу релизов на GitHub]({RELEASES_URL})'
+            self.notes.setMarkdown(message)
             self.notes.show()
             self._set_primary('Повторить')
             self.adjustSize()

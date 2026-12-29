@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import urllib.error
 import zipfile
 
 import pytest
@@ -87,3 +88,108 @@ def test_installer_script_quotes_and_waits_for_app(tmp_path):
     assert 'Malyshata.exe' in script
     assert 'Start-Sleep' in script
     assert updater.RELEASES_URL.startswith('https://github.com/')
+
+
+ATOM_FEED = '''<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1512570637/v1.13.0</id>
+    <updated>2026-12-29T12:52:58Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/singularitypage/malyshata/releases/tag/v1.13.0"/>
+    <title>Малышата 1.13.0</title>
+    <content type="html">&lt;h2&gt;Что нового&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;Старое&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1512570637/v1.13.1</id>
+    <updated>2026-12-30T10:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/singularitypage/malyshata/releases/tag/v1.13.1"/>
+    <title>Малышата 1.13.1</title>
+    <content type="html">&lt;h2&gt;Что нового&lt;/h2&gt;&lt;ul&gt;&lt;li&gt;&lt;strong&gt;Обновления без лимита API.&lt;/strong&gt; Запасная лента.&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+</feed>'''
+
+
+class _FakeResponse:
+    def __init__(self, data: bytes):
+        self._data = data
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self._data
+
+
+def test_atom_feed_without_api_gives_latest_release_and_direct_links():
+    info = updater.parse_atom_feed(ATOM_FEED)
+    assert info.version == '1.13.1' and info.tag == 'v1.13.1'
+    assert info.name == 'Малышата 1.13.1'
+    assert info.zip_name == 'Malyshata-1.13.1-win64.zip'
+    assert info.zip_url == ('https://github.com/singularitypage/malyshata/releases/download/'
+                            'v1.13.1/Malyshata-1.13.1-win64.zip')
+    assert info.checksum_url == info.zip_url + '.sha256'
+    assert info.checksum_name == info.zip_name + '.sha256'
+    assert info.html_url.endswith('/releases/tag/v1.13.1')
+    assert info.published_at == '2026-12-30T10:00:00Z'
+    assert '## Что нового' in info.notes and '- Обновления без лимита API. Запасная лента.' in info.notes
+    assert '<li>' not in info.notes and '<strong>' not in info.notes
+
+
+def test_bad_atom_feed_is_a_clear_update_error():
+    with pytest.raises(updater.UpdateError, match='ленту релизов'):
+        updater.parse_atom_feed('<not-xml')
+    with pytest.raises(updater.UpdateError):
+        updater.parse_atom_feed('<feed xmlns="http://www.w3.org/2005/Atom"></feed>')
+
+
+def test_fetch_latest_release_falls_back_to_atom_on_403(monkeypatch):
+    monkeypatch.delenv('MALYSHATA_UPDATE_API', raising=False)
+    monkeypatch.delenv('ZAYKOTIKI_UPDATE_API', raising=False)
+    calls = []
+
+    def fake_request(url, timeout=20.0, stream=False):
+        calls.append(url)
+        if url == updater.DEFAULT_API_URL:
+            raise urllib.error.HTTPError(url, 403, 'rate limit exceeded', {}, None)
+        if url == updater.DEFAULT_FEED_URL:
+            return _FakeResponse(ATOM_FEED.encode('utf-8'))
+        raise AssertionError('unexpected url: ' + url)
+
+    monkeypatch.setattr(updater, '_request', fake_request)
+    info = updater.fetch_latest_release()
+    assert info.version == '1.13.1'
+    assert calls == [updater.DEFAULT_API_URL, updater.DEFAULT_FEED_URL]
+
+
+def test_explicit_update_api_is_not_silently_replaced_by_public_feed(monkeypatch):
+    monkeypatch.setenv('MALYSHATA_UPDATE_API', 'https://example.test/custom-release.json')
+    calls = []
+
+    def fake_request(url, timeout=20.0, stream=False):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 403, 'rate limit exceeded', {}, None)
+
+    monkeypatch.setattr(updater, '_request', fake_request)
+    with pytest.raises(updater.UpdateError, match='403'):
+        updater.fetch_latest_release()
+    assert calls == ['https://example.test/custom-release.json']
+
+
+def test_rate_limit_fallback_failure_mentions_manual_download(monkeypatch):
+    monkeypatch.delenv('MALYSHATA_UPDATE_API', raising=False)
+    monkeypatch.delenv('ZAYKOTIKI_UPDATE_API', raising=False)
+    calls = []
+
+    def fake_request(url, timeout=20.0, stream=False):
+        calls.append(url)
+        raise urllib.error.HTTPError(url, 403, 'rate limit exceeded', {}, None)
+
+    monkeypatch.setattr(updater, '_request', fake_request)
+    with pytest.raises(updater.UpdateError) as exc_info:
+        updater.fetch_latest_release()
+    message = str(exc_info.value)
+    assert '403' in message and 'ограничил' in message and 'вручную' in message
+    assert calls == [updater.DEFAULT_API_URL, updater.DEFAULT_FEED_URL]
