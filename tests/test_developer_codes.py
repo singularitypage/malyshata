@@ -21,13 +21,13 @@ def make_world(**kw) -> World:
     return World(**data)
 
 
-def test_developer_unlock_persists_cat_count_above_six(tmp_path, monkeypatch):
+def test_developer_unlock_persists_cat_count_above_normal_limit(tmp_path, monkeypatch):
     monkeypatch.setenv('MALYSHATA_DATA_DIR', str(tmp_path / 'data'))
     s = config.load_settings()
     assert s['dev_unlimited_cats'] is False
     s['cat_count'] = 99
     config.save_settings(s)
-    assert config.load_settings()['cat_count'] == 6, 'без кода разработчика лимит шесть сохраняется'
+    assert config.load_settings()['cat_count'] == 7, 'без кода разработчика действует обычный лимит'
     s = config.load_settings()
     s['dev_unlimited_cats'] = True
     s['cat_count'] = 16
@@ -40,16 +40,16 @@ def test_developer_unlock_persists_cat_count_above_six(tmp_path, monkeypatch):
     assert config.load_settings()['cat_count'] == DEV_CATS_HARD_LIMIT
 
 
-def test_world_allows_more_than_six_cats_only_in_developer_mode():
+def test_world_allows_more_than_normal_cats_only_in_developer_mode():
     w = make_world(cat_count=2)
     w.set_cat_count(16, allow_more=True)
     assert w.total_cat_count() == 16
     assert len({c.id for c in w.cats}) == 16
-    assert {c.style.key for c in w.cats} == {s.key for s in STYLES}, 'шесть окрасов повторяются по кругу'
-    w.set_cat_count(7)  # обычный вызов по-прежнему ограничен шестью
-    assert w.total_cat_count() == 6
-    assert len(make_world(cat_count=8, unlimited_cats=True).cats) == 8
-    assert len(make_world(cat_count=8).cats) == 6
+    assert {c.style.key for c in w.cats} == {s.key for s in STYLES}, 'семь окрасов повторяются по кругу'
+    w.set_cat_count(8)  # обычный вызов ограничен числом окрасов
+    assert w.total_cat_count() == 7
+    assert len(make_world(cat_count=9, unlimited_cats=True).cats) == 9
+    assert len(make_world(cat_count=9).cats) == 7
 
 
 def test_developer_track_asset_is_bundled():

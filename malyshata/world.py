@@ -394,7 +394,7 @@ class World:
         return _clamp(x, 100, self.W - 100), _clamp(y, 105, self.max_y - 10)
 
     def set_cat_count(self, count: int, *, allow_more: bool = False) -> None:
-        """Изменить поголовье. allow_more=True снимает обычный лимит в шесть котиков."""
+        """Изменить поголовье. allow_more=True снимает обычный лимит (по числу окрасов)."""
         limit = DEV_CATS_HARD_LIMIT if allow_more else len(STYLES)
         count = int(_clamp(count, 1, limit))
         while self.total_cat_count() < count:

@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QSystemTrayIco
 
 from . import __version__
 from .card_art import prepare_photo_cover
+from .cat_style import STYLES
 from .config import (APP_NAME, APP_TITLE, asset_path, data_dir, is_autostart_enabled, load_settings,
                      save_settings, set_autostart)
 from .gift_dialog import GiftDialog
@@ -391,7 +392,7 @@ class MalyshataApp:
             save_settings(self.settings)
             message = ('Кнопка подселения котиков уже открыта.' if already else
                        f'Кнопка подселения котиков открыта: +{DEV_CATS_PER_PRESS} котиков за нажатие, '
-                       'без прежнего лимита в шесть.')
+                       f'без прежнего лимита в {len(STYLES)}.')
             return {'ok': True, 'message': message, 'unlock_cats': True}
         if code == DEV_TRACK_CODE:
             if self._play_secret_track():

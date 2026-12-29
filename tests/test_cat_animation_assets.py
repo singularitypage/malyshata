@@ -21,7 +21,7 @@ NEW_DRAG = [f'drag_{i}' for i in range(1, 7)]
 NEW_TV = [f'tv_{i}' for i in range(1, 7)]
 NEW_WALK = [f'walk_{d}_{i}' for d in WALK_DIRS for i in range(1, 5)]
 TV_ROWS = ('persik', 'tofu', 'chernika', 'miya')
-SOURCE_SHEETS = {'miya': 'white', 'luna': 'white', 'vanil': 'white',
+SOURCE_SHEETS = {'busya': 'busya', 'miya': 'white', 'luna': 'white', 'vanil': 'white',
                  'chernika': 'tuxedo', 'tofu': 'peach', 'persik': 'orange'}
 
 
@@ -103,7 +103,7 @@ def test_drag_constants_are_exported_from_pixel_art():
         assert hasattr(pixel_art, name), name
     assert (pixel_art.DRAG_W, pixel_art.DRAG_H) == (DRAG_W, DRAG_H)
     assert (DRAG_ANCHOR_X, DRAG_ANCHOR_Y) == (168, 64)
-    assert DRAG_FEET_DY == 157.0
+    assert DRAG_FEET_DY == 158.0
 
 
 # ----------------------------------------------------------------- голова висящего котика
@@ -328,6 +328,9 @@ def test_walk_side_frames_are_mirrored_right_facing_copies_of_sources():
         src = Image.open(SRC / f'walk_{SOURCE_SHEETS[style.key]}.png').convert('RGBA')
         cw = src.width / 4.0
         bands = row_bands(src.getchannel('A'))
+        if len(bands) != 4:
+            # У листа Буси ряды без прозрачных разрывов — режем по сетке 4×4, как генератор.
+            bands = [(round(k * src.height / 4.0), round((k + 1) * src.height / 4.0)) for k in range(4)]
         assert len(bands) == 4, (style.key, bands)
         y0, y1 = bands[2]  # третий ряд исходника — боковой вид, котик смотрит влево
         for c in range(4):
@@ -369,6 +372,19 @@ def test_tv_scenes_keep_whole_source_scene_and_icon_is_size_matched():
             assert bb[3] == tv_art.TV_ANCHOR_Y, (style.key, name)
             assert abs((bb[2] - bb[0]) - icon.width) <= 2, (style.key, name)
             assert abs((bb[3] - bb[1]) - icon.height) <= 12, (style.key, name)
+
+
+def test_busya_tv_scenes_are_built_from_her_own_top_row():
+    sheet = Image.open(SRC / 'busya_tv_bed.png').convert('RGBA')
+    bands = row_bands(sheet.getchannel('A'))
+    assert len(bands) == 4, bands
+    y0, y1 = bands[0]  # верхняя строка листа Буси
+    cols = col_bands(sheet.getchannel('A').crop((0, y0, sheet.width, y1)))
+    assert len(cols) == 6, cols
+    for c, (x0, x1) in enumerate(cols):
+        source = tight(sheet.crop((x0, y0, x1, y1)))
+        atlas = tight(load('busya', f'tv_{c + 1}'))
+        assert corr(ink_map(atlas), ink_map(source)) > 0.95, c + 1
 
 
 # ----------------------------------------------------------------- модуль tv_art
@@ -438,13 +454,14 @@ def test_tv_art_uses_each_style_and_handles_missing_or_unknown_style(qt_app):
     tofu_im = load('tofu', frame)
     # нарисован именно tv-кадр этого окраса, а не другой стиль
     assert opaque_count(img) == sum(1 for v in tofu_im.getchannel('A').tobytes() if v > 128)
-    # неизвестный ключ окраса падает в miya, отсутствие style — тоже
+    # неизвестный ключ окраса падает в первого котика (Бусю), отсутствие style — тоже
+    fallback = STYLES[0].key
     unknown = SimpleNamespace(style=SimpleNamespace(key='nope'), seed=3.0)
     assert tv_art.tv_frame_name(unknown, tv, 0.0) == frame
     from PySide6.QtGui import QImage, QPainter
     canvas = QImage(400, 300, QImage.Format.Format_ARGB32_Premultiplied); canvas.fill(0)
     p = QPainter(canvas); tv_art.paint_tv_bed(p, tv, unknown, 0.0); tv_art.paint_tv_bed(p, tv, SimpleNamespace(seed=3.0), 0.0); p.end()
-    assert ('miya', frame) in tv_art.cache_keys()
+    assert (fallback, frame) in tv_art.cache_keys()
 
 
 def test_tv_loop_is_slow_non_jarring_and_shifts_with_t_seed_and_tv_id(qt_app):

@@ -226,13 +226,14 @@ class SettingsDialog(QDialog):
         names = ' · '.join(style.name for style in STYLES)
         cv.addWidget(self._label('Имена: ' + names, object_name='MutedLabel', size=12.4))
         count = max(1, int(self._settings.get('cat_count', 3)))
+        normal_limit = len(STYLES)
         if bool(self._settings.get('dev_unlimited_cats', False)):
-            count_max = max(6, count)
+            count_max = max(normal_limit, count)
         else:
-            count_max = 6
-            count = min(count, 6)
+            count_max = normal_limit
+            count = min(count, normal_limit)
         self.count_row = SliderRow('Сколько малышат гуляет?',
-                                   'Один сонный котик — уютно, шестеро — целая пушистая банда',
+                                   f'Один сонный котик — уютно, {normal_limit} — целая пушистая банда',
                                    1, count_max, count, _count_word, ('1', str(count_max)), company)
         cv.addWidget(self.count_row)
         grid.addWidget(company, 0, 0)
@@ -332,7 +333,7 @@ class SettingsDialog(QDialog):
         self.btn_dev_cats.setObjectName('SoftButton')
         self.btn_dev_cats.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_dev_cats.setToolTip('Добавляет 10 котиков. Нажми ещё раз, чтобы подселить ещё. '
-                                     'Прежний лимит в шесть котиков больше не действует.')
+                                     f'Прежний лимит в {len(STYLES)} котиков больше не действует.')
         self.btn_dev_cats.clicked.connect(self._spawn_dev_cats)
         self.btn_dev_cats.setVisible(bool(self._settings.get('dev_unlimited_cats', False)))
         dv.addWidget(self.btn_dev_cats, 0, Qt.AlignmentFlag.AlignLeft)

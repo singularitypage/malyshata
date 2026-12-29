@@ -19,6 +19,7 @@
     0.8
   ],
   "styles": {
+    "busya": "busya",
     "persik": "orange",
     "chernika": "tuxedo",
     "miya": "white",
@@ -129,7 +130,33 @@
       -1
     ]
   ],
-  "drag_feet_dy": 157.0,
+  "drag_registration_busya_src": [
+    [
+      0,
+      0
+    ],
+    [
+      4,
+      0
+    ],
+    [
+      18,
+      0
+    ],
+    [
+      29,
+      0
+    ],
+    [
+      35,
+      0
+    ],
+    [
+      49,
+      0
+    ]
+  ],
+  "drag_feet_dy": 158.0,
   "walk_scale": 0.5,
   "walk_views": [
     "front",
@@ -214,7 +241,14 @@
     "walk_white",
     "walk_tuxedo",
     "walk_peach",
-    "walk_orange"
+    "walk_orange",
+    "busya_12",
+    "busya_6",
+    "busya_actions_eat",
+    "busya_actions_pull",
+    "busya_drag_hang",
+    "busya_tv_bed",
+    "walk_busya"
   ],
   "sources": "tools/kitten_sources (утверждённые листы пользователя)"
 }

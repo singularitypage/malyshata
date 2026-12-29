@@ -6,12 +6,13 @@ import shutil
 import sys
 from pathlib import Path
 
+from .cat_style import STYLES
 from .developer import DEV_CATS_HARD_LIMIT
 
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.16.0'
+APP_VERSION = '1.17.0'
 
 DEFAULTS: dict = {
     'cursor_chase': True,
@@ -80,7 +81,7 @@ def load_settings() -> dict:
         raw_count = int(settings.get('cat_count', 3))
     except (TypeError, ValueError):
         raw_count = 3
-    count_limit = DEV_CATS_HARD_LIMIT if settings['dev_unlimited_cats'] else 6
+    count_limit = DEV_CATS_HARD_LIMIT if settings['dev_unlimited_cats'] else len(STYLES)
     settings['cat_count'] = max(1, min(count_limit, raw_count))
     settings['cursor_chase'] = bool(settings.get('cursor_chase', True))
     settings['auto_cards'] = bool(settings.get('auto_cards', True))

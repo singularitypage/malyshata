@@ -23,7 +23,7 @@ def proxy(mode='sit', phase=0.0, **kw):
     return SimpleNamespace(**data)
 
 
-def test_atlas_has_all_clean_transparent_frames_for_all_six_styles():
+def test_atlas_has_all_clean_transparent_frames_for_all_styles():
     required = {'sit_quarter', 'sit_front', 'sit_front_blink', 'sit_quarter_blink', 'sit_profile',
                 'walk_1', 'walk_2', 'walk_3', 'walk_4', 'sleep', 'sleep_breath_1', 'sleep_breath_2',
                 'crouch', 'jump', 'land', 'belly_1', 'belly_2', 'belly_3', 'belly_4', 'belly_5', 'belly_6',
@@ -51,14 +51,14 @@ def test_old_procedural_cat_renderer_is_removed_from_display_paths():
     assert 'paint_cat(' not in src and 'QImage' not in src
 
 
-def test_all_six_styles_use_direct_atlas_frames():
+def test_all_styles_use_direct_atlas_frames():
     bank = PixelCatArt(); keys = set()
     for style in STYLES:
         pm = bank.sprite(proxy('sit', style=style), 0.4)
         assert (pm.width(), pm.height()) == (SPRITE_W, SPRITE_H)
         keys.add(pm.cacheKey())
         assert pm.toImage().pixelColor(SPRITE_W // 2, SPRITE_H - 45).alpha() > 0
-    assert len(keys) == 6
+    assert len(keys) == len(STYLES)
     # В покое — только поза в три четверти; фронтальная — после «Позвать».
     c = proxy('sit', look_front_until=1.5)
     assert bank.frame_name(c, 0.2) == 'sit_front'

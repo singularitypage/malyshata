@@ -162,12 +162,22 @@ def test_natural_sleep_timeout_wakes_cat_without_error():
     assert c.sleep_on_icon is False
 
 
-def test_cat_count_can_change_from_one_to_six():
+def test_cat_count_can_change_from_one_to_seven():
     w = make_world(cat_count=1)
-    w.set_cat_count(6)
-    assert len(w.cats) == 6 and len({c.style.key for c in w.cats}) == 6
+    w.set_cat_count(7)
+    assert len(w.cats) == 7 and len({c.style.key for c in w.cats}) == 7
     w.set_cat_count(2)
     assert len(w.cats) == 2
+
+
+def test_busya_is_the_first_cat_and_others_keep_their_order():
+    from malyshata.cat_style import STYLES, style_for_slot
+    w = make_world(cat_count=7)
+    assert w.cats[0].style.key == 'busya' and w.cats[0].style.name == 'Буся'
+    assert [c.style.key for c in w.cats] == ['busya', 'miya', 'luna', 'tofu', 'persik', 'vanil', 'chernika']
+    assert [style_for_slot(i).key for i in range(len(STYLES))] == [c.style.key for c in w.cats]
+    # и одинокой первой кошечкой тоже становится Буся
+    assert make_world(cat_count=1).cats[0].style.key == 'busya'
 
 
 def test_bowl_can_be_found_by_hit_test_and_long_run_is_stable():

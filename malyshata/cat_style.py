@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class CatStyle:
-    """Один из шести малышат: у каждого свой окрас, узор и характер."""
+    """Один из семи малышат: у каждого свой окрас, узор и характер."""
     key: str
     name: str
     base: str = '#fffef9'
@@ -23,9 +23,17 @@ class CatStyle:
     pattern_color2: str = '#fff1dc'
 
 
-# Шесть разных шубок: кремовые пятнышки, сиреневые полумесяцы, карамельные
-# пятна, рыжие полоски, черничный смокинг и ванильный трёхцветный окрас.
+# Семь разных шубок: белоснежный Буся с угольным полосатым хвостом и глазами
+# разных цветов (серым и карим), кремовые пятнышки Мии, сиреневые полумесяцы
+# Луны, карамельные пятна Тофу, рыжие полоски Персика, черничный смокинг
+# Чернички и ванильный трёхцветный окрас Ванили.
 STYLES: tuple[CatStyle, ...] = (
+    CatStyle(
+        key='busya', name='Буся',
+        base='#fff4e8', shade='#ead5c4', patch='#fff4e8', ear_base='#fff4e8', ear_inner='#ffc7d1',
+        eye='#6b4329', accent='#ff9db7', accessory='heart',
+        pattern='none', pattern_color='#857a74', pattern_color2='#4a403c',
+    ),
     CatStyle(
         key='miya', name='Мия',
         base='#fff4e6', shade='#ead3bf', patch='#ffd0bd', ear_base='#fff4e6', ear_inner='#ffc6d5',
@@ -68,7 +76,8 @@ STYLE_BY_KEY = {s.key: s for s in STYLES}
 
 
 def style_for_slot(slot: int) -> CatStyle:
-    order = (0, 1, 2, 3, 5, 4)
+    # Первым всегда появляется Буся, дальше — прежний порядок имён.
+    order = (0, 1, 2, 3, 4, 6, 5)
     return STYLES[order[slot % len(order)]]
 
 

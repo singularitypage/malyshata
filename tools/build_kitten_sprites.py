@@ -21,9 +21,10 @@ WALK_SPEED = WALK_STRIDE_SRC * 0.50 / WALK_FRAME_SECONDS
 SHEET12 = ['sit_front', 'sit_quarter', 'sit_profile', 'sit_back',
            'walk_1', 'walk_2', 'walk_3', 'walk_4', 'sleep', 'crouch', 'jump', 'land']
 SHEET6 = ['belly_1', 'belly_2', 'belly_3', 'belly_4', 'belly_5', 'belly_6']
-SKINS = ('orange', 'tuxedo', 'white')
-# Три исходных скина используем как есть; три остальных окраса красим по той же форме/мордочке.
-STYLE_SKIN = {'persik': 'orange', 'chernika': 'tuxedo', 'miya': 'white',
+SKINS = ('orange', 'tuxedo', 'white', 'busya')
+# Три старых исходных скина используем как есть; три окраса красим по той же форме/мордочке.
+# Буся — собственный белый котик с угольным полосатым хвостом: у него свои листы на все действия.
+STYLE_SKIN = {'busya': 'busya', 'persik': 'orange', 'chernika': 'tuxedo', 'miya': 'white',
               'luna': 'luna', 'tofu': 'tofu', 'vanil': 'vanil'}
 
 
@@ -105,6 +106,8 @@ EYE_BOXES = {
     'orange': {1: [(54, 92, 108, 140), (154, 92, 207, 140)], 2: [(110, 97, 165, 146), (204, 92, 245, 138)]},
     'white':  {1: [(59, 91, 114, 141), (159, 91, 214, 141)], 2: [(133, 91, 190, 142), (231, 86, 271, 133)]},
     'tuxedo': {1: [(59, 92, 114, 141), (158, 91, 210, 141)], 2: [(133, 92, 188, 142), (230, 86, 270, 132)]},
+    # Буся: серый глаз слева и карий справа; квадратики накрывают глаз целиком, включая ресницы.
+    'busya': {1: [(39, 92, 105, 143), (142, 83, 209, 139)], 2: [(90, 96, 178, 146), (199, 84, 254, 135)]},
 }
 
 
@@ -214,10 +217,16 @@ DRAG_W, DRAG_H = 320, 232
 DRAG_ANCHOR_SRC = (176.0, 34.0)
 DRAG_ANCHOR_X, DRAG_ANCHOR_Y = 168, 64
 DRAG_REGISTRATION_SRC = ((0, 0), (0, 0), (7, 0), (2, 0), (-1, 0), (6, -1))
+# Новые цветные листы Буси содержат четыре почти одинаковых белых варианта; берём верхнюю строку.
+BUSYA_ROW = 0
+# Голова Буси на листе уезжает влево вместе с тельцем. Сдвиги найдены сопоставлением с первым кадром
+# (как и в старой таблице) и возвращают голову под якорь, оставляя тельцу естественное покачивание.
+BUSYA_DRAG_REGISTRATION_SRC = ((0, 0), (4, 0), (18, 0), (29, 0), (35, 0), (49, 0))
 # Прогулки: 4 ракурса × 4 кадра, клетки 1254/4. В атласе все кадры развёрнуты вправо, лапы на линии пола.
 WALK_SCALE = 0.50
 WALK_VIEWS = ('front', 'front_side', 'side', 'back')
-WALK_SHEETS = (('white', 'miya'), ('tuxedo', 'chernika'), ('peach', 'tofu'), ('orange', 'persik'))
+WALK_SHEETS = (('white', 'miya'), ('tuxedo', 'chernika'), ('peach', 'tofu'), ('orange', 'persik'),
+               ('busya', 'busya'))
 # ТВ-лежанка: сценка и пустой значок приводятся к одной ширине 160 px и общему низу по центру.
 TV_SCENE_W = 160.0
 TV_SRC_SCENE_W = 239.0
@@ -244,6 +253,16 @@ def build_action_frames():
             flipped = comp.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
             out[f'pull_{i + 1}'] = normalised(flipped, ACTION_SCALE, flipped.width - ax, ay)
         pull_by[style] = out
+    # Буся: отдельные листы еды и перетягивания, верхняя строка.
+    for source, bank, kind, flip in (('busya_actions_eat.png', eat_by, 'eat', False),
+                                     ('busya_actions_pull.png', pull_by, 'pull', True)):
+        out = {}
+        for i, (comp, ax, ay) in enumerate(split_color_sheet(SRC / source)[BUSYA_ROW]):
+            if flip:
+                comp = comp.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+                ax = comp.width - ax
+            out[f'{kind}_{i + 1}'] = normalised(comp, ACTION_SCALE if flip else EAT_SCALE, ax, ay)
+        bank['busya'] = out
     for extra, mul in (('luna', (0.92, 0.88, 1.0)), ('vanil', (1.0, 0.95, 0.86))):
         eat_by[extra] = {n: tint(im, mul) for n, im in eat_by['miya'].items()}
         pull_by[extra] = {n: tint(im, mul) for n, im in pull_by['miya'].items()}
@@ -272,22 +291,30 @@ def visible_crop(cell: np.ndarray):
     return Image.fromarray(cell[y0:y1, x0:x1].copy(), 'RGBA'), x0, y0, x1, y1
 
 
+def _drag_row_frames(a: np.ndarray, row: int, registration) -> dict[str, Image.Image]:
+    """Шесть кадров одной строки листа подвешивания с общей точкой загривка."""
+    out = {}
+    for c in range(6):
+        cell, _, _ = grid_cell(a, row, c, 6, 4)
+        crop, bx0, by0, bx1, by1 = visible_crop(cell)
+        reg_x, reg_y = registration[c]
+        # Сдвиг регистрации двигает сам кадр, поэтому якорь в координатах кропа смещается навстречу.
+        ax = DRAG_ANCHOR_SRC[0] - reg_x - bx0
+        ay = DRAG_ANCHOR_SRC[1] - reg_y - by0
+        out[f'drag_{c + 1}'] = normalised(crop, DRAG_SCALE, ax, ay,
+                                          DRAG_W, DRAG_H, DRAG_ANCHOR_X, DRAG_ANCHOR_Y)
+    return out
+
+
 def build_drag_frames():
     """Висящие котята: 4 окраса × 6 кадров, голова/загривок в общей точке якоря."""
     img = Image.open(SRC / 'drag_hang.png').convert('RGBA'); assert img.size == (1536, 1024)
     a = np.array(img); by = {}
     for style, r in zip(NEW_SHEET_STYLES, range(4)):
-        out = {}
-        for c in range(6):
-            cell, _, _ = grid_cell(a, r, c, 6, 4)
-            crop, bx0, by0, bx1, by1 = visible_crop(cell)
-            reg_x, reg_y = DRAG_REGISTRATION_SRC[c]
-            # Сдвиг регистрации двигает сам кадр, поэтому якорь в координатах кропа смещается навстречу.
-            ax = DRAG_ANCHOR_SRC[0] - reg_x - bx0
-            ay = DRAG_ANCHOR_SRC[1] - reg_y - by0
-            out[f'drag_{c + 1}'] = normalised(crop, DRAG_SCALE, ax, ay,
-                                              DRAG_W, DRAG_H, DRAG_ANCHOR_X, DRAG_ANCHOR_Y)
-        by[style] = out
+        by[style] = _drag_row_frames(a, r, DRAG_REGISTRATION_SRC)
+    busya = np.array(Image.open(SRC / 'busya_drag_hang.png').convert('RGBA'))
+    assert busya.shape[:2] == (1024, 1536), busya.shape
+    by['busya'] = _drag_row_frames(busya, BUSYA_ROW, BUSYA_DRAG_REGISTRATION_SRC)
     for extra, mul in TINTS:
         by[extra] = {n: tint(im, mul) for n, im in by['miya'].items()}
     return by
@@ -299,8 +326,11 @@ def build_walk_frames():
     for sheet, style in WALK_SHEETS:
         img = Image.open(SRC / f'walk_{sheet}.png').convert('RGBA'); assert img.size == (1254, 1254)
         a = np.array(img); cw, ch = img.width / 4.0, img.height / 4.0
-        # Ряды листа выровнены по альфа-полосам: уши/лапы соседнего ракурса заходят в чужие клетки сетки.
-        bands = alpha_bands((a[..., 3] >= ALPHA_CUT).any(axis=1)); assert len(bands) == 4, bands
+        # Ряды старых листов выровнены по альфа-полосам: уши/лапы соседнего ракурса заходят в чужие
+        # клетки сетки. У листа Буси ряды соприкасаются без прозрачных разрывов — режем по сетке 4×4.
+        bands = alpha_bands((a[..., 3] >= ALPHA_CUT).any(axis=1))
+        if len(bands) != 4:
+            bands = [(round(r * ch), round((r + 1) * ch)) for r in range(4)]
         out = {}
         for r, view in enumerate(WALK_VIEWS):
             band_y0, band_y1 = bands[r]
@@ -333,6 +363,14 @@ def build_tv_frames():
             out[f'tv_{c + 1}'] = normalised(crop, scale, (bx1 - bx0) / 2.0, float(by1 - by0),
                                             TV_W, TV_H, TV_ANCHOR_X, TV_ANCHOR_Y)
         by[style] = out
+    busya = Image.open(SRC / 'busya_tv_bed.png').convert('RGBA'); assert busya.size == (1536, 1024)
+    ab = np.array(busya); out = {}
+    for c in range(6):
+        cell, _, _ = grid_cell(ab, BUSYA_ROW, c, 6, 4)
+        crop, bx0, by0, bx1, by1 = visible_crop(cell)
+        out[f'tv_{c + 1}'] = normalised(crop, scale, (bx1 - bx0) / 2.0, float(by1 - by0),
+                                        TV_W, TV_H, TV_ANCHOR_X, TV_ANCHOR_Y)
+    by['busya'] = out
     for extra, mul in TINTS:
         by[extra] = {n: tint(im, mul) for n, im in by['miya'].items()}
     return by
@@ -399,7 +437,8 @@ def main():
                          + list(drag_by['persik']) + list(tv_by['persik']) + list(walk_by['persik'])),
         'drag_canvas': [DRAG_W, DRAG_H], 'drag_anchor': [DRAG_ANCHOR_X, DRAG_ANCHOR_Y],
         'drag_scale': DRAG_SCALE, 'drag_anchor_src': list(DRAG_ANCHOR_SRC),
-        'drag_registration_src': [list(t) for t in DRAG_REGISTRATION_SRC], 'drag_feet_dy': feet_dy,
+        'drag_registration_src': [list(t) for t in DRAG_REGISTRATION_SRC],
+        'drag_registration_busya_src': [list(t) for t in BUSYA_DRAG_REGISTRATION_SRC], 'drag_feet_dy': feet_dy,
         'walk_scale': WALK_SCALE, 'walk_views': list(WALK_VIEWS),
         'tv_canvas': [TV_W, TV_H], 'tv_anchor': [TV_ANCHOR_X, TV_ANCHOR_Y],
         'tv_scene_width': TV_SCENE_W, 'tv_icon': 'tv_bed_icon.png',
@@ -409,7 +448,9 @@ def main():
         'pull_frame_seconds': list(PULL_FRAME_SECONDS), 'pull_step_source_px': PULL_STEP_SRC,
         'pull_rope_tip_src': [list(t) for t in PULL_ROPE_TIP_SRC], 'action_scale': ACTION_SCALE,
         'source_sheets': ['orange_12', 'orange_6', 'tuxedo_12', 'tuxedo_6', 'white_12', 'white_6', 'actions_eat', 'actions_pull',
-                          'drag_hang', 'tv_bed', 'tv_bed_icon', 'walk_white', 'walk_tuxedo', 'walk_peach', 'walk_orange'],
+                          'drag_hang', 'tv_bed', 'tv_bed_icon', 'walk_white', 'walk_tuxedo', 'walk_peach', 'walk_orange',
+                          'busya_12', 'busya_6', 'busya_actions_eat', 'busya_actions_pull', 'busya_drag_hang', 'busya_tv_bed',
+                          'walk_busya'],
         'sources': 'tools/kitten_sources (утверждённые листы пользователя)',
     }
     (OUT / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
