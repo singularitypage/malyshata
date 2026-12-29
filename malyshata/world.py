@@ -1206,8 +1206,9 @@ class World:
         return watcher is not None and watcher.mode == 'watch_tv'
 
     def _clamp_tv_position(self, x: float, y: float) -> tuple[float, float]:
-        return (_clamp(x, self.margin_x + 96.0, self.W - self.margin_x - 96.0),
-                _clamp(y, self.min_y + 24.0, self.max_y - 10.0))
+        # Шире, чем было: кровать можно ставить почти к любому краю, как миску.
+        return (_clamp(x, 88.0, self.W - 88.0),
+                _clamp(y, 152.0, self.max_y - 10.0))
 
     def tv_grip_at(self, point: QPointF) -> TvBed | None:
         """Куда нажать, чтобы тащить кровать: занятую — за телевизор, пустую — целиком."""
@@ -1314,12 +1315,9 @@ class World:
             self.show_toast(f'Телевизор стоит {TV_BED_COST} малышариков — пока не хватает', 3.0)
             return None
         chosen = self._cat_by_id(watcher_id) if watcher_id is not None else None
-        if chosen is not None and chosen in self.cats and chosen.mode not in ('dragging', 'leave'):
-            # Клик по котику при установке: кровать встаёт под выбранного зрителя.
-            x, y = chosen.x, chosen.y
-        else:
+        if chosen is not None and (chosen not in self.cats or chosen.mode in ('dragging', 'leave')):
             chosen = None
-        # Ставим ровно туда, куда попросили: без сдвигов из-за карточки или других кроватей.
+        # Ставим ровно туда, куда попросили: без сдвигов из-за карточки, котиков или других кроватей.
         x, y = self._clamp_tv_position(x, y)
         self.add_wallet(-TV_BED_COST)
         bed = TvBed(id=self._next_id, x=x, y=y, born=self.t)

@@ -55,6 +55,7 @@ def test_world_allows_more_than_six_cats_only_in_developer_mode():
 def test_developer_track_asset_is_bundled():
     from malyshata.config import asset_path
     assert asset_path('music/developer_track.mp3').is_file()
+    assert DEV_TRACK_CODE == '19072020'
 
 
 def test_oneshot_music_player_does_not_repeat_and_reports_finish(monkeypatch):

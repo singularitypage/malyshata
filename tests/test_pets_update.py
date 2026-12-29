@@ -472,18 +472,20 @@ def test_after_pulling_watcher_out_another_cat_takes_tv_bed():
     assert watcher.tv_bed_id is None
 
 
-def test_tv_placement_click_on_cat_assigns_exactly_that_cat():
+def test_tv_placement_on_cat_still_places_at_click_point_like_bowl():
     w = make_world(cat_count=2, wallet=TV_BED_COST)
     ov = make_overlay(w)
     chosen = w.cats[1]
+    point = QPoint(int(round(chosen.x)), int(round(chosen.y - 70)))
     ov.start_placement('tv')
-    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
-                     QPoint(int(round(chosen.x)), int(round(chosen.y - 70))))
+    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
     assert ov.placement is None and len(w.tv_beds) == 1
     bed = w.tv_beds[0]
-    assert bed.watcher_id == chosen.id and chosen.tv_bed_id == bed.id
-    assert chosen.mode == 'to_tv'
-    assert bed.x == pytest.approx(chosen.x) and bed.y == pytest.approx(chosen.y)
+    # Клик по котику при установке не привязывает кровать к нему: она встаёт точно в точку клика.
+    assert bed.x == pytest.approx(point.x(), abs=1.0)
+    assert bed.y == pytest.approx(point.y(), abs=1.0)
+    assert bed.watcher_id is not None and w.wallet == 0
+
 
 
 def test_tv_beds_place_at_exact_requested_position_without_auto_shift():

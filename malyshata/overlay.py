@@ -17,6 +17,7 @@ from .card_art import card_contains, close_button_hit, paint_card
 from .pixel_art import _ART as PIXEL_ART, draw_pixel_cat, paint_pixel_zzz, pixel_cat_rope_tip
 from .effects_art import particle_bounds, paint_particles, paint_toast
 from .fishing_art import paint_fishing
+from .moments import moment_index_for_quote
 from .theme import INK, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
 from .world import TV_BED_COST
@@ -586,12 +587,9 @@ class Overlay(QWidget):
                 event.accept()
                 return
             if kind == 'tv':
-                chosen_cat = self.world.cat_at(pos)
-                if chosen_cat is not None:
-                    # Кровать ставится под выбранного котика — он и пойдёт смотреть ТВ.
-                    self.world.place_tv_bed(chosen_cat.x, chosen_cat.y, watcher_id=chosen_cat.id)
-                else:
-                    self.world.place_tv_bed(pos.x(), pos.y())
+                # Как и миска: новая кровать встаёт точно в точку клика, даже если под
+                # курсором котик. Выбрать зрителя можно потом, перетащив кровать на него.
+                self.world.place_tv_bed(pos.x(), pos.y())
                 self.placement = None
                 self.mode_changed.emit(None)
                 self._last_frame = None
@@ -744,7 +742,9 @@ class Overlay(QWidget):
         if w.card is not None:
             cover = self.photo_cover
             if self.photo_covers:
-                cover = self.photo_covers[int(getattr(w.card, 'quote_idx', 0)) % len(self.photo_covers)]
+                # Цитата и фото теперь связаны через момент, а не просто по номеру подряд.
+                cover = self.photo_covers[moment_index_for_quote(
+                    int(getattr(w.card, 'quote_idx', 0))) % len(self.photo_covers)]
             paint_card(p, w.card, cover, t)
 
         # 5. Искры, сердечки и облачка
@@ -805,7 +805,7 @@ class Overlay(QWidget):
         if self.placement == 'bed':
             return "Кликни по котику — его лежанка · по свободному месту — общая  ·  Esc — отмена"
         if self.placement == 'tv':
-            return (f"Кликни по котику — он сядет смотреть ТВ · по свободному месту — куда угодно · {TV_BED_COST} малышариков · Esc")
+            return (f"Клик — поставить кровать в любое место · потом перетащи её на котика, чтобы выбрать зрителя · {TV_BED_COST} малышариков · Esc")
 
         return {'food': "Клик — поставить миску с кормом  ·  Esc — отмена",
                 'water': "Клик — налить водички  ·  Esc — отмена",

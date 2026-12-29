@@ -141,7 +141,7 @@ class MalyshataApp:
         self._update_timer.start()
 
     def _build_photo_covers(self) -> list:
-        """Только встроенная галерея из шести фотографий."""
+        """Встроенная галерея: одиннадцать фото-моментов."""
         covers = []
         fallback = prepare_photo_cover(str(asset_path('default_photo.png')), width=372, height=350, dpr=2.0)
         for moment in MOMENTS:
@@ -323,7 +323,7 @@ class MalyshataApp:
                 self.world.show_toast("Кликни по котику — постелю лежанку под него. Или по свободному месту — общую. Esc — отмена.", 5.8)
             elif key == 'tv':
                 self.world.show_toast(
-                    f"Кликни по котику — он сядет смотреть ТВ, или поставь кровать в любое место. {TV_BED_COST} малышариков · Esc — отмена.", 5.8)
+                    f"Кликни по рабочему столу — поставлю ТВ-кровать в любое место, как миску. Потом её можно перетащить на котика. {TV_BED_COST} малышариков · Esc — отмена.", 5.8)
             else:
                 self.world.show_toast("Кликни по рабочему столу — насыплю вкусняшек. Esc — отмена.", 5.2)
             return

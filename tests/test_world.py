@@ -25,15 +25,21 @@ def run(w: World, seconds: float, cursor=None):
 
 
 def test_required_quote_and_quote_pool():
-    assert ROMANTIC_QUOTES == (
+    for quote in (
         'Ты самое лучшее, что я когда-либо в этой жизни встречал',
         'Я помню, чего ты больше всего хотела',
         'На тебе любая одежда выглядит прекрасно',
         'Твой взгляд завораживает',
         'Нарисованная, но настоящая',
         'моя любимая дружная семья',
-    )
-    assert len(set(ROMANTIC_QUOTES)) == 6
+        'Это ты, когда ты устала :3',
+        'Приятные флешбеки учебы',
+        'Это ты, когда видишь вкусняшки :3',
+        'Маленький малышонок :3',
+    ):
+        assert quote in ROMANTIC_QUOTES, quote
+    assert len(ROMANTIC_QUOTES) > 6
+    assert len(set(ROMANTIC_QUOTES)) == len(ROMANTIC_QUOTES)
 
 
 def test_initial_cat_sleeps_on_desktop_icon():
