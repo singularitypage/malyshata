@@ -3,7 +3,7 @@ from __future__ import annotations
 from PySide6.QtCore import QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
+                               QLineEdit, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
 from . import __version__
 from .cat_style import STYLES
@@ -124,12 +124,13 @@ class SliderRow(QWidget):
         self.slider.valueChanged.connect(self._changed)
         lay.addWidget(self.slider)
         ends_row = QHBoxLayout()
-        for i, text in enumerate(ends):
-            lab = QLabel(text, self)
+        self.start_label = QLabel(ends[0] if ends else '', self)
+        self.end_label = QLabel(ends[1] if len(ends) > 1 else '', self)
+        for lab in (self.start_label, self.end_label):
             lab.setObjectName('TinyLabel')
-            ends_row.addWidget(lab)
-            if i == 0:
-                ends_row.addStretch(1)
+        ends_row.addWidget(self.start_label)
+        ends_row.addStretch(1)
+        ends_row.addWidget(self.end_label)
         lay.addLayout(ends_row)
         self._changed(value)
 
@@ -144,10 +145,12 @@ class SettingsDialog(QDialog):
     """Романтичное окно настроек: ползунки, мягкие переключатели, без лишнего."""
 
     def __init__(self, settings: dict, cat_names: list[str] | None = None, parent=None,
-                 restore_callback=None):
+                 restore_callback=None, developer_callback=None, spawn_cats_callback=None):
         super().__init__(parent)
         self._settings = dict(settings)
         self._restore_callback = restore_callback
+        self._developer_callback = developer_callback
+        self._spawn_cats_callback = spawn_cats_callback
         self.setWindowTitle('Настройки Малышат')
         self.setWindowIcon(QIcon(str(asset_path('app_icon.ico'))))
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
@@ -222,10 +225,15 @@ class SettingsDialog(QDialog):
         cv.addWidget(self._label('Кошачья компания', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
         names = ' · '.join(style.name for style in STYLES)
         cv.addWidget(self._label('Имена: ' + names, object_name='MutedLabel', size=12.4))
-        count = max(1, min(6, int(self._settings.get('cat_count', 3))))
+        count = max(1, int(self._settings.get('cat_count', 3)))
+        if bool(self._settings.get('dev_unlimited_cats', False)):
+            count_max = max(6, count)
+        else:
+            count_max = 6
+            count = min(count, 6)
         self.count_row = SliderRow('Сколько малышат гуляет?',
                                    'Один сонный котик — уютно, шестеро — целая пушистая банда',
-                                   1, 6, count, _count_word, ('1', '6'), company)
+                                   1, count_max, count, _count_word, ('1', str(count_max)), company)
         cv.addWidget(self.count_row)
         grid.addWidget(company, 0, 0)
 
@@ -292,6 +300,44 @@ class SettingsDialog(QDialog):
         grid.addWidget(curious, 1, 0, 1, 2)
         root.addLayout(grid)
 
+        # ---- коды разработчика
+        developer = self._card()
+        dv = QVBoxLayout(developer)
+        dv.setContentsMargins(20, 14, 20, 14)
+        dv.setSpacing(7)
+        dv.addWidget(self._label('Код разработчика', object_name='CardTitle', size=18.0,
+                                 weight=QFont.Weight.Bold))
+        dv.addWidget(self._label('Секретные коды для тестирования игры. Введи код и нажми «Применить».',
+                                 object_name='MutedLabel', size=12.6))
+        code_row = QHBoxLayout()
+        code_row.setSpacing(10)
+        self.dev_code_edit = QLineEdit(developer)
+        self.dev_code_edit.setObjectName('DeveloperCodeEdit')
+        self.dev_code_edit.setPlaceholderText('Код разработчика…')
+        self.dev_code_edit.setMaxLength(32)
+        self.dev_code_edit.setClearButtonEnabled(True)
+        self.dev_code_edit.returnPressed.connect(self._apply_dev_code)
+        code_row.addWidget(self.dev_code_edit, 1)
+        self.btn_dev_apply = QPushButton('Применить', developer)
+        self.btn_dev_apply.setObjectName('SoftButton')
+        self.btn_dev_apply.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_dev_apply.clicked.connect(self._apply_dev_code)
+        code_row.addWidget(self.btn_dev_apply)
+        dv.addLayout(code_row)
+        self.dev_status = QLabel('', developer)
+        self.dev_status.setObjectName('MutedLabel')
+        self.dev_status.setWordWrap(True)
+        dv.addWidget(self.dev_status)
+        self.btn_dev_cats = QPushButton('＋ Подселить 10 котиков', developer)
+        self.btn_dev_cats.setObjectName('SoftButton')
+        self.btn_dev_cats.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_dev_cats.setToolTip('Добавляет 10 котиков. Нажми ещё раз, чтобы подселить ещё. '
+                                     'Прежний лимит в шесть котиков больше не действует.')
+        self.btn_dev_cats.clicked.connect(self._spawn_dev_cats)
+        self.btn_dev_cats.setVisible(bool(self._settings.get('dev_unlimited_cats', False)))
+        dv.addWidget(self.btn_dev_cats, 0, Qt.AlignmentFlag.AlignLeft)
+        root.addWidget(developer)
+
         # ---- нижняя строка
         bottom = QHBoxLayout()
         bottom.setSpacing(10)
@@ -311,6 +357,51 @@ class SettingsDialog(QDialog):
         bottom.addWidget(cancel)
         bottom.addWidget(ok)
         root.addLayout(bottom)
+
+    def _apply_dev_code(self) -> None:
+        code = self.dev_code_edit.text().strip()
+        if not code:
+            self.dev_status.setText('Введи код разработчика.')
+            return
+        if self._developer_callback is None:
+            self.dev_status.setText('Коды работают только в самом приложении.')
+            return
+        try:
+            result = self._developer_callback(code)
+        except Exception as exc:
+            result = {'ok': False, 'message': f'Не удалось применить код: {exc}'}
+        if isinstance(result, str):
+            result = {'ok': True, 'message': result}
+        if not isinstance(result, dict):
+            result = {'ok': False, 'message': 'Не удалось применить код.'}
+        ok = bool(result.get('ok', True))
+        self.dev_status.setText(str(result.get('message') or ''))
+        if ok:
+            self.dev_code_edit.clear()
+            if result.get('unlock_cats'):
+                self._settings['dev_unlimited_cats'] = True
+                self.btn_dev_cats.show()
+                self.adjustSize()
+
+    def _spawn_dev_cats(self) -> None:
+        if self._spawn_cats_callback is None:
+            self.dev_status.setText('Кнопка доступна только в приложении.')
+            return
+        try:
+            new_count = int(self._spawn_cats_callback())
+        except Exception as exc:
+            self.dev_status.setText(f'Не удалось подселить котиков: {exc}')
+            return
+        slider = self.count_row.slider
+        if new_count > slider.maximum():
+            self.count_row._maximum = new_count
+            slider.setMaximum(new_count)
+            slider.setPageStep(max(1, (new_count - 1) // 6 or 1))
+            self.count_row.end_label.setText(str(new_count))
+        slider.setValue(new_count)
+        self.dev_status.setText(
+            f'Готово: теперь {_count_word(new_count)}. Нажми ещё раз, чтобы подселить ещё ♥')
+        self.adjustSize()
 
     def _restore_icons(self) -> None:
         if self._restore_callback is None:
@@ -357,6 +448,10 @@ QPushButton#SoftButton { background-color: #fff3f1; color: #6e4a60; border: 1.5p
 QPushButton#SoftButton:hover { background-color: #ffe8e8; border-color: #e5aebf; }
 QPushButton#GhostButton { background-color: transparent; color: #866579; border: 1.5px solid transparent; }
 QPushButton#GhostButton:hover { background-color: #fff0f0; border-color: #f0d2dc; }
+QLineEdit#DeveloperCodeEdit { background-color: #fffaf3; border: 1.5px solid #e6cdd5; border-radius: 12px; padding: 8px 12px; color: #5a3a50; font-size: 15px; selection-background-color: #ffb9c8; }
+QLineEdit#DeveloperCodeEdit:focus { border-color: #e79ab4; background-color: #fffdf8; }
+QLineEdit#DeveloperCodeEdit { background-color: #fffaf3; border: 1.5px solid #e6cdd5; border-radius: 12px; padding: 8px 12px; color: #5a3a50; font-size: 15px; selection-background-color: #ffb9c8; }
+QLineEdit#DeveloperCodeEdit:focus { border-color: #e79ab4; background-color: #fffdf8; }
 QSlider#RomanticSlider::groove:horizontal { height: 10px; border-radius: 5px; background-color: #f4e1e8; }
 QSlider#RomanticSlider::sub-page:horizontal { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffb9c8, stop:1 #f18fa9); border-radius: 5px; }
 QSlider#RomanticSlider::add-page:horizontal { background-color: #f5e3e9; border-radius: 5px; }

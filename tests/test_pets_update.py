@@ -4,7 +4,7 @@ import json
 import math
 
 import pytest
-from PySide6.QtCore import QPoint, QPointF, QSize, Qt
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt
 from PySide6.QtTest import QTest
 
 from malyshata import config
@@ -222,6 +222,32 @@ def test_overlay_tv_placement_spends_150_and_spawns_bed():
     assert ov.placement is None
     assert w.wallet == 0 and len(w.tv_beds) == 1
     assert w.tv_beds[0].watcher_id is not None
+
+
+def test_tv_placement_dirty_region_covers_clamped_hint_and_ghost():
+    w = make_world(cat_count=1, wallet=TV_BED_COST * 2)
+    ov = make_overlay(w)
+    ov._pointer = QPointF(w.W - 40.0, 300.0)
+    ov.start_placement('tv')
+    hint = ov._placement_hint_rect()
+    # У правого края плашка прижата далеко влево от курсора — старый dirty-регион
+    # вокруг курсора её не покрывал, и подсказки оставались шлейфом на экране.
+    assert hint.left() < ov._pointer.x() - 200.0
+    region = ov._dirty_region()
+    assert region.contains(hint.toAlignedRect())
+    ghost = QRectF(ov._pointer.x() - 120.0, ov._pointer.y() - 175.0, 240.0, 210.0)
+    assert region.contains(ghost.toAlignedRect())
+
+
+def test_tv_placement_ends_after_click_even_with_wallet_above_price():
+    w = make_world(cat_count=2, wallet=TV_BED_COST + 6)
+    ov = make_overlay(w)
+    ov.start_placement('tv')
+    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(700, 450))
+    assert ov.placement is None
+    assert w.wallet == 6 and len(w.tv_beds) == 1 and w.tv_beds[0].watcher_id is not None
+
+
 
 
 # ------------------------------------------------------------------ миски, цены и валюта

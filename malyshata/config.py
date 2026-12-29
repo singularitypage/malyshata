@@ -6,10 +6,12 @@ import shutil
 import sys
 from pathlib import Path
 
+from .developer import DEV_CATS_HARD_LIMIT
+
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.13.1'
+APP_VERSION = '1.14.0'
 
 DEFAULTS: dict = {
     'cursor_chase': True,
@@ -24,6 +26,7 @@ DEFAULTS: dict = {
     'sounds_on': True,
     'first_run': True,
     'wallet': 0,
+    'dev_unlimited_cats': False,
 }
 
 
@@ -72,10 +75,13 @@ def load_settings() -> dict:
     except (OSError, ValueError):
         pass
     # валидация
+    settings['dev_unlimited_cats'] = bool(settings.get('dev_unlimited_cats', False))
     try:
-        settings['cat_count'] = max(1, min(6, int(settings.get('cat_count', 3))))
+        raw_count = int(settings.get('cat_count', 3))
     except (TypeError, ValueError):
-        settings['cat_count'] = 3
+        raw_count = 3
+    count_limit = DEV_CATS_HARD_LIMIT if settings['dev_unlimited_cats'] else 6
+    settings['cat_count'] = max(1, min(count_limit, raw_count))
     settings['cursor_chase'] = bool(settings.get('cursor_chase', True))
     settings['auto_cards'] = bool(settings.get('auto_cards', True))
     settings['disabled'] = bool(settings.get('disabled', False))

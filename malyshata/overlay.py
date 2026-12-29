@@ -37,6 +37,9 @@ if sys.platform == 'win32':
     _user32.GetWindowLongPtrW.restype = _LONG_PTR
     _user32.SetWindowLongPtrW.argtypes = [ctypes.c_void_p, ctypes.c_int, _LONG_PTR]
     _user32.SetWindowLongPtrW.restype = _LONG_PTR
+    _user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    _user32.SetWindowPos.restype = ctypes.c_bool
     _user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
     _user32.GetAsyncKeyState.restype = ctypes.c_short
 else:
@@ -221,7 +224,11 @@ class Overlay(QWidget):
             add(QRectF(min_x, min_y, max_x - min_x, max_y - min_y))
         if self.placement is not None:
             p = self._pointer
-            add(QRectF(p.x() - 365, p.y() - 115, 770, 190))
+            # Призрак ТВ-кровати/лежанки выше курсора, а плашка подсказки у края экрана
+            # прижимается к другой стороне — перерисовываем обе области целиком,
+            # иначе старые подсказки остаются шлейфом на прозрачном оверлее.
+            add(QRectF(p.x() - 120, p.y() - 175, 240, 210))
+            add(self._placement_hint_rect().adjusted(-8, -8, 8, 8))
         reg = QRegion()
         for r in rects:
             reg = reg.united(r)
@@ -267,6 +274,10 @@ class Overlay(QWidget):
                 style &= ~WS_EX_TRANSPARENT
             style |= WS_EX_NOACTIVATE
             _user32.SetWindowLongPtrW(self._hwnd, GWL_EXSTYLE, style)
+            # Смена WS_EX_TRANSPARENT должна сразу примениться к hit-testing: без
+            # обновления рамки окно иногда продолжало пропускать клики сквозь себя.
+            _user32.SetWindowPos(self._hwnd, None, 0, 0, 0, 0,
+                                 0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020)
         except Exception:
             pass
 
@@ -723,6 +734,29 @@ class Overlay(QWidget):
         p.setPen(_pen(QColor('#e2b789'), 0.9))
         p.drawPath(path)
 
+    def _placement_hint_text(self) -> str:
+        if self.placement == 'bed':
+            return "Кликни по котику — его лежанка · по свободному месту — общая  ·  Esc — отмена"
+        if self.placement == 'tv':
+            return (f"Клик — поставить ТВ-кровать за {TV_BED_COST} малышариков  ·  Esc — отмена")
+        return {'food': "Клик — поставить миску с кормом  ·  Esc — отмена",
+                'water': "Клик — налить водички  ·  Esc — отмена",
+                'treats': "Клик — насыпать вкусняшек  ·  Esc — отмена"}.get(
+                    self.placement, "Клик — поставить  ·  Esc — отмена")
+
+    def _placement_hint_rect(self) -> QRectF:
+        """Геометрия плашки-подсказки — общая для отрисовки и dirty-региона."""
+        pos = self._pointer
+        f = font(13.5, QFont.Weight.DemiBold)
+        fm = QFontMetricsF(f)
+        bw = fm.horizontalAdvance(self._placement_hint_text()) + 42.0
+        bh = 33.0
+        bx = min(max(12.0, pos.x() + 26.0), self.world.W - bw - 12.0)
+        by = pos.y() - 66.0
+        if by < 12.0:
+            by = pos.y() + 34.0
+        return QRectF(bx, by, bw, bh)
+
     def _paint_placement(self, p: QPainter) -> None:
         w = self.world
         pos = self._pointer
@@ -734,14 +768,12 @@ class Overlay(QWidget):
             p.setOpacity(0.78)
             paint_bed(p, ghost, w.t)
             p.restore()
-            text = "Кликни по котику — его лежанка · по свободному месту — общая  ·  Esc — отмена"
         elif self.placement == 'tv':
             ghost = SimpleNamespace(x=pos.x(), y=pos.y(), id=99999, born=w.t)
             p.save()
             p.setOpacity(0.78)
             self._paint_tv_scene(p, ghost, None, w.t)
             p.restore()
-            text = f"Клик — поставить ТВ-кровать за {TV_BED_COST} малышариков  ·  Esc — отмена"
         else:
             ghost_kind = 'treat' if self.placement == 'treats' else self.placement
             ghost = SimpleNamespace(kind=ghost_kind, x=pos.x(), y=pos.y(), amount=0.95, pop=0.0,
@@ -750,19 +782,12 @@ class Overlay(QWidget):
             p.setOpacity(0.76)
             paint_bowl(p, ghost, w.t)
             p.restore()
-            # пунктирная подсказка-плашка возле курсора
-            text = {'food': "Клик — поставить миску с кормом  ·  Esc — отмена",
-                    'water': "Клик — налить водички  ·  Esc — отмена",
-                    'treats': "Клик — насыпать вкусняшек  ·  Esc — отмена"}.get(self.placement, "Клик — поставить  ·  Esc — отмена")
+        # Общая геометрия подсказки: тот же прямоугольник попадает в dirty-регион.
+        text = self._placement_hint_text()
         f = font(13.5, QFont.Weight.DemiBold)
         fm = QFontMetricsF(f)
-        tw = fm.horizontalAdvance(text)
-        bw = tw + 42.0
-        bh = 33.0
-        bx = min(max(12.0, pos.x() + 26.0), w.W - bw - 12.0)
-        by = pos.y() - 66.0
-        if by < 12.0:
-            by = pos.y() + 34.0
+        hint_rect = self._placement_hint_rect()
+        bx, by, bw, bh = hint_rect.x(), hint_rect.y(), hint_rect.width(), hint_rect.height()
         draw_soft_shadow(p, QRectF(bx, by, bw, bh), 15, spread=5, strength=38, y_offset=3)
         p.setBrush(QColor(255, 252, 246, 244))
         p.setPen(_pen(QColor('#e5c1cf'), 1.8))

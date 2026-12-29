@@ -16,8 +16,10 @@ from .config import (APP_NAME, APP_TITLE, asset_path, data_dir, is_autostart_ena
 from .gift_dialog import GiftDialog
 from .icon_bridge import DesktopIconBridge
 from .moments import MOMENTS
+from .developer import (DEV_CATS_CODE, DEV_CATS_HARD_LIMIT, DEV_CATS_PER_PRESS,
+                        DEV_COIN_AMOUNT, DEV_COIN_CODE, DEV_TRACK_CODE, normalize_code)
 from .dock import DockWindow
-from .music import MusicPlayer
+from .music import MusicPlayer, OneShotMusicPlayer
 from .sounds import CatSounds
 from .overlay import Overlay
 from .settings_dialog import SettingsDialog
@@ -73,6 +75,7 @@ class MalyshataApp:
             cursor_chase=bool(self.settings.get('cursor_chase', True)),
             auto_cards=bool(self.settings.get('auto_cards', True)),
             wallet=int(self.settings.get('wallet', 0)),
+            unlimited_cats=bool(self.settings.get('dev_unlimited_cats', False)),
         )
         self.world.wallet_callback = self._on_wallet_changed
         self._last_wallet_save = time.monotonic()
@@ -102,6 +105,15 @@ class MalyshataApp:
         if self.settings.get('music_on', False) and not self.music.play():
             self.settings['music_on'] = False
         self.dock.set_music_active(self.music.is_playing())
+
+        # Секретный трек из кода разработчика: играет один раз и исчезает.
+        self.secret_track = OneShotMusicPlayer(str(asset_path('music/developer_track.mp3')))
+        self._secret_active = False
+        self._secret_started_at = 0.0
+        self._music_before_secret = False
+        self._secret_timer = QTimer(self.app)
+        self._secret_timer.setInterval(400)
+        self._secret_timer.timeout.connect(self._poll_secret_track)
 
         self.sounds = CatSounds(asset_path('sounds'))
         self.sounds.set_enabled(bool(self.settings.get('sounds_on', True)))
@@ -364,6 +376,87 @@ class MalyshataApp:
             self.quit()
             return
 
+    # ------------------------------------------------------------------ коды разработчика
+    def _apply_developer_code(self, code: str) -> dict:
+        code = normalize_code(code)
+        if code == DEV_COIN_CODE:
+            self.world.add_wallet(DEV_COIN_AMOUNT)
+            self.settings['wallet'] = int(self.world.wallet)
+            save_settings(self.settings)
+            formatted = f'{DEV_COIN_AMOUNT:,}'.replace(',', ' ')
+            return {'ok': True, 'message': f'Начислено {formatted} малышариков ♥'}
+        if code == DEV_CATS_CODE:
+            already = bool(self.settings.get('dev_unlimited_cats', False))
+            self.settings['dev_unlimited_cats'] = True
+            save_settings(self.settings)
+            message = ('Кнопка подселения котиков уже открыта.' if already else
+                       f'Кнопка подселения котиков открыта: +{DEV_CATS_PER_PRESS} котиков за нажатие, '
+                       'без прежнего лимита в шесть.')
+            return {'ok': True, 'message': message, 'unlock_cats': True}
+        if code == DEV_TRACK_CODE:
+            if self._play_secret_track():
+                return {'ok': True, 'message': 'Секретный трек включён. Он играет один раз — после окончания исчезнет.'}
+            return {'ok': False, 'message': 'Не удалось включить трек: ' + (self.secret_track.last_error or 'проверь файл трека')}
+        return {'ok': False, 'message': 'Неизвестный код.'}
+
+    def _spawn_developer_cats(self) -> int:
+        current = self.world.total_cat_count()
+        if current >= DEV_CATS_HARD_LIMIT:
+            raise ValueError(f'Достигнут технический предел {DEV_CATS_HARD_LIMIT} котиков')
+        target = min(DEV_CATS_HARD_LIMIT, current + DEV_CATS_PER_PRESS)
+        self.settings['dev_unlimited_cats'] = True
+        self.world.set_cat_count(target, allow_more=True)
+        self.settings['cat_count'] = self.world.total_cat_count()
+        save_settings(self.settings)
+        self.world.show_toast(f'Котиков теперь {self.world.total_cat_count()} — целая пушистая банда! ♥', 2.8)
+        return self.world.total_cat_count()
+
+    # ------------------------------------------------------------------ секретный трек
+    def _play_secret_track(self) -> bool:
+        if not self._secret_active:
+            self._music_before_secret = bool(self.music.is_playing())
+        if self.music.is_playing():
+            self.music.pause()
+            self.dock.set_music_active(False)
+            if hasattr(self, 'act_music'):
+                self.act_music.setChecked(False)
+        if not self.secret_track.play_once():
+            self._secret_active = False
+            self._secret_timer.stop()
+            self._restore_music_after_secret()
+            return False
+        self._secret_active = True
+        self._secret_started_at = time.monotonic()
+        if not self._secret_timer.isActive():
+            self._secret_timer.start()
+        return True
+
+    def _restore_music_after_secret(self) -> None:
+        should_play = bool(self._music_before_secret)
+        self._music_before_secret = False
+        if should_play and not self.music.is_playing():
+            now = bool(self.music.play())
+            self.dock.set_music_active(now)
+            if hasattr(self, 'act_music'):
+                self.act_music.setChecked(now)
+            if not now:
+                self.world.show_toast('Фоновая музыка не включилась: ' + (self.music.last_error or 'проверь файл'), 3.4)
+
+    def _poll_secret_track(self) -> None:
+        if not self._secret_active:
+            self._secret_timer.stop()
+            return
+        if time.monotonic() - self._secret_started_at < 0.8:
+            return
+        if not self.secret_track.is_finished():
+            return
+        self._secret_active = False
+        self._secret_timer.stop()
+        self.secret_track.close()
+        self._restore_music_after_secret()
+        self.world.show_toast('Секретный трек закончился ♥', 2.4)
+        self._sync_tray()
+
     def _on_wallet_changed(self, value: int) -> None:
         """Кошелёк изменился: обновляем панель и бережно сохраняем настройки."""
         self.settings['wallet'] = max(0, int(value))
@@ -394,6 +487,9 @@ class MalyshataApp:
         self.world.show_toast('Звуки малышат включены ♥' if now else 'Звуки малышат выключены', 2.2)
 
     def _toggle_music(self) -> None:
+        if self._secret_active:
+            self.world.show_toast('Сначала пусть секретный трек доиграет ♥', 2.4)
+            return
         if self.music.is_playing():
             self.music.pause()
             now = False
@@ -536,7 +632,9 @@ class MalyshataApp:
         self._sync_tray()
         try:
             names = [c.name for c in self.world.cats]
-            dlg = SettingsDialog(self.settings, names, restore_callback=self.restore_desktop_icons)
+            dlg = SettingsDialog(self.settings, names, restore_callback=self.restore_desktop_icons,
+                                 developer_callback=self._apply_developer_code,
+                                 spawn_cats_callback=self._spawn_developer_cats)
             # центрируем на экране
             dlg.adjustSize()
             avail = self.primary.availableGeometry()
@@ -576,8 +674,8 @@ class MalyshataApp:
             self.world.next_card_at = min(self.world.next_card_at, self.world.t + 35.0)
         new_count = int(vals['cat_count'])
         if new_count != self.world.total_cat_count():
-            self.world.set_cat_count(new_count)
-        self.settings['cat_count'] = new_count
+            self.world.set_cat_count(new_count, allow_more=bool(self.settings.get('dev_unlimited_cats', False)))
+        self.settings['cat_count'] = self.world.total_cat_count()
         curiosity = int(vals.get('icon_curiosity', self.settings.get('icon_curiosity', 55)))
         mischief = int(vals.get('icon_mischief', self.settings.get('icon_mischief', 4)))
         self.settings['icon_curiosity'] = curiosity
@@ -620,6 +718,15 @@ class MalyshataApp:
             pass
         try:
             self.icon_bridge.restore_all()
+        except Exception:
+            pass
+        try:
+            timer = getattr(self, '_secret_timer', None)
+            if timer is not None:
+                timer.stop()
+            secret = getattr(self, 'secret_track', None)
+            if secret is not None:
+                secret.close()
         except Exception:
             pass
         try:

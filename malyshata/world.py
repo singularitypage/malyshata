@@ -13,6 +13,7 @@ from .pixel_art import (EAT_FINISH_SECONDS, EAT_MOUTH_DX, EAT_MOUTH_DY, PULL_FRA
                         PULL_STEP, WALK_SPEED as KITTEN_WALK_SPEED, pull_frame_index)
 
 
+from .developer import DEV_CATS_HARD_LIMIT
 from .moments import MOMENTS, ROMANTIC_QUOTES
 from .speech import CALL_LINES, JOY_LINES, PET_SOUNDS, TANYA_PRAISE
 
@@ -207,7 +208,8 @@ class World:
                  cursor_chase: bool = True, auto_cards: bool = True,
                  icon_names: Iterable[str] | None = None,
                  icon_curiosity: int = 55, icon_mischief: int = 4,
-                 icon_stealing: bool = True, wallet: int = 0):
+                 icon_stealing: bool = True, wallet: int = 0,
+                 unlimited_cats: bool = False):
         self.W = float(width)
         self.H = float(height)
         self.bounds = QRectF(0, 0, self.W, self.H)
@@ -264,7 +266,8 @@ class World:
         self.toast_text = ""
         self.toast_started = -99.0
         self.toast_until = -99.0
-        self.initial_population = _clamp(int(cat_count), 1, len(STYLES))
+        cat_limit = DEV_CATS_HARD_LIMIT if unlimited_cats else len(STYLES)
+        self.initial_population = int(_clamp(int(cat_count), 1, cat_limit))
         self._setup_cats(self.initial_population)
         self.next_curiosity_at = 8.0
         self.next_icon_drag_at = (self.rng.uniform(30.0, 55.0) if self.icon_mischief > 0 and self.icon_stealing else 1e12)
@@ -383,8 +386,10 @@ class World:
         x, y = anchors[0]
         return _clamp(x, 100, self.W - 100), _clamp(y, 105, self.max_y - 10)
 
-    def set_cat_count(self, count: int) -> None:
-        count = int(_clamp(count, 1, len(STYLES)))
+    def set_cat_count(self, count: int, *, allow_more: bool = False) -> None:
+        """Изменить поголовье. allow_more=True снимает обычный лимит в шесть котиков."""
+        limit = DEV_CATS_HARD_LIMIT if allow_more else len(STYLES)
+        count = int(_clamp(count, 1, limit))
         while self.total_cat_count() < count:
             style = self._next_unused_style()
             x, y = self._random_point(120, self.W - 120, self.min_y + 60, self.max_y - 20)

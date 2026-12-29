@@ -106,3 +106,41 @@ class MusicPlayer:
         self._opened = False
         self._paused = False
         self._playing = False
+
+
+class OneShotMusicPlayer(MusicPlayer):
+    """MP3, который играет один раз без повтора; обычная (полная) громкость MCI."""
+
+    VOLUME = 1000
+
+    def __init__(self, path: str | Path):
+        super().__init__(path)
+        self.alias = f'malyshata_oneshot_{os.getpid()}'
+
+    def play_once(self) -> bool:
+        """Начать трек с начала. Повтор (repeat) не используется."""
+        self.close()
+        if not self._open():
+            return False
+        try:
+            self._cmd(f'play {self.alias}')
+            self._playing = True
+            self._paused = False
+            return True
+        except Exception as exc:
+            self.last_error = str(exc)
+            self.close()
+            return False
+
+    def is_finished(self) -> bool:
+        """True, когда трек доиграл до конца (MCI сообщает stopped/not ready)."""
+        if not self._playing:
+            return False
+        try:
+            mode = self._cmd(f'status {self.alias} mode').strip().lower()
+        except Exception:
+            return True
+        if mode in ('stopped', 'not ready'):
+            self._playing = False
+            return True
+        return False
