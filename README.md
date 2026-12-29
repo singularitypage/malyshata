@@ -130,7 +130,7 @@ python main.py
 - Автоустановка работает в собранной exe-версии. При запуске из исходников кнопка скачает архив и откроет страницу релиза.
 - **Начиная с 1.13.1 проверка устойчива к лимиту GitHub API.** Если `api.github.com` отвечает 403/429 (60 анонимных запросов в час на IP), приложение автоматически берёт версию, описание и прямые ссылки на архив и `.sha256` из публичной ленты `releases.atom`. Скачивание и проверка SHA-256 не меняются.
 - **Если на старой версии видно «GitHub ответил кодом 403»** — это лимит GitHub, а не интернет и не ошибка репозитория. На 1.12.0 и 1.13.0 исправления ещё нет: один раз скачай и установи свежий архив вручную со страницы релизов, дальше обновления пойдут штатно.
-- Текущая версия — **1.17.0**; архив — `Malyshata-1.17.0-win64.zip`. Прежние релизы остаются доступны.
+- Текущая версия — **1.17.1**; архив — `Malyshata-1.17.1-win64.zip`. Прежние релизы остаются доступны.
 - Чтобы выпустить следующую версию: подними `__version__` в `malyshata/__init__.py` и `APP_VERSION` в `config.py`, поменяй номер в `build.ps1`, собери `build.ps1` и прикрепи zip + `.sha256` к новому GitHub Release.
 
 ## Спрайты и анимация
@@ -162,7 +162,7 @@ python main.py
 
 ## Настройки
 
-- **Кошачья компания** — ползунок на 1…7 котиков. Новый котик получает свободное имя из семи: Буся, Мия, Луна, Тофу, Персик, Черничка, Ваниль. Первым всегда появляется Буся. С кодом разработчика лимит в семь снимается кнопкой подселения.
+- **Кошачья компания** — ползунок на 1…7 котиков. Новый котик получает свободное имя из семи: Буся, Мия, Луна, Тофу, Персик, Черничка, Ваниль. Первым всегда появляется Буся. Если до обновления в компании было 6 котиков (прежний максимум), при первом запуске она один раз расширится до 7 — Буся добавится, никто из старых не пропадёт. С кодом разработчика лимит в семь снимается кнопкой подселения.
 - **Характер и забота** — мягкие переключатели: «Иногда бегать за курсором», «Котик сам приносит фото из галереи», «Звуки: мурлыканье, мяу и лапки», «Запускать Малышат вместе с Windows».
 - **Любопытство и шалости** — ползунки любопытства и озорства, переключатель «Воровать значки с рабочего стола» и кнопка возврата значков.
 - **Любопытство** — ползунок 0…100: как часто котики разглядывают значки.
@@ -225,7 +225,7 @@ install.ps1, Установить Малышат.bat — установка и �
 tools/kitten_sources/        утверждённые листы: orange, tuxedo, white × 12/6; busya_12.png, busya_6.png, busya_actions_eat.png (4×6), busya_actions_pull.png (4×6), busya_drag_hang.png (4×6), busya_tv_bed.png (4×6), walk_busya.png (4×4), busya_portrait.png; actions_eat.png (4×6), actions_pull.png (4×6), drag_hang.png (4×6), tv_bed.png (4×6), tv_bed_icon.png, walk_*.png (4×4)
 screenshots/kitten_animations.png, kitten_actions.png, kitten_alpha_check.png — анимации, новые действия и проверка альфы
 screenshots/                 hero, controls, галерея открыток, эскизы, настройки
-tests/                       138 автотестов
+tests/                       139 автотестов
 tools/                       генераторы ассетов, эскизов и превью
 ```
 
@@ -233,7 +233,7 @@ tools/                       генераторы ассетов, эскизов
 
 ```powershell
 python -m pip install -r requirements-dev.txt
-python -m pytest -q                 # 138 passed
+python -m pytest -q                 # 139 passed
 python tools\build_kitten_sprites.py   # PNG-атлас из утверждённых листов (нужен numpy)
 python tools\render_kitten_animations.py   # лист анимаций и проверка прозрачности
 python tools\render_kitten_actions.py      # лист еды и перетягивания фото
@@ -241,7 +241,7 @@ python tools\make_assets.py         # иконка из нового спрай�
 powershell -ExecutionPolicy Bypass -File build.ps1   # exe + zip
 ```
 
-Сборка: `dist\Malyshata\Malyshata.exe`, релиз: `release\Malyshata\Malyshata.exe` и `release\Malyshata-1.17.0-win64.zip`. GitHub Release: https://github.com/singularitypage/malyshata/releases/latest.
+Сборка: `dist\Malyshata\Malyshata.exe`, релиз: `release\Malyshata\Malyshata.exe` и `release\Malyshata-1.17.1-win64.zip`. GitHub Release: https://github.com/singularitypage/malyshata/releases/latest.
 
 Установка создаёт ярлык «Малышата» на Рабочем столе и в меню «Пуск» (через `Установить Малышат.bat`).
 

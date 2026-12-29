@@ -12,7 +12,7 @@ from .developer import DEV_CATS_HARD_LIMIT
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.17.0'
+APP_VERSION = '1.17.1'
 
 DEFAULTS: dict = {
     'cursor_chase': True,
@@ -67,6 +67,7 @@ def config_path() -> Path:
 
 def load_settings() -> dict:
     settings = dict(DEFAULTS)
+    raw = {}
     try:
         raw = json.loads(config_path().read_text(encoding='utf-8'))
         if isinstance(raw, dict):
@@ -75,6 +76,18 @@ def load_settings() -> dict:
                     settings[key] = raw[key]
     except (OSError, ValueError):
         pass
+    # 1.17: Буся встал первым, а прежний максимум — 6 котиков. Если у пользователя компания
+    # была заполнена до предела, один раз расширяем её до 7 — Буся добавляется, никто не пропадает.
+    expanded_company = False
+    if isinstance(raw, dict) and not raw.get('cats_limit_7', False):
+        try:
+            legacy_count = int(raw.get('cat_count', 3))
+        except (TypeError, ValueError):
+            legacy_count = 3
+        if legacy_count == 6:
+            settings['cat_count'] = 7
+            expanded_company = True
+    settings['cats_limit_7'] = True
     # валидация
     settings['dev_unlimited_cats'] = bool(settings.get('dev_unlimited_cats', False))
     try:
@@ -102,6 +115,8 @@ def load_settings() -> dict:
     pos = settings.get('dock_pos')
     if not (isinstance(pos, (list, tuple)) and len(pos) == 2 and all(isinstance(v, (int, float)) for v in pos)):
         settings['dock_pos'] = None
+    if expanded_company:
+        save_settings(settings)
     return settings
 
 
