@@ -180,6 +180,19 @@ def test_settings_graphics_options_roundtrip():
     dlg2.close()
 
 
+def test_settings_theme_choice_roundtrips():
+    classic = SettingsDialog({'cat_count': 3, 'autostart': False, 'ui_theme': 'classic'}, ['Буся'])
+    assert classic.theme_buttons['classic'].isChecked()
+    assert classic.result_values()['ui_theme'] == 'classic'
+    classic.theme_buttons['experimental'].click()
+    assert classic.result_values()['ui_theme'] == 'experimental'
+    classic.close()
+    default = SettingsDialog({'cat_count': 3, 'autostart': False}, ['Буся'])
+    assert default.theme_buttons['experimental'].isChecked()
+    assert default.result_values()['ui_theme'] == 'experimental'
+    default.close()
+
+
 def test_settings_sliders_and_no_custom_photo_ui():
     settings = {'cat_count': 3, 'cursor_chase': True, 'auto_cards': True, 'autostart': False,
                 'icon_curiosity': 55, 'icon_mischief': 4}

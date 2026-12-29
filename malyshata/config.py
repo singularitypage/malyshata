@@ -8,17 +8,19 @@ from pathlib import Path
 
 from .cat_style import STYLES
 from .developer import DEV_CATS_HARD_LIMIT
+from .ui_theme import DEFAULT_UI_THEME, normalize_ui_theme
 
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.18.0'
+APP_VERSION = '1.19.0'
 
 DEFAULTS: dict = {
     'cursor_chase': True,
     'auto_cards': True,
     'pixel_filter': False,
     'power_saving': False,
+    'ui_theme': DEFAULT_UI_THEME,
     'cat_count': 3,
     'disabled': False,
     'dock_pos': None,
@@ -102,6 +104,7 @@ def load_settings() -> dict:
     settings['auto_cards'] = bool(settings.get('auto_cards', True))
     settings['pixel_filter'] = bool(settings.get('pixel_filter', False))
     settings['power_saving'] = bool(settings.get('power_saving', False))
+    settings['ui_theme'] = normalize_ui_theme(settings.get('ui_theme', DEFAULT_UI_THEME))
     settings['disabled'] = bool(settings.get('disabled', False))
     settings['first_run'] = bool(settings.get('first_run', True))
     settings['music_on'] = bool(settings.get('music_on', False))

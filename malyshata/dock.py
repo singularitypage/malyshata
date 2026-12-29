@@ -10,13 +10,14 @@ from PySide6.QtWidgets import QWidget
 from .config import asset_path
 from .theme import INK, INK_SOFT, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
-from .win_effects import apply_acrylic
+from .ui_theme import normalize_ui_theme
+from .win_effects import apply_acrylic, disable_acrylic
 
 OUTER_W = 1165
 OUTER_H = 124
 PANEL_RECT = QRectF(18, 8, 1129, 102)
-# Тёплый полупрозрачный акрил: сквозь него видно размытые обои и окна рабочего стола.
-ACRYLIC_TINT = (252, 242, 248, 150)
+# Тёмное акриловое стекло экспериментальной темы (в духе Artisha Connect).
+GLASS_TINT = (14, 20, 38, 170)
 
 
 def _coins_word(n: int) -> str:
@@ -36,6 +37,17 @@ def _pen(color, width: float):
     return QPen(QColor(color), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
 
 
+def _fit_label_font(size_px: float, weight: QFont.Weight, text: str, max_width: float,
+                    minimum_px: int = 9) -> QFont:
+    """Подпись, которая помещается в рамку: при нехватке места шрифт чуть уменьшается."""
+    size = max(minimum_px, int(round(size_px)))
+    f = font(size, weight)
+    while size > minimum_px and QFontMetricsF(f).horizontalAdvance(text) > max_width:
+        size -= 1
+        f = font(size, weight)
+    return f
+
+
 class DockButton(QWidget):
     clicked = Signal(str)
 
@@ -51,6 +63,7 @@ class DockButton(QWidget):
         self._hover = False
         self._pressed = False
         self.label_size = 12.2
+        self.theme = 'experimental'
         self._lift = 0.0
         self.setToolTip(tooltip)
         self.setAccessibleName(label or tooltip)
@@ -66,6 +79,12 @@ class DockButton(QWidget):
     def set_active(self, active: bool) -> None:
         if self.active != active:
             self.active = bool(active)
+            self.update()
+
+    def set_theme(self, theme: str) -> None:
+        theme = normalize_ui_theme(theme)
+        if self.theme != theme:
+            self.theme = theme
             self.update()
 
     def enterEvent(self, event) -> None:
@@ -101,12 +120,19 @@ class DockButton(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        dark = self.theme == 'experimental'
         ac = QColor(self.accent)
+        if dark:
+            ac = ac.lighter(118)
         if self.compact:
             center = QPointF(self.width() / 2.0, self.height() / 2.0)
             if self._hover or self._pressed:
-                p.setPen(_pen(QColor('#f1d4dd'), 1.4))
-                p.setBrush(QColor(255, 246, 241, 235) if not self._pressed else QColor(255, 235, 231, 245))
+                if dark:
+                    p.setPen(_pen(QColor(160, 185, 255, 95), 1.3))
+                    p.setBrush(QColor(95, 120, 180, 110) if not self._pressed else QColor(120, 150, 220, 140))
+                else:
+                    p.setPen(_pen(QColor('#f1d4dd'), 1.4))
+                    p.setBrush(QColor(255, 246, 241, 235) if not self._pressed else QColor(255, 235, 231, 245))
                 p.drawEllipse(center, 15.1, 15.1)
             paint_ui_icon(p, self.icon_name, center.x(), center.y(), 22.0, accent=self.accent, active=self.active)
             p.end()
@@ -114,26 +140,37 @@ class DockButton(QWidget):
 
         draw_rect = QRectF(3.0, 2.0 + (1.0 if self._pressed else 0.0), self.width() - 6.0, self.height() - 5.0)
         if self.active:
-            fill = QColor(ac.red(), ac.green(), ac.blue(), 35)
-            p.setBrush(fill)
-            p.setPen(_pen(QColor(ac.red(), ac.green(), ac.blue(), 185), 1.8))
+            p.setBrush(QColor(ac.red(), ac.green(), ac.blue(), 58 if dark else 35))
+            p.setPen(_pen(QColor(ac.red(), ac.green(), ac.blue(), 200 if dark else 185), 1.8))
             p.drawRoundedRect(draw_rect, 19, 19)
         elif self._hover or self._pressed:
-            p.setPen(_pen(QColor('#f4d6dd'), 1.6))
-            p.setBrush(QColor(255, 247, 242, 240) if not self._pressed else QColor(255, 235, 232, 245))
+            if dark:
+                p.setPen(_pen(QColor(160, 185, 255, 95), 1.5))
+                p.setBrush(QColor(90, 115, 175, 95) if not self._pressed else QColor(115, 145, 215, 130))
+            else:
+                p.setPen(_pen(QColor('#f4d6dd'), 1.6))
+                p.setBrush(QColor(255, 247, 242, 240) if not self._pressed else QColor(255, 235, 232, 245))
             p.drawRoundedRect(draw_rect.adjusted(0, 0, 0, -1), 19, 19)
-        # маленькая цветная подушечка под иконкой
+        # мягкая подушечка под иконкой; в тёмной теме она есть всегда, чтобы значки не тонули
         cx = self.width() / 2.0
         icon_cy = 28.0 - (1.5 if self._hover and not self._pressed else 0.0)
-        if self.active:
+        if dark:
+            p.setBrush(QColor(255, 255, 255, 30 if self.active else 14))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.drawEllipse(QPointF(cx, icon_cy + 0.5), 23.0, 22.0)
+        elif self.active:
             p.setBrush(QColor(255, 255, 255, 160))
             p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(QPointF(cx, icon_cy + 0.5), 23.0, 22.0)
         paint_ui_icon(p, self.icon_name, cx, icon_cy, 35.0, accent=self.accent, active=self.active)
-        # подпись
-        lf = font(self.label_size, QFont.Weight.DemiBold if self.active else QFont.Weight.Medium)
+        # подпись: шрифт сам уменьшается, если не помещается в кнопку
+        lf = _fit_label_font(self.label_size, QFont.Weight.DemiBold if self.active else QFont.Weight.Medium,
+                            self.label, self.width() - 5.0, minimum_px=9)
         p.setFont(lf)
-        p.setPen(QColor('#5a3a50') if self.active else QColor('#735366'))
+        if dark:
+            p.setPen(QColor('#ffffff') if self.active else QColor('#c8d3ea'))
+        else:
+            p.setPen(QColor('#5a3a50') if self.active else QColor('#735366'))
         text_rect = QRectF(0, 57.0, self.width(), 19.0)
         p.drawText(text_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop, self.label)
         if self.active:
@@ -226,7 +263,22 @@ class DockWindow(QWidget):
         self.buttons['quit'] = b_leave
         self.set_active_key(None)
         self._acrylic = False
-        self._apply_panel_mask()
+        self._theme = 'experimental'
+        self.set_theme('experimental')
+
+    def set_theme(self, theme: str) -> None:
+        """Переключить оформление панели: экспериментальное стекло или классика 1.16."""
+        self._theme = normalize_ui_theme(theme)
+        for button in self.buttons.values():
+            button.set_theme(self._theme)
+        if self._theme == 'experimental':
+            self._apply_panel_mask()
+        else:
+            self.clearMask()
+        if self.isVisible():
+            self._apply_acrylic()
+            QTimer.singleShot(80, self._apply_acrylic)
+        self.update()
 
     def _apply_panel_mask(self) -> None:
         """Маска по скруглённой пилюле: акрил и клики не выходят за её пределы."""
@@ -236,7 +288,12 @@ class DockWindow(QWidget):
 
     def _apply_acrylic(self) -> None:
         try:
-            self._acrylic = apply_acrylic(int(self.winId()), ACRYLIC_TINT)
+            hwnd = int(self.winId())
+            if self._theme == 'experimental':
+                self._acrylic = apply_acrylic(hwnd, GLASS_TINT)
+            else:
+                self._acrylic = False
+                disable_acrylic(hwnd)  # классика 1.16 — тёплая непрозрачная панель
         except Exception:
             self._acrylic = False
 
@@ -274,27 +331,31 @@ class DockWindow(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        # Полупрозрачное «стекло»: под ним Windows размывает обои и окна (acrylic).
-        border = QLinearGradient(0, 8, 0, 110)
-        border.setColorAt(0.0, QColor(255, 250, 245, 208))
-        border.setColorAt(0.55, QColor(251, 241, 243, 186))
-        border.setColorAt(1.0, QColor(238, 233, 250, 170))
-        p.setBrush(border)
-        p.setPen(_pen(QColor(255, 255, 255, 236), 1.7))
-        p.drawRoundedRect(PANEL_RECT, 30, 30)
-        # светлая внутренняя линия и мягкий блик сверху
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(_pen(QColor(255, 255, 255, 128), 1.1))
-        p.drawRoundedRect(PANEL_RECT.adjusted(4.5, 4.5, -4.5, -4.5), 25.5, 25.5)
+        if self._theme == 'classic':
+            self._paint_classic(p)
+        else:
+            self._paint_experimental(p)
+        p.end()
 
-        # логотип
+    def _paint_classic(self, p: QPainter) -> None:
+        """Тёплая непрозрачная пилюля в стиле версии 1.16."""
+        draw_soft_shadow(p, PANEL_RECT, 30, spread=6.5, strength=78, y_offset=4.5)
+        border = QLinearGradient(0, 8, 0, 110)
+        border.setColorAt(0.0, QColor('#fffefa'))
+        border.setColorAt(0.55, QColor('#fff8f2'))
+        border.setColorAt(1.0, QColor('#fff0e9'))
+        p.setBrush(border)
+        p.setPen(_pen(QColor('#e7c5d1'), 2.0))
+        p.drawRoundedRect(PANEL_RECT, 30, 30)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(QColor(255, 255, 255, 210), 1.4))
+        p.drawRoundedRect(PANEL_RECT.adjusted(5, 5, -5, -5), 25, 25)
         logo_rect = QRectF(34, 32, 50, 50)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(255, 255, 255, 152))
+        p.setBrush(QColor(255, 255, 255, 100))
         p.drawRoundedRect(logo_rect.adjusted(-3, -3, 3, 3), 17, 17)
         if not self._logo.isNull():
             p.drawPixmap(logo_rect, self._logo, QRectF(0, 0, self._logo.width(), self._logo.height()))
-        # название
         tf = font(17.0, QFont.Weight.Bold)
         tf.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.45)
         p.setFont(tf)
@@ -303,39 +364,86 @@ class DockWindow(QWidget):
         p.setFont(font(10.2, QFont.Weight.Medium))
         p.setPen(QColor('#a07e92'))
         p.drawText(QPointF(93, 73), 'малышата · Artisha Studio')
-        # Кошелёк малышариков — всегда виден под названием.
-        wf = font(10.2, QFont.Weight.DemiBold)
-        wm = QFontMetricsF(wf)
+        self._paint_wallet(p, font(10.2, QFont.Weight.DemiBold),
+                           fill=QColor('#fff7e6'), border=QColor('#e6c08a'),
+                           shadow=QColor(120, 77, 39, 26), text=QColor('#7c5730'),
+                           coin_edge=QColor('#c48b2e'))
+        self._paint_divider(p, QColor(231, 197, 209), 210)
+        draw_heart(p, QPointF(947, 94), 10.0, QColor(255, 176, 196, 170), rotation=-8)
+
+    def _paint_experimental(self, p: QPainter) -> None:
+        """Тёмное полупрозрачное стекло в духе Artisha Connect."""
+        bg = QLinearGradient(0, 8, 0, 110)
+        bg.setColorAt(0.0, QColor(20, 29, 53, 224))
+        bg.setColorAt(0.55, QColor(23, 28, 52, 212))
+        bg.setColorAt(1.0, QColor(35, 25, 57, 204))
+        p.setBrush(bg)
+        p.setPen(_pen(QColor(122, 152, 235, 105), 1.5))
+        p.drawRoundedRect(PANEL_RECT, 30, 30)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(QColor(255, 255, 255, 34), 1.0))
+        p.drawRoundedRect(PANEL_RECT.adjusted(4.5, 4.5, -4.5, -4.5), 25.5, 25.5)
+        logo_rect = QRectF(34, 32, 50, 50)
+        p.setBrush(QColor(255, 255, 255, 28))
+        p.setPen(_pen(QColor(150, 178, 255, 80), 1.2))
+        p.drawRoundedRect(logo_rect.adjusted(-3, -3, 3, 3), 17, 17)
+        if not self._logo.isNull():
+            p.drawPixmap(logo_rect, self._logo, QRectF(0, 0, self._logo.width(), self._logo.height()))
+        tf = font(17.0, QFont.Weight.Bold)
+        tf.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.45)
+        p.setFont(tf)
+        p.setPen(QColor('#f4f7ff'))
+        p.drawText(QPointF(92, 57), 'МАЛЫШАТА')
+        p.setFont(font(10.2, QFont.Weight.Medium))
+        p.setPen(QColor('#9eadd0'))
+        p.drawText(QPointF(93, 73), 'малышата · Artisha Studio')
+        self._paint_wallet(p, font(10.2, QFont.Weight.DemiBold),
+                           fill=QColor(10, 16, 32, 188), border=QColor(206, 170, 108, 110),
+                           shadow=QColor(0, 0, 0, 60), text=QColor('#ffe8b5'),
+                           coin_edge=QColor(196, 139, 46, 220))
+        self._paint_divider(p, QColor(130, 160, 235), 130)
+        draw_heart(p, QPointF(947, 94), 10.0, QColor(132, 170, 255, 165), rotation=-8)
+
+    def _paint_wallet(self, p: QPainter, wf: QFont, *, fill: QColor, border: QColor,
+                      shadow: QColor, text: QColor, coin_edge: QColor) -> None:
         coins = f'{self.wallet} {_coins_word(self.wallet)}'
-        pill = QRectF(92.0, 80.0, 25.0 + wm.horizontalAdvance(coins) + 8.0, 18.0)
+        max_pill_w = 128.0  # от x=92 до разделителя на x=224
+        size = int(wf.pixelSize()) if wf.pixelSize() > 0 else 11
+        fitted = wf
+        while size > 8 and 25.0 + QFontMetricsF(fitted).horizontalAdvance(coins) + 8.0 > max_pill_w:
+            size -= 1
+            fitted = font(size, wf.weight())
+        wm = QFontMetricsF(fitted)
+        pill = QRectF(92.0, 80.0, min(max_pill_w, 25.0 + wm.horizontalAdvance(coins) + 8.0), 18.0)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(120, 77, 39, 26))
+        p.setBrush(shadow)
         p.drawRoundedRect(pill.translated(0.0, 1.4), 9.0, 9.0)
-        p.setBrush(QColor(255, 247, 230, 224))
-        p.setPen(_pen(QColor(214, 176, 128, 190), 1.3))
+        p.setBrush(fill)
+        p.setPen(_pen(border, 1.3))
         p.drawRoundedRect(pill, 9.0, 9.0)
         coin_c = QPointF(pill.left() + 11.0, pill.center().y())
-        p.setPen(_pen(QColor('#c48b2e'), 1.2))
+        p.setPen(_pen(coin_edge, 1.2))
         p.setBrush(QColor('#ffd46e'))
         p.drawEllipse(coin_c, 6.1, 6.1)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor('#fff3bd'))
         p.drawEllipse(QPointF(coin_c.x() - 1.7, coin_c.y() - 1.9), 2.4, 2.4)
-        p.setFont(wf)
-        p.setPen(QColor('#7c5730'))
-        p.drawText(pill.adjusted(20.0, 0.2, -5.0, 0.0),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, coins)
-        # разделитель (с запасом под название, подпись студии и кошелёк)
+        p.setFont(fitted)
+        p.setPen(text)
+        text_rect = pill.adjusted(20.0, 0.2, -5.0, 0.0)
+        shown = coins
+        if wm.horizontalAdvance(coins) > text_rect.width():
+            shown = wm.elidedText(coins, Qt.TextElideMode.ElideRight, text_rect.width())
+        p.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, shown)
+
+    def _paint_divider(self, p: QPainter, color: QColor, alpha: int) -> None:
         line_grad = QLinearGradient(224, 28, 224, 90)
-        line_grad.setColorAt(0.0, QColor(231, 197, 209, 0))
-        line_grad.setColorAt(0.3, QColor(231, 197, 209, 210))
-        line_grad.setColorAt(0.7, QColor(231, 197, 209, 210))
-        line_grad.setColorAt(1.0, QColor(231, 197, 209, 0))
+        line_grad.setColorAt(0.0, QColor(color.red(), color.green(), color.blue(), 0))
+        line_grad.setColorAt(0.3, QColor(color.red(), color.green(), color.blue(), alpha))
+        line_grad.setColorAt(0.7, QColor(color.red(), color.green(), color.blue(), alpha))
+        line_grad.setColorAt(1.0, QColor(color.red(), color.green(), color.blue(), 0))
         p.setPen(QPen(line_grad, 1.6))
         p.drawLine(QPointF(224, 29), QPointF(224, 89))
-        # декоративное сердечко на бортике (справа под кнопками)
-        draw_heart(p, QPointF(947, 94), 10.0, QColor(255, 176, 196, 170), rotation=-8)
-        p.end()
 
     # --- перетаскивание панели
     def mousePressEvent(self, event) -> None:

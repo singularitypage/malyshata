@@ -203,6 +203,32 @@ def test_overlay_plus_refills_but_holding_the_bowl_moves_it_without_charging():
     assert bowl.y == pytest.approx(468.0, abs=3.0), 'миска сохраняет точку захвата под курсором'
 
 
+def test_dock_supports_classic_and_experimental_themes():
+    d = DockWindow()
+    assert d._theme == 'experimental' and not d.mask().isEmpty()
+    assert not d.grab().isNull()
+    d.set_theme('classic')
+    assert d._theme == 'classic' and d.mask().isEmpty()
+    assert all(b.theme == 'classic' for b in d.buttons.values())
+    assert not d.grab().isNull()
+    d.set_theme('experimental')
+    assert d._theme == 'experimental' and not d.mask().isEmpty()
+    assert all(b.theme == 'experimental' for b in d.buttons.values())
+    d.close()
+
+
+def test_dock_labels_are_fitted_into_their_frames():
+    from PySide6.QtGui import QFont, QFontMetricsF
+    from malyshata.dock import _fit_label_font
+    d = DockWindow()
+    for button in d.buttons.values():
+        if button.compact:
+            continue
+        f = _fit_label_font(button.label_size, QFont.Weight.DemiBold, button.label, button.width() - 5.0, 9)
+        assert QFontMetricsF(f).horizontalAdvance(button.label) <= button.width() - 4.5, button.label
+    d.close()
+
+
 def test_power_saving_caps_overlay_at_30_fps():
     w = make_world(cat_count=1)
     ov = make_overlay(w)

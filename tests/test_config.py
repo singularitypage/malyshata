@@ -14,6 +14,7 @@ def test_settings_roundtrip_and_validation(tmp_path, monkeypatch):
     assert s['icon_curiosity'] == 55 and s['icon_mischief'] == 4
     assert s['sounds_on'] is True and s['icon_stealing'] is True
     assert s['pixel_filter'] is False and s['power_saving'] is False
+    assert s['ui_theme'] == 'experimental'
     assert 'photo' not in s
     s['cat_count'] = 99
     s['icon_curiosity'] = -10
@@ -46,6 +47,16 @@ def test_upgrade_from_full_company_adds_busya_without_dropping_anyone(tmp_path, 
     assert config.load_settings()['cat_count'] == 3
 
 
+def test_ui_theme_setting_accepts_classic_and_falls_back(tmp_path, monkeypatch):
+    data = tmp_path / 'data'
+    data.mkdir()
+    monkeypatch.setenv('MALYSHATA_DATA_DIR', str(data))
+    (data / 'settings.json').write_text(json.dumps({'ui_theme': 'classic'}), encoding='utf-8')
+    assert config.load_settings()['ui_theme'] == 'classic'
+    (data / 'settings.json').write_text(json.dumps({'ui_theme': 'чего-то неизвестное'}), encoding='utf-8')
+    assert config.load_settings()['ui_theme'] == 'experimental'
+
+
 def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     monkeypatch.delenv('MALYSHATA_DATA_DIR', raising=False)
     monkeypatch.delenv('ZAYKOTIKI_DATA_DIR', raising=False)
@@ -65,8 +76,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_18_0_everywhere():
-    assert __version__ == config.APP_VERSION == '1.18.0'
+def test_version_is_1_19_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.19.0'
 
 
 def test_resources_are_found():

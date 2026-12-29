@@ -90,6 +90,7 @@ class MalyshataApp:
         self.overlay = Overlay(self.world, self.photo_covers, self.avail.topLeft(), self.avail.size())
         self.overlay.mode_changed.connect(self._on_mode_changed)
         self.dock = DockWindow()
+        self.dock.set_theme(str(self.settings.get('ui_theme', 'experimental')))
         self.dock.place_at_bottom_center(self.avail, self.settings.get('dock_pos'))
         self.dock.action.connect(self._on_dock_action)
         self.dock.moved.connect(self._on_dock_moved)
@@ -695,6 +696,9 @@ class MalyshataApp:
         pixel_art.set_pixel_filter(pixel_filter)
         tv_art.set_pixel_filter(pixel_filter)
         self.world.power_saving = power_saving
+        ui_theme = vals.get('ui_theme', self.settings.get('ui_theme', 'experimental'))
+        self.settings['ui_theme'] = 'classic' if ui_theme == 'classic' else 'experimental'
+        self.dock.set_theme(self.settings['ui_theme'])
         sounds_on = bool(vals.get('sounds_on', self.settings.get('sounds_on', True)))
         self.settings['sounds_on'] = sounds_on
         self.sounds.set_enabled(sounds_on)

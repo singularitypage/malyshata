@@ -1,14 +1,16 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QPushButton, QSizePolicy, QSlider, QVBoxLayout, QWidget)
 
 from . import __version__
 from .cat_style import STYLES
 from .config import asset_path
 from .theme import font
+from .ui_theme import DEFAULT_UI_THEME, THEME_BUTTON_LABELS, normalize_ui_theme
+from .win_effects import apply_acrylic
 
 
 def _count_word(n: int) -> str:
@@ -52,8 +54,13 @@ class LozengeCheckBox(QCheckBox):
         super().__init__(text, parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFont(font(14.5, QFont.Weight.Medium))
+        self._theme = DEFAULT_UI_THEME
         self.setFixedHeight(36)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_theme(self, theme: str) -> None:
+        self._theme = normalize_ui_theme(theme)
+        self.update()
 
     def sizeHint(self) -> QSize:
         fm = QFontMetrics(self.font())
@@ -65,7 +72,15 @@ class LozengeCheckBox(QCheckBox):
         checked = self.isChecked()
         hover = self.underMouse()
         track = QRectF(1.0, (self.height() - 25.0) / 2.0, 47.0, 25.0)
-        if checked:
+        dark = self._theme == 'experimental'
+        if dark:
+            if checked:
+                p.setBrush(QColor('#4f8cff') if not hover else QColor('#69a1ff'))
+                p.setPen(QPen(QColor('#7aaeff'), 1.4))
+            else:
+                p.setBrush(QColor(22, 32, 56, 230) if not hover else QColor(30, 43, 73, 235))
+                p.setPen(QPen(QColor(86, 111, 166, 180), 1.4))
+        elif checked:
             p.setBrush(QColor('#ff8fa9') if not hover else QColor('#ff9fb6'))
             p.setPen(QPen(QColor('#de6f8e'), 1.6))
         else:
@@ -73,11 +88,11 @@ class LozengeCheckBox(QCheckBox):
             p.setPen(QPen(QColor('#e6bfd0'), 1.6))
         p.drawRoundedRect(track, 12.5, 12.5)
         kx = track.right() - 12.8 if checked else track.left() + 12.8
-        p.setBrush(QColor('#fffdf9'))
-        p.setPen(QPen(QColor('#e8b8c8'), 1.3))
+        p.setBrush(QColor('#f6f9ff') if dark else QColor('#fffdf9'))
+        p.setPen(QPen(QColor('#9cb9e8') if dark else QColor('#e8b8c8'), 1.3))
         p.drawEllipse(QRectF(kx - 9.2, track.center().y() - 9.2, 18.4, 18.4))
         p.setFont(self.font())
-        p.setPen(QColor('#5a3a50'))
+        p.setPen(QColor('#e8eeff') if dark else QColor('#5a3a50'))
         p.drawText(QRectF(59.0, 0, self.width() - 60.0, self.height()),
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
         p.end()
@@ -99,7 +114,7 @@ class SliderRow(QWidget):
         head.setSpacing(8)
         title_label = QLabel(title, self)
         title_label.setFont(font(16.0, QFont.Weight.DemiBold))
-        title_label.setStyleSheet('color: #54354a;')
+        title_label.setObjectName('RowTitle')
         head.addWidget(title_label)
         head.addStretch(1)
         self.badge = QLabel(self)
@@ -157,10 +172,44 @@ class SettingsDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(960)
         self.setFont(font(14))
-        self.setStyleSheet(STYLE)
+        self._theme = normalize_ui_theme(self._settings.get('ui_theme', DEFAULT_UI_THEME))
+        self._glass = self._theme == 'experimental'
+        if self._glass:
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setStyleSheet(stylesheet_for_theme(self._theme))
         self._build()
         self.adjustSize()
         self.setMaximumHeight(980)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._glass:
+            try:
+                apply_acrylic(int(self.winId()), (10, 16, 32, 176))
+            except Exception:
+                pass
+            QTimer.singleShot(120, self._apply_glass)
+
+    def _apply_glass(self) -> None:
+        if self._glass:
+            try:
+                apply_acrylic(int(self.winId()), (10, 16, 32, 176))
+            except Exception:
+                pass
+
+    def paintEvent(self, event) -> None:
+        if not self._glass:
+            super().paintEvent(event)
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 22, 22)
+        p.fillPath(path, QColor(13, 19, 36, 208))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(QColor(118, 146, 224, 95), 1.2))
+        p.drawPath(path)
+        p.end()
 
     def _label(self, text: str, *, object_name: str | None = None, size: float | None = None,
                weight: QFont.Weight | None = None, wrap: bool = True) -> QLabel:
@@ -255,6 +304,32 @@ class SettingsDialog(QDialog):
         gv.addWidget(self._label('Для слабых компьютеров и ноутбуков. Если выключить — максимальная плавность и эффекты.',
                                  object_name='MutedLabel', size=12.2))
         left.addWidget(graphics)
+
+        # ---- оформление: классика 1.16 или экспериментальное тёмное стекло
+        look = self._card()
+        lv = QVBoxLayout(look)
+        lv.setContentsMargins(20, 14, 20, 14)
+        lv.setSpacing(5)
+        lv.addWidget(self._label('Оформление', object_name='CardTitle', size=18.0, weight=QFont.Weight.Bold))
+        lv.addWidget(self._label('Эксперимент — тёмное полупрозрачное стекло в духе Artisha Connect. Классика — тёплый светлый стиль 1.16. Применится после сохранения.',
+                                 object_name='MutedLabel', size=12.2))
+        theme_row = QHBoxLayout()
+        theme_row.setSpacing(8)
+        self.theme_group = QButtonGroup(self)
+        self.theme_group.setExclusive(True)
+        self.theme_buttons = {}
+        for theme in ('experimental', 'classic'):
+            button = QPushButton(THEME_BUTTON_LABELS[theme], look)
+            button.setObjectName('ChoiceButton')
+            button.setCheckable(True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setToolTip('Экспериментальное тёмное стекло' if theme == 'experimental' else 'Тёплый классический стиль 1.16')
+            self.theme_group.addButton(button)
+            theme_row.addWidget(button, 1)
+            self.theme_buttons[theme] = button
+        self.theme_buttons[self._theme].setChecked(True)
+        lv.addLayout(theme_row)
+        left.addWidget(look)
         left.addStretch(1)
 
         # ---- характер и забота
@@ -380,6 +455,8 @@ class SettingsDialog(QDialog):
         bottom.addWidget(cancel)
         bottom.addWidget(ok)
         root.addLayout(bottom)
+        for box in self.findChildren(LozengeCheckBox):
+            box.set_theme(self._theme)
 
     def _apply_dev_code(self) -> None:
         code = self.dev_code_edit.text().strip()
@@ -449,10 +526,12 @@ class SettingsDialog(QDialog):
             'icon_stealing': self.chk_steal.isChecked(),
             'pixel_filter': self.chk_pixel.isChecked(),
             'power_saving': self.chk_power.isChecked(),
+            'ui_theme': next((theme for theme, button in self.theme_buttons.items() if button.isChecked()),
+                             self._theme),
         }
 
 
-STYLE = """
+LIGHT_STYLE = """
 QDialog { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #fdf3ec, stop:0.5 #f9edf2, stop:1 #efe9fa); color: #4b3346; }
 QLabel { color: #4b3346; background: transparent; }
 QLabel#Title { color: #493045; font-size: 30px; font-weight: 700; }
@@ -461,6 +540,7 @@ QLabel#TinyLabel { color: #ad91a1; font-size: 12px; }
 QLabel#HeroSub { color: #8e6d83; font-size: 13.5px; }
 QLabel#VersionPill { color: #866078; background-color: rgba(255,250,245,220); border: 1.2px solid #ecd2dc; border-radius: 13px; padding: 5px 12px; font-size: 12px; }
 QLabel#ValueBadge { color: #71475d; background-color: #fff0f4; border: 1.3px solid #f0c8d5; border-radius: 13px; padding: 2px 12px; font-size: 13px; font-weight: 600; }
+QLabel#RowTitle { color: #54354a; }
 QLabel#CardTitle { color: #4a3246; }
 QFrame#Hero { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #fff0e1, stop:0.55 #ffe3e9, stop:1 #f0e7fb); border: 1.3px solid #edcbd7; border-radius: 24px; }
 QFrame#Card { background-color: rgba(255,252,248,238); border: 1.2px solid #ead7e2; border-radius: 20px; }
@@ -472,6 +552,9 @@ QPushButton#SoftButton { background-color: rgba(255,243,241,235); color: #6e4a60
 QPushButton#SoftButton:hover { background-color: #ffe8e8; border-color: #e5aebf; }
 QPushButton#GhostButton { background-color: transparent; color: #866579; border: 1.5px solid transparent; }
 QPushButton#GhostButton:hover { background-color: rgba(255,240,240,180); border-color: #f0d2dc; }
+QPushButton#ChoiceButton { padding: 8px 10px; font-size: 13px; font-weight: 600; border-radius: 12px; background-color: #fff3f1; color: #6e4a60; border: 1.3px solid #e3c2ce; }
+QPushButton#ChoiceButton:hover { background-color: #ffe8e8; border-color: #e5aebf; }
+QPushButton#ChoiceButton:checked { background-color: #ff8fa9; color: #fffdf9; border-color: #e27794; }
 QLineEdit#DeveloperCodeEdit { background-color: rgba(255,250,243,240); border: 1.4px solid #e3cbd4; border-radius: 12px; padding: 8px 12px; color: #5a3a50; font-size: 15px; selection-background-color: #ffb9c8; }
 QLineEdit#DeveloperCodeEdit:focus { border-color: #e79ab4; background-color: #fffdf8; }
 QSlider#RomanticSlider::groove:horizontal { height: 9px; border-radius: 4.5px; background-color: #f0dfe8; }
@@ -481,3 +564,45 @@ QSlider#RomanticSlider::handle:horizontal { width: 22px; height: 22px; margin: -
 QSlider#RomanticSlider::handle:horizontal:hover { border-color: #df6388; background-color: #fff3f7; }
 QSlider#RomanticSlider::handle:horizontal:pressed { background-color: #ffe5ee; }
 """
+
+DARK_STYLE = """
+QDialog { background: transparent; color: #eaf0ff; }
+QLabel { color: #e6edff; background: transparent; }
+QLabel#Title { color: #ffffff; font-size: 30px; font-weight: 700; }
+QLabel#MutedLabel { color: #9fb0d0; }
+QLabel#TinyLabel { color: #8090b3; font-size: 12px; }
+QLabel#HeroSub { color: #a9b8d9; font-size: 13.5px; }
+QLabel#VersionPill { color: #bcd0ff; background-color: rgba(34, 49, 84, 190); border: 1.2px solid rgba(130,160,235,80); border-radius: 13px; padding: 5px 12px; font-size: 12px; }
+QLabel#ValueBadge { color: #dbe8ff; background-color: rgba(58, 92, 160, 140); border: 1.3px solid rgba(120,158,236,120); border-radius: 13px; padding: 2px 12px; font-size: 13px; font-weight: 600; }
+QLabel#RowTitle { color: #eef3ff; }
+QLabel#CardTitle { color: #f5f8ff; }
+QFrame#Hero { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #263657, stop:0.55 #1d2b4b, stop:1 #2b2447); border: 1.3px solid rgba(120,150,235,90); border-radius: 24px; }
+QFrame#Card { background-color: rgba(18, 26, 48, 205); border: 1.2px solid rgba(100,130,205,70); border-radius: 20px; }
+QPushButton { font-family: 'Segoe UI'; font-size: 14px; font-weight: 600; padding: 9px 18px; border-radius: 14px; }
+QPushButton#PrimaryButton { background-color: #4f8cff; color: #ffffff; border: 1.5px solid #74a6ff; padding: 10px 26px; }
+QPushButton#PrimaryButton:hover { background-color: #69a1ff; }
+QPushButton#PrimaryButton:pressed { background-color: #3f7bec; }
+QPushButton#SoftButton { background-color: rgba(62, 88, 148, 150); color: #e3ecff; border: 1.3px solid rgba(120,155,230,120); }
+QPushButton#SoftButton:hover { background-color: rgba(84, 118, 190, 170); border-color: rgba(150,186,255,150); }
+QPushButton#GhostButton { background-color: transparent; color: #b6c6e6; border: 1.5px solid transparent; }
+QPushButton#GhostButton:hover { background-color: rgba(80,110,175,100); border-color: rgba(120,155,230,90); }
+QPushButton#ChoiceButton { padding: 8px 10px; font-size: 13px; font-weight: 600; border-radius: 12px; background-color: rgba(24, 35, 61, 210); color: #c3d2ee; border: 1.2px solid rgba(90, 115, 172, 130); }
+QPushButton#ChoiceButton:hover { background-color: rgba(36, 52, 86, 230); border-color: rgba(130,165,240,140); }
+QPushButton#ChoiceButton:checked { background-color: #4f8cff; color: #ffffff; border-color: #8ab4ff; }
+QLineEdit#DeveloperCodeEdit { background-color: rgba(12, 19, 36, 220); border: 1.3px solid rgba(90,115,172,160); border-radius: 12px; padding: 8px 12px; color: #e8efff; font-size: 15px; selection-background-color: #4f8cff; }
+QLineEdit#DeveloperCodeEdit:focus { border-color: #7aa8ff; background-color: rgba(15, 23, 43, 235); }
+QSlider#RomanticSlider::groove:horizontal { height: 9px; border-radius: 4.5px; background-color: rgba(52, 70, 110, 190); }
+QSlider#RomanticSlider::sub-page:horizontal { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f8cff, stop:1 #59a0ff); border-radius: 4.5px; }
+QSlider#RomanticSlider::add-page:horizontal { background-color: rgba(45, 60, 95, 180); border-radius: 4.5px; }
+QSlider#RomanticSlider::handle:horizontal { width: 22px; height: 22px; margin: -8.5px 0; border-radius: 11px; border: 2.2px solid #5c9bff; background-color: #f4f8ff; }
+QSlider#RomanticSlider::handle:horizontal:hover { border-color: #8ab8ff; background-color: #ffffff; }
+QSlider#RomanticSlider::handle:horizontal:pressed { background-color: #dfeaff; }
+"""
+
+
+def stylesheet_for_theme(theme: str) -> str:
+    """CSS для светлой классики 1.16 и тёмного экспериментального стекла."""
+    return DARK_STYLE if normalize_ui_theme(theme) == "experimental" else LIGHT_STYLE
+
+
+STYLE = LIGHT_STYLE
