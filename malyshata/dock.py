@@ -127,11 +127,10 @@ class DockButton(QWidget):
         if self.compact:
             center = QPointF(self.width() / 2.0, self.height() / 2.0)
             if self._hover or self._pressed:
+                p.setPen(Qt.PenStyle.NoPen)
                 if dark:
-                    p.setPen(_pen(QColor(160, 185, 255, 95), 1.3))
                     p.setBrush(QColor(95, 120, 180, 110) if not self._pressed else QColor(120, 150, 220, 140))
                 else:
-                    p.setPen(_pen(QColor('#f1d4dd'), 1.4))
                     p.setBrush(QColor(255, 246, 241, 235) if not self._pressed else QColor(255, 235, 231, 245))
                 p.drawEllipse(center, 15.1, 15.1)
             paint_ui_icon(p, self.icon_name, center.x(), center.y(), 22.0, accent=self.accent, active=self.active)
@@ -140,28 +139,20 @@ class DockButton(QWidget):
 
         draw_rect = QRectF(3.0, 2.0 + (1.0 if self._pressed else 0.0), self.width() - 6.0, self.height() - 5.0)
         if self.active:
+            # Только мягкая заливка и полоска-индикатор, без контурной рамки.
             p.setBrush(QColor(ac.red(), ac.green(), ac.blue(), 58 if dark else 35))
-            p.setPen(_pen(QColor(ac.red(), ac.green(), ac.blue(), 200 if dark else 185), 1.8))
+            p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(draw_rect, 19, 19)
         elif self._hover or self._pressed:
+            p.setPen(Qt.PenStyle.NoPen)
             if dark:
-                p.setPen(_pen(QColor(160, 185, 255, 95), 1.5))
                 p.setBrush(QColor(90, 115, 175, 95) if not self._pressed else QColor(115, 145, 215, 130))
             else:
-                p.setPen(_pen(QColor('#f4d6dd'), 1.6))
                 p.setBrush(QColor(255, 247, 242, 240) if not self._pressed else QColor(255, 235, 232, 245))
             p.drawRoundedRect(draw_rect.adjusted(0, 0, 0, -1), 19, 19)
-        # мягкая подушечка под иконкой; в тёмной теме она есть всегда, чтобы значки не тонули
+        # Значки плавают прямо на стекле: без постоянных кругов-подложек и рамок.
         cx = self.width() / 2.0
         icon_cy = 28.0 - (1.5 if self._hover and not self._pressed else 0.0)
-        if dark:
-            p.setBrush(QColor(255, 255, 255, 30 if self.active else 14))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QPointF(cx, icon_cy + 0.5), 23.0, 22.0)
-        elif self.active:
-            p.setBrush(QColor(255, 255, 255, 160))
-            p.setPen(Qt.PenStyle.NoPen)
-            p.drawEllipse(QPointF(cx, icon_cy + 0.5), 23.0, 22.0)
         paint_ui_icon(p, self.icon_name, cx, icon_cy, 35.0, accent=self.accent, active=self.active)
         # подпись: шрифт сам уменьшается, если не помещается в кнопку
         lf = _fit_label_font(self.label_size, QFont.Weight.DemiBold if self.active else QFont.Weight.Medium,
@@ -345,11 +336,8 @@ class DockWindow(QWidget):
         border.setColorAt(0.55, QColor('#fff8f2'))
         border.setColorAt(1.0, QColor('#fff0e9'))
         p.setBrush(border)
-        p.setPen(_pen(QColor('#e7c5d1'), 2.0))
+        p.setPen(Qt.PenStyle.NoPen)  # без контурной рамки — только тёплая заливка и тень
         p.drawRoundedRect(PANEL_RECT, 30, 30)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(_pen(QColor(255, 255, 255, 210), 1.4))
-        p.drawRoundedRect(PANEL_RECT.adjusted(5, 5, -5, -5), 25, 25)
         logo_rect = QRectF(34, 32, 50, 50)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(255, 255, 255, 100))
@@ -365,7 +353,7 @@ class DockWindow(QWidget):
         p.setPen(QColor('#a07e92'))
         p.drawText(QPointF(93, 73), 'малышата · Artisha Studio')
         self._paint_wallet(p, font(10.2, QFont.Weight.DemiBold),
-                           fill=QColor('#fff7e6'), border=QColor('#e6c08a'),
+                           fill=QColor('#fff7e6'),
                            shadow=QColor(120, 77, 39, 26), text=QColor('#7c5730'),
                            coin_edge=QColor('#c48b2e'))
         self._paint_divider(p, QColor(231, 197, 209), 210)
@@ -378,14 +366,11 @@ class DockWindow(QWidget):
         bg.setColorAt(0.55, QColor(23, 28, 52, 212))
         bg.setColorAt(1.0, QColor(35, 25, 57, 204))
         p.setBrush(bg)
-        p.setPen(_pen(QColor(122, 152, 235, 105), 1.5))
+        p.setPen(Qt.PenStyle.NoPen)  # чистое стекло: без внешней и внутренней обводки
         p.drawRoundedRect(PANEL_RECT, 30, 30)
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(_pen(QColor(255, 255, 255, 34), 1.0))
-        p.drawRoundedRect(PANEL_RECT.adjusted(4.5, 4.5, -4.5, -4.5), 25.5, 25.5)
         logo_rect = QRectF(34, 32, 50, 50)
         p.setBrush(QColor(255, 255, 255, 28))
-        p.setPen(_pen(QColor(150, 178, 255, 80), 1.2))
+        p.setPen(Qt.PenStyle.NoPen)  # мягкая подложка логотипа без рамки
         p.drawRoundedRect(logo_rect.adjusted(-3, -3, 3, 3), 17, 17)
         if not self._logo.isNull():
             p.drawPixmap(logo_rect, self._logo, QRectF(0, 0, self._logo.width(), self._logo.height()))
@@ -398,13 +383,13 @@ class DockWindow(QWidget):
         p.setPen(QColor('#9eadd0'))
         p.drawText(QPointF(93, 73), 'малышата · Artisha Studio')
         self._paint_wallet(p, font(10.2, QFont.Weight.DemiBold),
-                           fill=QColor(10, 16, 32, 188), border=QColor(206, 170, 108, 110),
+                           fill=QColor(10, 16, 32, 188),
                            shadow=QColor(0, 0, 0, 60), text=QColor('#ffe8b5'),
                            coin_edge=QColor(196, 139, 46, 220))
         self._paint_divider(p, QColor(130, 160, 235), 130)
         draw_heart(p, QPointF(947, 94), 10.0, QColor(132, 170, 255, 165), rotation=-8)
 
-    def _paint_wallet(self, p: QPainter, wf: QFont, *, fill: QColor, border: QColor,
+    def _paint_wallet(self, p: QPainter, wf: QFont, *, fill: QColor,
                       shadow: QColor, text: QColor, coin_edge: QColor) -> None:
         coins = f'{self.wallet} {_coins_word(self.wallet)}'
         max_pill_w = 128.0  # от x=92 до разделителя на x=224
@@ -419,7 +404,7 @@ class DockWindow(QWidget):
         p.setBrush(shadow)
         p.drawRoundedRect(pill.translated(0.0, 1.4), 9.0, 9.0)
         p.setBrush(fill)
-        p.setPen(_pen(border, 1.3))
+        p.setPen(Qt.PenStyle.NoPen)  # капсула кошелька без обводки
         p.drawRoundedRect(pill, 9.0, 9.0)
         coin_c = QPointF(pill.left() + 11.0, pill.center().y())
         p.setPen(_pen(coin_edge, 1.2))
