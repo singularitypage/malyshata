@@ -95,6 +95,7 @@ class Overlay(QWidget):
         self._drag_kind: str | None = None
         self._drag_id: int | None = None
         self._hover_plus_bowl_id: int | None = None
+        self._hover_tv_id: int | None = None
 
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -153,7 +154,7 @@ class Overlay(QWidget):
         w = self.world
         if self.placement is not None or self._press_candidate is not None or self._drag_kind is not None:
             ms = 15
-        elif w.dragged_cat_id is not None or w.hold_bowl_id is not None:
+        elif w.dragged_cat_id is not None or w.hold_bowl_id is not None or w.hold_tv_id is not None:
             ms = 15
         elif w.fishing:
             ms = 20
@@ -229,6 +230,8 @@ class Overlay(QWidget):
             # иначе старые подсказки остаются шлейфом на прозрачном оверлее.
             add(QRectF(p.x() - 120, p.y() - 175, 240, 210))
             add(self._placement_hint_rect().adjusted(-8, -8, 8, 8))
+        if self.placement is None and self._tv_hint_text():
+            add(self._tv_hint_rect().adjusted(-8, -8, 8, 8))
         reg = QRegion()
         for r in rects:
             reg = reg.united(r)
@@ -256,6 +259,8 @@ class Overlay(QWidget):
         if self.world.cat_at(p) is not None:
             return False
         if self.world.bowl_at(p) is not None:
+            return False
+        if self.world.tv_grip_at(p) is not None:
             return False
         return True
 
@@ -292,6 +297,7 @@ class Overlay(QWidget):
         self._hover_cat_id = None
         self._hover_bowl_id = None
         self._hover_plus_bowl_id = None
+        self._hover_tv_id = None
         self._hover_close = False
         self._set_cursor('cross')
         self._click_through = None
@@ -371,6 +377,7 @@ class Overlay(QWidget):
             self._hover_cat_id = None
             self._hover_bowl_id = None
             self._hover_plus_bowl_id = None
+            self._hover_tv_id = None
             self._hover_close = False
             if card is not None:
                 card.hover_close = False
@@ -382,12 +389,14 @@ class Overlay(QWidget):
                 card.hover_close = False
             self._hover_close = False
             self._hover_plus_bowl_id = None
+            self._hover_tv_id = None
             self._set_cursor('hand')
             return
         if self.placement is not None:
             self._hover_cat_id = None
             self._hover_bowl_id = None
             self._hover_plus_bowl_id = None
+            self._hover_tv_id = None
             self._hover_close = False
             if card is not None:
                 card.hover_close = False
@@ -401,12 +410,14 @@ class Overlay(QWidget):
             self._hover_cat_id = None
             self._hover_bowl_id = None
             self._hover_plus_bowl_id = None
+            self._hover_tv_id = None
             self._set_cursor('hand')
             return
         if card is not None and card_contains(card, p):
             self._hover_cat_id = None
             self._hover_bowl_id = None
             self._hover_plus_bowl_id = None
+            self._hover_tv_id = None
             self._set_cursor('arrow')
             return
         plus_bowl = self._bowl_plus_at(p)
@@ -414,18 +425,38 @@ class Overlay(QWidget):
             self._hover_plus_bowl_id = plus_bowl.id
             self._hover_cat_id = None
             self._hover_bowl_id = None
+            self._hover_tv_id = None
             self._set_cursor('hand')
             return
         self._hover_plus_bowl_id = None
+        grip_bed = self.world.tv_grip_at(p)
+        if grip_bed is not None and self.world.tv_watcher_inside(grip_bed):
+            # Занятую кровать берём за телевизор — котик остаётся в кровати.
+            self._hover_cat_id = None
+            self._hover_bowl_id = None
+            self._hover_tv_id = grip_bed.id
+            self._set_cursor('hand')
+            return
         cat = self.world.cat_at(p)
         self._hover_cat_id = cat.id if cat is not None else None
         if cat is not None:
             self._hover_bowl_id = None
+            self._hover_tv_id = None
             self._set_cursor('hand')
             return
         bowl = self.world.bowl_at(p)
-        self._hover_bowl_id = bowl.id if bowl is not None else None
-        self._set_cursor('hand' if bowl is not None else 'arrow')
+        if bowl is not None:
+            self._hover_bowl_id = bowl.id
+            self._hover_tv_id = None
+            self._set_cursor('hand')
+            return
+        self._hover_bowl_id = None
+        if grip_bed is not None:
+            self._hover_tv_id = grip_bed.id
+            self._set_cursor('hand')
+            return
+        self._hover_tv_id = None
+        self._set_cursor('arrow')
 
     # ------------------------------------------------------------------ удержание и перетаскивание
     def _begin_press_candidate(self, kind: str, item_id: int, pos: QPointF) -> None:
@@ -451,6 +482,13 @@ class Overlay(QWidget):
                 return
             self._drag_kind = 'cat'
             self._drag_id = cat.id
+        elif kind == 'tvbed':
+            bed = next((b for b in self.world.tv_beds if b.id == item_id), None)
+            if bed is None or not self.world.begin_tv_bed_drag(bed, self._pointer):
+                self._press_candidate = None
+                return
+            self._drag_kind = 'tvbed'
+            self._drag_id = item_id
         else:
             bowl = next((b for b in self.world.bowls if b.id == item_id), None)
             if bowl is None or not self.world.begin_bowl_drag(bowl, self._pointer):
@@ -462,6 +500,7 @@ class Overlay(QWidget):
         self._hover_cat_id = None
         self._hover_bowl_id = None
         self._hover_plus_bowl_id = None
+        self._hover_tv_id = None
         self._set_cursor('grabbing')
         self.update()
 
@@ -478,12 +517,15 @@ class Overlay(QWidget):
             self.world.end_cat_drag()
         elif drag_kind == 'bowl':
             self.world.end_bowl_drag()
+        elif drag_kind == 'tvbed':
+            self.world.end_tv_bed_drag()
         elif cand is not None and not cancelled and cand['kind'] == 'cat':
             # Короткий клик без удержания — старое доброе поглаживание/пробуждение.
             cat = self._cat_by_id(cand['id'])
             if cat is not None and cat.mode not in ('dragging', 'leave', 'away'):
                 self.world.poke_cat(cat, self._pointer)
         self._hover_plus_bowl_id = None
+        self._hover_tv_id = None
         self._update_hover(self._pointer)
         self.update()
 
@@ -544,7 +586,12 @@ class Overlay(QWidget):
                 event.accept()
                 return
             if kind == 'tv':
-                self.world.place_tv_bed(pos.x(), pos.y())
+                chosen_cat = self.world.cat_at(pos)
+                if chosen_cat is not None:
+                    # Кровать ставится под выбранного котика — он и пойдёт смотреть ТВ.
+                    self.world.place_tv_bed(chosen_cat.x, chosen_cat.y, watcher_id=chosen_cat.id)
+                else:
+                    self.world.place_tv_bed(pos.x(), pos.y())
                 self.placement = None
                 self.mode_changed.emit(None)
                 self._last_frame = None
@@ -596,8 +643,18 @@ class Overlay(QWidget):
             event.accept()
             return
 
-        # 4) котик или миска: короткий клик — погладить, удержание — поднять/перетащить.
-        #    Клик по телу миски больше НЕ пополняет её: только «+».
+        # 4) занятую ТВ-кровать берём за телевизор (правую часть сценки): так её можно
+        #    перетащить в любое место или на другого котика, не вытаскивая зрителя.
+        grip_bed = self.world.tv_grip_at(pos)
+        if grip_bed is not None and self.world.tv_watcher_inside(grip_bed):
+            self._begin_press_candidate('tvbed', grip_bed.id, pos)
+            self._set_cursor('hand')
+            self.update()
+            event.accept()
+            return
+
+        # 5) котик, миска или пустая ТВ-кровать: короткий клик — погладить,
+        #    удержание — поднять/перетащить. Клик по телу миски её НЕ пополняет.
         cat = self.world.cat_at(pos)
         if cat is not None and cat.mode not in ('leave', 'away'):
             self._begin_press_candidate('cat', cat.id, pos)
@@ -608,6 +665,12 @@ class Overlay(QWidget):
         bowl = self.world.bowl_at(pos)
         if bowl is not None and bowl.id != self.world.hold_bowl_id:
             self._begin_press_candidate('bowl', bowl.id, pos)
+            self._set_cursor('hand')
+            self.update()
+            event.accept()
+            return
+        if grip_bed is not None:
+            self._begin_press_candidate('tvbed', grip_bed.id, pos)
             self._set_cursor('hand')
             self.update()
             event.accept()
@@ -702,6 +765,10 @@ class Overlay(QWidget):
         if self.placement is None and self._hover_cat_id is not None:
             self._paint_name_tag(p)
 
+        # 10. Подсказка для ТВ-кровати: перетаскивание и выбор зрителя.
+        if self.placement is None:
+            self._paint_tv_hint(p)
+
         p.end()
 
     def _cat_by_id(self, cid: int | None):
@@ -738,7 +805,8 @@ class Overlay(QWidget):
         if self.placement == 'bed':
             return "Кликни по котику — его лежанка · по свободному месту — общая  ·  Esc — отмена"
         if self.placement == 'tv':
-            return (f"Клик — поставить ТВ-кровать за {TV_BED_COST} малышариков  ·  Esc — отмена")
+            return (f"Кликни по котику — он сядет смотреть ТВ · по свободному месту — куда угодно · {TV_BED_COST} малышариков · Esc")
+
         return {'food': "Клик — поставить миску с кормом  ·  Esc — отмена",
                 'water': "Клик — налить водички  ·  Esc — отмена",
                 'treats': "Клик — насыпать вкусняшек  ·  Esc — отмена"}.get(
@@ -756,6 +824,57 @@ class Overlay(QWidget):
         if by < 12.0:
             by = pos.y() + 34.0
         return QRectF(bx, by, bw, bh)
+
+    def _tv_hint_text(self) -> str:
+        if self.placement is not None:
+            return ''
+        if self.world.hold_tv_id is not None:
+            return 'Отпусти на котике — он запрыгнет смотреть ТВ · в любом месте — просто переставить'
+        bed = next((b for b in self.world.tv_beds if b.id == self._hover_tv_id), None)
+        if bed is None:
+            return ''
+        if self.world.tv_watcher_inside(bed):
+            return 'Тяни за телевизор — кроватку можно переставить куда угодно · на котика — другого зрителя'
+        return 'Потяни кроватку на котика — он пойдёт смотреть ТВ · или в любое место'
+
+    def _tv_hint_rect(self) -> QRectF:
+        text = self._tv_hint_text()
+        if not text:
+            return QRectF()
+        f = font(12.6, QFont.Weight.DemiBold)
+        fm = QFontMetricsF(f)
+        bw = fm.horizontalAdvance(text) + 56.0
+        bh = 32.0
+        if self.world.hold_tv_id is not None:
+            bx = min(max(12.0, self._pointer.x() + 18.0), self.world.W - bw - 12.0)
+            by = self._pointer.y() - 58.0
+        else:
+            bed = next((b for b in self.world.tv_beds if b.id == self._hover_tv_id), None)
+            if bed is None:
+                return QRectF()
+            bx = min(max(12.0, bed.x - bw / 2.0), self.world.W - bw - 12.0)
+            by = bed.y - 152.0 - bh - 6.0
+        if by < 8.0:
+            by = 8.0
+        return QRectF(bx, by, bw, bh)
+
+    def _paint_tv_hint(self, p: QPainter) -> None:
+        text = self._tv_hint_text()
+        if not text:
+            return
+        rect = self._tv_hint_rect()
+        if rect.isEmpty():
+            return
+        f = font(12.6, QFont.Weight.DemiBold)
+        fm = QFontMetricsF(f)
+        draw_soft_shadow(p, rect, 15, spread=5, strength=35, y_offset=3)
+        p.setBrush(QColor(255, 252, 246, 246))
+        p.setPen(_pen(QColor('#e5c1cf'), 1.7))
+        p.drawRoundedRect(rect, 15, 15)
+        paint_ui_icon(p, 'tv', rect.x() + 21.0, rect.center().y(), 19.0, accent='#8fa8e7')
+        p.setFont(f)
+        p.setPen(QColor('#5c3d52'))
+        p.drawText(QPointF(rect.x() + 37.0, rect.y() + rect.height() / 2.0 + fm.ascent() * 0.36), text)
 
     def _paint_placement(self, p: QPainter) -> None:
         w = self.world

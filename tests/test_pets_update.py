@@ -439,3 +439,150 @@ def test_new_hanging_sprites_exist_for_every_style_and_are_more_than_one_pose():
             for i in range(1, 5):
                 assert (folder / f'walk_{direction}_{i}.png').is_file()
 
+
+
+# ------------------------------------------------------------------ управление ТВ-кроватью
+
+def _empty_tv_bed_for_drag(w):
+    """ТВ-кровать без зрителя: спящие котики не претендуют на неё во время теста."""
+    for cat in w.cats:
+        cat.mode = 'sleep'
+        cat.sleep_until = 0.0
+        cat.bowl_id = None
+    bed = w.place_tv_bed(800.0, 500.0)
+    assert bed is not None and bed.watcher_id is None
+    bed.next_at = 1e12
+    return bed
+
+
+def test_after_pulling_watcher_out_another_cat_takes_tv_bed():
+    w = make_world(cat_count=2, wallet=TV_BED_COST)
+    bed = w.place_tv_bed(800.0, 500.0)
+    watcher = w._cat_by_id(bed.watcher_id)
+    other = next(c for c in w.cats if c.id != watcher.id)
+    other.x, other.y = 780.0, 500.0
+    run(w, 12.0)
+    assert watcher.mode == 'watch_tv'
+    assert w.begin_cat_drag(watcher, QPointF(600.0, 300.0))
+    assert bed.watcher_id is None and watcher.tv_bed_id is None
+    w.end_cat_drag(watcher)
+    run(w, 3.5, QPointF(600.0, 300.0))
+    assert bed.watcher_id == other.id, 'после вытаскивания зрителя кровать принимает другого котика'
+    assert other.mode in ('to_tv', 'watch_tv')
+    assert watcher.tv_bed_id is None
+
+
+def test_tv_placement_click_on_cat_assigns_exactly_that_cat():
+    w = make_world(cat_count=2, wallet=TV_BED_COST)
+    ov = make_overlay(w)
+    chosen = w.cats[1]
+    ov.start_placement('tv')
+    QTest.mouseClick(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(round(chosen.x)), int(round(chosen.y - 70))))
+    assert ov.placement is None and len(w.tv_beds) == 1
+    bed = w.tv_beds[0]
+    assert bed.watcher_id == chosen.id and chosen.tv_bed_id == bed.id
+    assert chosen.mode == 'to_tv'
+    assert bed.x == pytest.approx(chosen.x) and bed.y == pytest.approx(chosen.y)
+
+
+def test_tv_beds_place_at_exact_requested_position_without_auto_shift():
+    w = make_world(cat_count=2, wallet=TV_BED_COST * 3)
+    first = w.place_tv_bed(900.0, 480.0)
+    second = w.place_tv_bed(900.0, 480.0)
+    assert first is not None and second is not None
+    assert (first.x, first.y) == (900.0, 480.0)
+    assert (second.x, second.y) == (900.0, 480.0), 'новая кровать ставится точно в выбранное место'
+
+
+def test_existing_empty_tv_bed_can_be_dragged_anywhere():
+    w = make_world(cat_count=1, wallet=TV_BED_COST * 2)
+    bed = _empty_tv_bed_for_drag(w)
+    ov = make_overlay(w)
+    press = QPoint(int(round(bed.x)), int(round(bed.y - 60.0)))
+    QTest.mousePress(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, press)
+    assert ov._press_candidate is not None and ov._press_candidate['kind'] == 'tvbed'
+    ov._press_candidate['at'] -= 1.0
+    ov._maybe_begin_drag()
+    assert ov._drag_kind == 'tvbed' and w.hold_tv_id == bed.id
+    QTest.mouseRelease(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(500, 400))
+    assert ov._drag_kind is None and w.hold_tv_id is None
+    assert bed.x == pytest.approx(500.0, abs=3.0)
+    assert bed.y == pytest.approx(460.0, abs=3.0), 'точка захвата остаётся под курсором'
+
+
+def test_dragging_tv_bed_onto_cat_makes_that_cat_watcher():
+    w = make_world(cat_count=2, wallet=TV_BED_COST * 2)
+    bed = _empty_tv_bed_for_drag(w)
+    chosen = w.cats[1]
+    chosen.mode = 'sit'
+    chosen.x, chosen.y = 450.0, 420.0
+    chosen.next_think = 999.0
+    ov = make_overlay(w)
+    QTest.mousePress(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(round(bed.x)), int(round(bed.y - 60.0))))
+    ov._press_candidate['at'] -= 1.0
+    ov._maybe_begin_drag()
+    QTest.mouseRelease(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                       QPoint(int(round(chosen.x)), int(round(chosen.y - 70.0))))
+    assert bed.watcher_id == chosen.id and chosen.tv_bed_id == bed.id
+    assert chosen.mode == 'to_tv'
+    assert bed.x == pytest.approx(chosen.x) and bed.y == pytest.approx(chosen.y)
+
+
+def test_occupied_tv_bed_is_grabbed_by_tv_and_keeps_watcher_when_moved():
+    w = make_world(cat_count=2, wallet=TV_BED_COST)
+    bed = w.place_tv_bed(800.0, 500.0)
+    watcher = w._cat_by_id(bed.watcher_id)
+    other = next(c for c in w.cats if c.id != watcher.id)
+    other.x, other.y = 1250.0, 720.0
+    run(w, 12.0)
+    assert watcher.mode == 'watch_tv'
+    handle_point = QPointF(bed.x + 50.0, bed.y - 50.0)
+    assert w.tv_grip_at(handle_point) is bed, 'занятую кровать берут за телевизор'
+    cat_point = QPointF(bed.x - 28.0, bed.y - 62.0)
+    assert w.tv_grip_at(cat_point) is None
+    assert w.cat_at(cat_point) is watcher, 'за котика в кровати по-прежнему можно схватиться'
+    ov = make_overlay(w)
+    QTest.mousePress(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                     QPoint(int(round(handle_point.x())), int(round(handle_point.y()))))
+    ov._press_candidate['at'] -= 1.0
+    ov._maybe_begin_drag()
+    assert ov._drag_kind == 'tvbed' and bed.watcher_id == watcher.id and watcher.mode == 'watch_tv'
+    for _ in range(5):
+        w.update(1.0 / 60.0, QPointF(700.0, 400.0))
+    QTest.mouseRelease(ov, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(700, 400))
+    assert bed.watcher_id == watcher.id and watcher.mode == 'watch_tv'
+    assert bed.x == pytest.approx(650.0, abs=3.0) and bed.y == pytest.approx(450.0, abs=3.0)
+    assert watcher.x == pytest.approx(bed.x) and watcher.y == pytest.approx(bed.y)
+
+
+def test_dropping_occupied_tv_bed_on_another_cat_swaps_watchers():
+    w = make_world(cat_count=2, wallet=TV_BED_COST)
+    bed = w.place_tv_bed(800.0, 500.0)
+    old = w._cat_by_id(bed.watcher_id)
+    other = next(c for c in w.cats if c.id != old.id)
+    run(w, 12.0)
+    other.mode = 'sit'
+    other.x, other.y = 430.0, 430.0
+    other.next_think = 999.0
+    assert w.begin_tv_bed_drag(bed, QPointF(bed.x + 50.0, bed.y - 50.0))
+    w.cursor = QPointF(other.x, other.y - 70.0)
+    w.end_tv_bed_drag()
+    assert bed.watcher_id == other.id and other.mode == 'to_tv'
+    assert old.tv_bed_id is None and old.mode == 'sit'
+    assert bed.x == pytest.approx(other.x) and bed.y == pytest.approx(other.y)
+
+
+def test_tv_hover_hint_is_inside_dirty_region_and_paints():
+    w = make_world(cat_count=1, wallet=TV_BED_COST)
+    bed = w.place_tv_bed(800.0, 500.0)
+    run(w, 12.0)
+    ov = make_overlay(w)
+    ov._pointer = QPointF(bed.x + 42.0, bed.y - 52.0)
+    ov._hover_tv_id = bed.id
+    text = ov._tv_hint_text()
+    assert 'телевизор' in text and 'переставить' in text
+    rect = ov._tv_hint_rect()
+    assert ov._dirty_region().contains(rect.toAlignedRect())
+    assert not ov.grab().isNull()

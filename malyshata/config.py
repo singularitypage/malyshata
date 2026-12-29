@@ -11,7 +11,7 @@ from .developer import DEV_CATS_HARD_LIMIT
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.14.0'
+APP_VERSION = '1.15.0'
 
 DEFAULTS: dict = {
     'cursor_chase': True,
