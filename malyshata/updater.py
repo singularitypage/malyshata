@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QProgressBar, QPush
 from . import __version__
 from .config import asset_path
 from .settings_dialog import STYLE
-from .theme import font
+from .theme import font, localize_stylesheet
 
 GITHUB_OWNER = 'singularitypage'
 GITHUB_REPO = 'malyshata'
@@ -441,7 +441,7 @@ class UpdateDialog(QDialog):
         self.setModal(True)
         self.setMinimumWidth(640)
         self.setFont(font(14))
-        self.setStyleSheet(STYLE + UPDATE_QSS)
+        self.setStyleSheet(localize_stylesheet(STYLE + UPDATE_QSS))
         self._build()
         if info is not None:
             self._set_info(info)

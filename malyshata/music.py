@@ -1,8 +1,9 @@
-"""Фоновая музыка через Windows MCI (MP3, плавный повтор, средняя громкость)."""
+"""Фоновая музыка: Windows MCI (MP3, плавный повтор) и QtMultimedia в Linux."""
 from __future__ import annotations
 
 import ctypes
 import os
+import sys
 from pathlib import Path
 
 
@@ -12,7 +13,9 @@ class MusicError(OSError):
 
 class MusicPlayer:
     """Один MP3-плейлист на процесс: включить, выключить (пауза) и закрыть при выходе."""
+
     VOLUME = 500  # 500 из 1000 — средняя громкость
+    LOOP = True
 
     def __init__(self, path: str | Path):
         self.path = str(path)
@@ -21,7 +24,41 @@ class MusicPlayer:
         self._paused = False
         self._playing = False
         self.last_error = ''
+        self._qt_player = None
+        self._qt_audio = None
+        if sys.platform != 'win32':
+            self._init_qt()
 
+    # ------------------------------------------------------------------ Qt (Linux)
+    def _init_qt(self) -> None:
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        except Exception as exc:
+            self.last_error = f'QtMultimedia недоступно: {exc}'
+            return
+        if not Path(self.path).is_file():
+            self.last_error = 'Файл музыки не найден.'
+            return
+        try:
+            audio = QAudioOutput()
+            audio.setVolume(max(0.0, min(1.0, self.VOLUME / 1000.0)))
+            player = QMediaPlayer()
+            player.setAudioOutput(audio)
+            player.setLoops(QMediaPlayer.Loops.Infinite if self.LOOP else QMediaPlayer.Loops.Once)
+            player.setSource(QUrl.fromLocalFile(self.path))
+            self._qt_player = player
+            self._qt_audio = audio
+            self._opened = True
+        except Exception as exc:
+            self.last_error = str(exc)
+            self._qt_player = None
+            self._qt_audio = None
+
+    def _qt_supported(self) -> bool:
+        return self._qt_player is not None
+
+    # ------------------------------------------------------------------ Windows MCI
     @staticmethod
     def _winmm():
         winmm = ctypes.windll.winmm
@@ -62,9 +99,24 @@ class MusicPlayer:
         except Exception:
             pass
 
+    # ------------------------------------------------------------------ общий API
     def play(self) -> bool:
         if self._playing:
             return True
+        if sys.platform != 'win32':
+            if not self._qt_supported():
+                return False
+            try:
+                if not self._paused:
+                    self._qt_player.setPosition(0)
+                self._qt_player.play()
+                self._paused = False
+                self._playing = True
+                self.last_error = ''
+                return True
+            except Exception as exc:
+                self.last_error = str(exc)
+                return False
         if not self._open():
             return False
         try:
@@ -81,6 +133,15 @@ class MusicPlayer:
 
     def pause(self) -> None:
         if not self._playing:
+            return
+        if sys.platform != 'win32':
+            if self._qt_supported():
+                try:
+                    self._qt_player.pause()
+                except Exception:
+                    pass
+            self._paused = True
+            self._playing = False
             return
         try:
             self._cmd(f'pause {self.alias}')
@@ -99,6 +160,16 @@ class MusicPlayer:
         return bool(self._playing)
 
     def close(self) -> None:
+        if sys.platform != 'win32':
+            if self._qt_player is not None:
+                try:
+                    self._qt_player.stop()
+                except Exception:
+                    pass
+            self._opened = False
+            self._paused = False
+            self._playing = False
+            return
         if not self._opened:
             return
         self._safe('stop ' + self.alias)
@@ -109,9 +180,10 @@ class MusicPlayer:
 
 
 class OneShotMusicPlayer(MusicPlayer):
-    """MP3, который играет один раз без повтора; обычная (полная) громкость MCI."""
+    """MP3, который играет один раз без повтора; обычная (полная) громкость."""
 
     VOLUME = 1000
+    LOOP = False
 
     def __init__(self, path: str | Path):
         super().__init__(path)
@@ -119,6 +191,20 @@ class OneShotMusicPlayer(MusicPlayer):
 
     def play_once(self) -> bool:
         """Начать трек с начала. Повтор (repeat) не используется."""
+        if sys.platform != 'win32':
+            if not self._qt_supported():
+                return False
+            try:
+                self._qt_player.stop()
+                self._qt_player.setPosition(0)
+                self._qt_player.play()
+                self._playing = True
+                self._paused = False
+                self.last_error = ''
+                return True
+            except Exception as exc:
+                self.last_error = str(exc)
+                return False
         self.close()
         if not self._open():
             return False
@@ -133,8 +219,22 @@ class OneShotMusicPlayer(MusicPlayer):
             return False
 
     def is_finished(self) -> bool:
-        """True, когда трек доиграл до конца (MCI сообщает stopped/not ready)."""
+        """True, когда трек доиграл до конца."""
         if not self._playing:
+            return False
+        if sys.platform != 'win32':
+            if self._qt_player is None:
+                self._playing = False
+                return True
+            try:
+                from PySide6.QtMultimedia import QMediaPlayer
+                status = self._qt_player.mediaStatus()
+                if status in (QMediaPlayer.MediaStatus.EndOfMedia, QMediaPlayer.MediaStatus.InvalidMedia):
+                    self._playing = False
+                    return True
+            except Exception:
+                self._playing = False
+                return True
             return False
         try:
             mode = self._cmd(f'status {self.alias} mode').strip().lower()

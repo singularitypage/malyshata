@@ -10,7 +10,7 @@ from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTextBrowser, QVBoxLayout
 
 from .config import asset_path, resource_root
-from .theme import font
+from .theme import font, localize_stylesheet
 from .ui_theme import normalize_ui_theme
 
 
@@ -60,7 +60,7 @@ class ChangelogDialog(QDialog):
         self.setModal(True)
         self.resize(820, 760)
         self.setMinimumSize(680, 520)
-        self.setStyleSheet(DARK_STYLE if dark else LIGHT_STYLE)
+        self.setStyleSheet(localize_stylesheet(DARK_STYLE if dark else LIGHT_STYLE))
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 20, 24, 20)
         root.setSpacing(10)

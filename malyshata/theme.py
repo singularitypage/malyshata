@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from functools import lru_cache
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -17,6 +18,54 @@ BUTTER = QColor("#ffd67d")
 MINT = QColor("#8fd6c3")
 SKY = QColor("#8fbeea")
 MUTED = QColor("#9a8191")
+
+# На Linux Windows-шрифтов нет, поэтому подставляем свободные Nunito и Caveat.
+_UI_FAMILY = "Segoe UI"
+_HAND_FAMILY = "Segoe Print"
+_fonts_installed = False
+
+
+def install_platform_fonts() -> None:
+    """Зарегистрировать встроенные шрифты на не-Windows платформах."""
+    global _UI_FAMILY, _HAND_FAMILY, _fonts_installed
+    if sys.platform == 'win32' or _fonts_installed:
+        return
+    _fonts_installed = True
+    try:
+        from .config import asset_path
+        for filename, role in (("Nunito[wght].ttf", "ui"), ("Caveat[wght].ttf", "hand")):
+            path = asset_path(f"fonts/{filename}")
+            if not path.is_file():
+                continue
+            font_id = QFontDatabase.addApplicationFont(str(path))
+            if font_id < 0:
+                continue
+            families = QFontDatabase.applicationFontFamilies(font_id)
+            if not families:
+                continue
+            if role == "ui":
+                _UI_FAMILY = families[0]
+            else:
+                _HAND_FAMILY = families[0]
+    except Exception:
+        pass
+    font.cache_clear()
+    handwritten.cache_clear()
+
+
+def ui_font_family() -> str:
+    return _UI_FAMILY
+
+
+def handwritten_font_family() -> str:
+    return _HAND_FAMILY
+
+
+def localize_stylesheet(style: str) -> str:
+    """Подставить доступные семейства шрифтов в QSS-строки."""
+    style = style.replace("'Segoe UI'", f"'{_UI_FAMILY}'").replace('"Segoe UI"', f'"{_UI_FAMILY}"')
+    style = style.replace("'Segoe Print'", f"'{_HAND_FAMILY}'").replace('"Segoe Print"', f'"{_HAND_FAMILY}"')
+    return style
 
 
 def color(value: str | QColor, alpha: int | None = None) -> QColor:
@@ -37,7 +86,7 @@ def darken(c: QColor, amount: int = 120) -> QColor:
 @lru_cache(maxsize=256)
 def font(size: float, weight: int | QFont.Weight = QFont.Weight.Normal,
          family: str | None = None, italic: bool = False) -> QFont:
-    f = QFont(family or "Segoe UI")
+    f = QFont(family or _UI_FAMILY)
     f.setPixelSize(max(1, round(size)))
     f.setWeight(QFont.Weight(weight))
     f.setItalic(italic)
@@ -48,7 +97,7 @@ def font(size: float, weight: int | QFont.Weight = QFont.Weight.Normal,
 @lru_cache(maxsize=64)
 def handwritten(size: float) -> QFont:
     families = set(QFontDatabase.families())
-    for name in ("Segoe Print", "Comic Sans MS", "Segoe UI"):
+    for name in (_HAND_FAMILY, "Segoe Print", "Comic Sans MS", "Comfortaa", _UI_FAMILY):
         if name in families:
             return font(size, QFont.Weight.DemiBold, name)
     return font(size, QFont.Weight.DemiBold)

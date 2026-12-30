@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLay
 from . import __version__
 from .cat_style import ALL_STYLES, MAX_CATS
 from .changelog_dialog import ChangelogDialog
-from .config import asset_path
-from .theme import font
+from .config import IS_WINDOWS, asset_path
+from .theme import font, localize_stylesheet
 from .ui_theme import DEFAULT_UI_THEME, normalize_ui_theme
 from .win_effects import apply_acrylic
 
@@ -162,13 +162,14 @@ class SettingsDialog(QDialog):
 
     def __init__(self, settings: dict, cat_names: list[str] | None = None, parent=None,
                  restore_callback=None, developer_callback=None, spawn_cats_callback=None,
-                 items_callback=None):
+                 items_callback=None, icons_supported: bool = True):
         super().__init__(parent)
         self._settings = dict(settings)
         self._restore_callback = restore_callback
         self._developer_callback = developer_callback
         self._spawn_cats_callback = spawn_cats_callback
         self._items_callback = items_callback
+        self._icons_supported = bool(icons_supported)
         self.setWindowTitle('Настройки Малышат')
         self.setWindowIcon(QIcon(str(asset_path('app_icon.ico'))))
         self.setWindowFlags(self.windowFlags() | Qt.WindowType.WindowStaysOnTopHint)
@@ -183,6 +184,12 @@ class SettingsDialog(QDialog):
         self._build()
         self.adjustSize()
         self.setMaximumHeight(980)
+        # Высокие карточки с переносами текста иногда не помещаются в размер,
+        # который QDialog выбирает при показе. Не даём окну сжаться ниже контента.
+        needed = min(self.sizeHint().height(), 980)
+        if needed > self.height():
+            self.setMinimumHeight(needed)
+            self.adjustSize()
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -251,7 +258,11 @@ class SettingsDialog(QDialog):
         title = QLabel('Настройки Малышат', hero)
         title.setObjectName('Title')
         titles.addWidget(title)
-        sub = QLabel('Котики, графика, значки и забота · изменения применяются после «Сохранить»', hero)
+        if self._icons_supported:
+            sub_text = 'Котики, графика, значки и забота · изменения применяются после «Сохранить»'
+        else:
+            sub_text = 'Котики, графика и забота · изменения применяются после «Сохранить»'
+        sub = QLabel(sub_text, hero)
         sub.setObjectName('HeroSub')
         sub.setWordWrap(True)
         titles.addWidget(sub)
@@ -261,7 +272,7 @@ class SettingsDialog(QDialog):
         hh.addWidget(ver, 0, Qt.AlignmentFlag.AlignBottom)
         root.addWidget(hero)
 
-        # Две смысловые колонки: слева — кто живёт и как выглядит, справа — характер и значки.
+        # Две смысловые колонки: слева — кто живёт и как выглядит, справа — характер.
         columns = QHBoxLayout()
         columns.setSpacing(12)
         left = QVBoxLayout()
@@ -352,14 +363,24 @@ class SettingsDialog(QDialog):
         self.chk_cards.setChecked(bool(self._settings.get('auto_cards', True)))
         self.chk_cards.setToolTip('Иногда котик сам вытягивает открытку с тёплыми словами и фото. Выключено — только по кнопке «Сюрприз»')
         chv.addWidget(self.chk_cards)
-        self.chk_autostart = LozengeCheckBox('Запускать Малышат вместе с Windows', character)
+        if IS_WINDOWS:
+            autostart_label = 'Запускать Малышат вместе с Windows'
+            autostart_tip = 'Добавляет приложение в автозагрузку текущего пользователя'
+        else:
+            autostart_label = 'Запускать Малышат при входе в систему'
+            autostart_tip = 'Создаёт ярлык автозапуска в ~/.config/autostart'
+        self.chk_autostart = LozengeCheckBox(autostart_label, character)
         self.chk_autostart.setChecked(bool(self._settings.get('autostart', False)))
-        self.chk_autostart.setToolTip('Добавляет приложение в автозагрузку текущего пользователя')
+        self.chk_autostart.setToolTip(autostart_tip)
         chv.addWidget(self.chk_autostart)
         self.chk_night = LozengeCheckBox('Ночной сон с 01:00 до 09:00 (МСК)', character)
         self.chk_night.setChecked(bool(self._settings.get('night_schedule', True)))
         self.chk_night.setToolTip('С часу ночи до девяти утра котики в основном спят. Выключено — расписание сна не действует')
         chv.addWidget(self.chk_night)
+        self.chk_rod_sleep = LozengeCheckBox('Удочка не будит спящих котиков', character)
+        self.chk_rod_sleep.setChecked(bool(self._settings.get('fishing_spares_sleeping', True)))
+        self.chk_rod_sleep.setToolTip('Если включено, соня на лежанке или значке не проснётся от удочки и присоединится к игре, когда выспится. Выключено — рыбка будит всех')
+        chv.addWidget(self.chk_rod_sleep)
         right.addWidget(character)
 
         # ---- значки рабочего стола
@@ -398,6 +419,24 @@ class SettingsDialog(QDialog):
         rr.addWidget(self.restore_status, 1)
         qv.addLayout(rr)
         right.addWidget(curious)
+        self.icons_card = curious
+        # В Linux нет доступа к значкам рабочего стола — карточка не показывается.
+        curious.setVisible(self._icons_supported)
+        if not self._icons_supported:
+            linux_card = self._card()
+            lv = QVBoxLayout(linux_card)
+            lv.setContentsMargins(20, 14, 20, 14)
+            lv.setSpacing(4)
+            lv.addWidget(self._label('Linux-версия', object_name='CardTitle', size=18.0,
+                                     weight=QFont.Weight.Bold))
+            lv.addWidget(self._label(
+                'Котики не перетаскивают значки рабочего стола: в Linux это ненадёжно. '
+                'Корм, удочка, лежанки, ТВ-кровати, музыка и настройки работают как обычно ♥',
+                object_name='MutedLabel', size=12.2))
+            lv.addWidget(self._label(
+                'Новые сборки — на странице релизов GitHub: github.com/singularitypage/malyshata',
+                object_name='TinyLabel', size=11.2))
+            right.addWidget(linux_card)
         right.addStretch(1)
 
         columns.addLayout(left, 1)
@@ -558,11 +597,12 @@ class SettingsDialog(QDialog):
             'icon_curiosity': self.curiosity_row.value(),
             'icon_mischief': self.mischief_row.value(),
             'sounds_on': self.chk_sounds.isChecked(),
-            'icon_stealing': self.chk_steal.isChecked(),
+            'icon_stealing': self.chk_steal.isChecked() and self._icons_supported,
             'pixel_filter': self.chk_pixel.isChecked(),
             'power_saving': self.chk_power.isChecked(),
             'ui_theme': 'classic',
             'night_schedule': self.chk_night.isChecked(),
+            'fishing_spares_sleeping': self.chk_rod_sleep.isChecked(),
         }
 
 
@@ -637,7 +677,7 @@ QSlider#RomanticSlider::handle:horizontal:pressed { background-color: #dfeaff; }
 
 def stylesheet_for_theme(theme: str) -> str:
     """CSS для светлой классики 1.16 и тёмного экспериментального стекла."""
-    return DARK_STYLE if normalize_ui_theme(theme) == "experimental" else LIGHT_STYLE
+    return localize_stylesheet(DARK_STYLE if normalize_ui_theme(theme) == "experimental" else LIGHT_STYLE)
 
 
 STYLE = LIGHT_STYLE

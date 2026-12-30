@@ -85,7 +85,18 @@ def test_dock_has_a_clear_items_button_on_the_main_bar():
     d.action.connect(events.append)
     d._on_button('clear_items')
     assert events == ['clear_items']
-    assert all(b.x() + b.width() <= 1147 for b in d.buttons.values() if b.compact), 'все кнопки помещаются в панель'
+    assert all(b.x() + b.width() <= d.width() - 18 for b in d.buttons.values() if b.compact), 'все кнопки помещаются в панель'
+    d.close()
+
+
+def test_dock_has_a_return_button_for_runaway_cats():
+    d = DockWindow()
+    assert 'return' in d.buttons
+    button = d.buttons['return']
+    assert button.label == 'Вернуть'
+    assert 'убежав' in button.toolTip()
+    assert button.geometry().right() < d.buttons['gift'].geometry().left(), 'кнопка не наезжает на подарок'
+    assert d.buttons['release'].toolTip().endswith('кнопка «Вернуть»')
     d.close()
 
 
@@ -133,4 +144,3 @@ def test_smart_dirty_region_is_empty_when_nothing_changed():
     w.cats[0].x += 30.0
     moved = ov._dirty_region()
     assert not moved.isEmpty(), 'сдвиг котика возвращает его прямоугольник в перерисовку'
-

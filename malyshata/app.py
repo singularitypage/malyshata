@@ -5,15 +5,15 @@ import sys
 import time
 import traceback
 
-from PySide6.QtCore import QLockFile, QPoint, QPointF, QTimer, Qt
-from PySide6.QtGui import QAction, QCursor, QFont, QGuiApplication, QIcon
+from PySide6.QtCore import QLockFile, QPoint, QPointF, QTimer, Qt, QUrl
+from PySide6.QtGui import QAction, QCursor, QDesktopServices, QFont, QGuiApplication, QIcon
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QSystemTrayIcon
 
 from . import __version__, pixel_art, tv_art
 from .card_art import prepare_photo_cover
 from .cat_style import MAX_CATS, STYLES
-from .config import (APP_NAME, APP_TITLE, asset_path, data_dir, is_autostart_enabled, load_settings,
-                     save_settings, set_autostart)
+from .config import (APP_NAME, APP_TITLE, DESKTOP_ICONS_SUPPORTED, IS_WINDOWS, asset_path, data_dir,
+                     is_autostart_enabled, load_settings, save_settings, set_autostart)
 from .gift_dialog import GiftDialog
 from .icon_bridge import DesktopIconBridge
 from .moments import MOMENTS
@@ -24,9 +24,9 @@ from .music import MusicPlayer, OneShotMusicPlayer
 from .sounds import CatSounds
 from .overlay import Overlay
 from .settings_dialog import SettingsDialog
-from .theme import font
-from .updater import (ReleaseCheckThread, UpdateDialog, installed_app_dir, is_newer, launch_installer,
-                      update_install_supported)
+from .theme import font, install_platform_fonts
+from .updater import (RELEASES_URL, ReleaseCheckThread, UpdateDialog, installed_app_dir, is_newer,
+                      launch_installer, update_install_supported)
 from .world import TV_BED_COST, World, moscow_hour
 
 
@@ -120,13 +120,14 @@ class MalyshataApp:
         self.H = float(self.avail.height())
 
         self.dpr = float(self.primary.devicePixelRatio() or 1.0)
+        self._icons_supported = DESKTOP_ICONS_SUPPORTED
         self.icon_bridge = DesktopIconBridge(self.W, self.H, self.avail.x(), self.avail.y(), self.dpr)
         self.world = World(
             width=self.W, height=self.H, icon_anchors=self.icon_bridge.anchors,
             icon_names=self.icon_bridge.names,
             icon_curiosity=int(self.settings.get('icon_curiosity', 55)),
             icon_mischief=int(self.settings.get('icon_mischief', 4)),
-            icon_stealing=bool(self.settings.get('icon_stealing', True)),
+            icon_stealing=bool(self.settings.get('icon_stealing', True)) and self._icons_supported,
             cat_count=int(self.settings.get('cat_count', 3)),
             rng_seed=int(time.time()) & 0x7fffffff,
             cursor_chase=bool(self.settings.get('cursor_chase', True)),
@@ -135,6 +136,7 @@ class MalyshataApp:
             unlimited_cats=bool(self.settings.get('dev_unlimited_cats', False)),
             power_saving=bool(self.settings.get('power_saving', False)),
             night_schedule=bool(self.settings.get('night_schedule', True)),
+            fishing_spares_sleeping=bool(self.settings.get('fishing_spares_sleeping', True)),
             hour_provider=moscow_hour,
         )
         pixel_filter = bool(self.settings.get('pixel_filter', False))
@@ -249,6 +251,9 @@ class MalyshataApp:
         self.act_call = QAction('Позвать котиков', self.tray_menu)
         self.act_call.triggered.connect(lambda: self._tray_action('call'))
         self.tray_menu.addAction(self.act_call)
+        self.act_return = QAction('Вернуть убежавших', self.tray_menu)
+        self.act_return.triggered.connect(lambda: self._tray_action('return'))
+        self.tray_menu.addAction(self.act_return)
         self.act_release = QAction('Отпустить котиков гулять', self.tray_menu)
         self.act_release.triggered.connect(lambda: self._tray_action('release'))
         self.tray_menu.addAction(self.act_release)
@@ -261,14 +266,20 @@ class MalyshataApp:
         self.act_restore_icons = QAction('Вернуть значки на место', self.tray_menu)
         self.act_restore_icons.triggered.connect(lambda: self.restore_desktop_icons())
         self.tray_menu.addAction(self.act_restore_icons)
+        if not self._icons_supported:
+            self.act_restore_icons.setVisible(False)
         self.act_clear_items = QAction('Убрать все предметы с рабочего стола', self.tray_menu)
         self.act_clear_items.setToolTip('Миски, лежанки и ТВ-кровати; за ТВ-кровати малышарики вернутся')
         self.act_clear_items.triggered.connect(lambda: self.clear_all_items())
         self.tray_menu.addAction(self.act_clear_items)
         self.tray_menu.addSeparator()
 
-        self.act_update = QAction('Проверить обновления…', self.tray_menu)
-        self.act_update.triggered.connect(lambda: self.open_update_dialog())
+        if IS_WINDOWS:
+            self.act_update = QAction('Проверить обновления…', self.tray_menu)
+            self.act_update.triggered.connect(lambda: self.open_update_dialog())
+        else:
+            self.act_update = QAction('Релизы на GitHub…', self.tray_menu)
+            self.act_update.triggered.connect(self._open_releases_page)
         self.tray_menu.addAction(self.act_update)
         self.act_settings = QAction('Настройки…', self.tray_menu)
         self.act_settings.triggered.connect(self.open_settings)
@@ -395,13 +406,24 @@ class MalyshataApp:
             active = self.overlay.toggle_fishing()
             self._sync_tray()
             if active:
-                self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 5.5)
+                if self.world.fishing_spares_sleeping:
+                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. Сонь не бужу — пусть досыпают. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 5.5)
+                else:
+                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 5.5)
             return
         if key == 'call':
             self.overlay.cancel_tool()
             n = self.world.call_cats()
             if n:
                 self.world.show_toast("Котята бегут знакомиться! ♥", 2.8)
+            return
+        if key == 'return':
+            self.overlay.cancel_tool()
+            n = self.world.invite_back_cats()
+            if n:
+                self.world.show_toast("Котята возвращаются домой ♥", 2.8)
+            else:
+                self.world.show_toast("Все котята уже дома ♥", 2.4)
             return
         if key == 'release':
             self.overlay.cancel_tool()
@@ -635,6 +657,9 @@ class MalyshataApp:
 
     # ------------------------------------------------------------------ обновления
     def _auto_check_updates(self) -> None:
+        # В Linux-сборке нет автоустановки: релизы пока содержат только Windows-архивы.
+        if not IS_WINDOWS:
+            return
         if self._quitting or self._settings_open or self._update_dialog_open or self._gift_open:
             return
         if self._update_check_thread is not None:
@@ -643,6 +668,9 @@ class MalyshataApp:
         th.done.connect(self._auto_update_checked)
         self._update_check_thread = th
         th.start()
+
+    def _open_releases_page(self) -> None:
+        QDesktopServices.openUrl(QUrl(RELEASES_URL))
 
     def _auto_update_checked(self, info, error: str) -> None:
         self._update_check_thread = None
@@ -709,11 +737,13 @@ class MalyshataApp:
         self.dock.hide()
         self._sync_tray()
         try:
+            self.settings['autostart'] = is_autostart_enabled()
             names = [c.name for c in self.world.cats]
             dlg = SettingsDialog(self.settings, names, restore_callback=self.restore_desktop_icons,
                                  developer_callback=self._apply_developer_code,
                                  spawn_cats_callback=self._spawn_developer_cats,
-                                 items_callback=self.clear_all_items)
+                                 items_callback=self.clear_all_items,
+                                 icons_supported=self._icons_supported)
             # центрируем на экране
             dlg.adjustSize()
             avail = self.primary.availableGeometry()
@@ -742,6 +772,9 @@ class MalyshataApp:
         self.settings['auto_cards'] = bool(vals['auto_cards'])
         self.world.cursor_chase = bool(vals['cursor_chase'])
         self.world.auto_cards = bool(vals['auto_cards'])
+        self.settings['fishing_spares_sleeping'] = bool(
+            vals.get('fishing_spares_sleeping', self.settings.get('fishing_spares_sleeping', True)))
+        self.world.fishing_spares_sleeping = self.settings['fishing_spares_sleeping']
         if not vals['cursor_chase']:
             for c in self.world.cats:
                 if c.mode == 'chase_cursor' and c.chase_kind == 'play':
@@ -759,7 +792,7 @@ class MalyshataApp:
         mischief = int(vals.get('icon_mischief', self.settings.get('icon_mischief', 4)))
         self.settings['icon_curiosity'] = curiosity
         self.settings['icon_mischief'] = mischief
-        stealing = bool(vals.get('icon_stealing', self.settings.get('icon_stealing', True)))
+        stealing = bool(vals.get('icon_stealing', self.settings.get('icon_stealing', True))) and self._icons_supported
         self.settings['icon_stealing'] = stealing
         self.world.configure_icon_behavior(curiosity, mischief, stealing=stealing)
         pixel_filter = bool(vals.get('pixel_filter', self.settings.get('pixel_filter', False)))
@@ -847,6 +880,12 @@ class MalyshataApp:
         except Exception:
             pass
         try:
+            x11 = getattr(self.overlay, '_x11', None)
+            if x11 is not None:
+                x11.close()
+        except Exception:
+            pass
+        try:
             self.lock.unlock()
         except Exception:
             pass
@@ -854,9 +893,14 @@ class MalyshataApp:
 
 def main(argv: list[str] | None = None) -> int:
     _install_excepthook()
+    # В GNOME/KDE с XWayland клики сквозь оверлей работают только на xcb.
+    if (not IS_WINDOWS and 'QT_QPA_PLATFORM' not in os.environ
+            and os.environ.get('DISPLAY')):
+        os.environ['QT_QPA_PLATFORM'] = 'xcb'
     _set_windows_app_id()
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(argv if argv is not None else sys.argv)
+    install_platform_fonts()
     app.setApplicationName(APP_NAME)
     app.setApplicationDisplayName(APP_TITLE)
     app.setOrganizationName('Artisha Studio')
@@ -864,6 +908,8 @@ def main(argv: list[str] | None = None) -> int:
     app.setQuitOnLastWindowClosed(False)
     app.setStyle('Fusion')
     app.setFont(font(13.5))
+    if not IS_WINDOWS:
+        app.setDesktopFileName('malyshata')
     icon = QIcon(str(asset_path('app_icon.ico')))
     if icon.isNull():
         icon = QIcon(str(asset_path('app_icon.png')))

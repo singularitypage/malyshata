@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -60,6 +61,7 @@ def test_developer_track_asset_is_bundled():
     assert DEV_TRACK_CODE == '19072020'
 
 
+@pytest.mark.skipif(sys.platform != 'win32', reason='MCI-плеер доступен только в Windows')
 def test_oneshot_music_player_does_not_repeat_and_reports_finish(monkeypatch):
     player = OneShotMusicPlayer('track.mp3')
     assert player.VOLUME == 1000, 'секретный трек звучит на обычной громкости'

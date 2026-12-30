@@ -232,6 +232,31 @@ class CardState:
         return QRectF(self.x, self.y, self.w, self.h)
 
 
+def cat_hit_shape(cat: Cat, tv_beds=()) -> tuple[float, float, float, float]:
+    """Центр и полуоси эллипса, по которому котик ловит курсор и клики."""
+    s = cat.scale
+    if cat.mode == 'dragging':
+        return cat.drag_anchor_x, cat.drag_anchor_y + 80.0 * s, 98.0 * s, 132.0 * s
+    if cat.mode == 'watch_tv':
+        bed = next((b for b in tv_beds if b.id == cat.tv_bed_id), None)
+        if bed is None:
+            return cat.x, cat.y - 70 * s, 78 * s, 78 * s
+        # Зритель лежит в левой части сценки; правую занимает телевизор —
+        # за него удобно тащить саму кроватку, не задевая котика.
+        return bed.x - 34.0 * s, bed.y - 62.0 * s, 58.0 * s, 70.0 * s
+    if cat.mode == 'sleep':
+        return cat.x, cat.y - 55 * s, 76 * s, 62 * s
+    if cat.mode == 'eat':
+        return cat.x, cat.y - 62 * s, 80 * s, 68 * s
+    if cat.mode == 'drink':
+        return cat.x + cat.facing * 18 * s, cat.y - 45 * s, 62 * s, 55 * s
+    if cat.mode == 'belly':
+        return cat.x + cat.facing * 55.0 * s, cat.y - 52.0 * s, 104.0 * s, 58.0 * s
+    if cat.mode in ('sit', 'wake', 'groom', 'curious'):
+        return cat.x, cat.y - 70 * s, 70 * s, 80 * s
+    return cat.x, cat.y - 70 * s, 58 * s, 82 * s
+
+
 class World:
     """Вся логика без привязки к окнам. Время — в секундах, координаты — локальные."""
 
@@ -242,7 +267,8 @@ class World:
                  icon_curiosity: int = 55, icon_mischief: int = 4,
                  icon_stealing: bool = True, wallet: int = 0,
                  unlimited_cats: bool = False, power_saving: bool = False,
-                 night_schedule: bool = True, hour_provider: Optional[Callable[[], int]] = None):
+                 night_schedule: bool = True, fishing_spares_sleeping: bool = True,
+                 hour_provider: Optional[Callable[[], int]] = None):
         self.W = float(width)
         self.H = float(height)
         self.bounds = QRectF(0, 0, self.W, self.H)
@@ -258,6 +284,8 @@ class World:
         self.wallet = max(0, int(wallet))
         self.power_saving = bool(power_saving)
         self.night_schedule = bool(night_schedule)
+        # Удочка может не поднимать сонь: они присоединятся, когда проснутся сами.
+        self.fishing_spares_sleeping = bool(fishing_spares_sleeping)
         # Провайдер часа нужен для тестов и расписания сна; без него считается день.
         self.hour_provider = hour_provider
         self._phrase_history: dict[int, list[str]] = {}
@@ -2082,11 +2110,11 @@ class World:
             moved += 1
         if moved:
             if cat_id is None:
-                self.show_toast('Малышата ушли гулять — позови их обратно ♥', 2.8)
+                self.show_toast('Малышата ушли гулять — верни их кнопкой «Вернуть» ♥', 2.8)
             else:
                 self.show_toast(f'{targets[0].name} убежала гулять ♥', 2.3)
         elif cat_id is None:
-            self.show_toast('На экране уже никого нет — загляни в «Позвать»', 2.6)
+            self.show_toast('На экране уже никого нет — загляни в «Вернуть»', 2.6)
         return moved
 
     def _update_leave(self, cat: Cat, dt: float) -> None:
@@ -2830,32 +2858,8 @@ class World:
         return None
 
     def _hit_cat(self, cat: Cat, point: QPointF) -> bool:
-        s = cat.scale
         px, py = point.x(), point.y()
-        if cat.mode == 'dragging':
-            cx, cy, rx, ry = cat.drag_anchor_x, cat.drag_anchor_y + 80.0 * s, 98.0 * s, 132.0 * s
-        elif cat.mode == 'watch_tv':
-            bed = next((b for b in self.tv_beds if b.id == cat.tv_bed_id), None)
-            if bed is None:
-                cx, cy, rx, ry = cat.x, cat.y - 70 * s, 78 * s, 78 * s
-            else:
-                # Зритель лежит в левой части сценки; правую занимает телевизор —
-                # за него удобно тащить саму кроватку, не задевая котика.
-                cx, cy, rx, ry = bed.x - 34.0 * s, bed.y - 62.0 * s, 58.0 * s, 70.0 * s
-        elif cat.mode == 'sleep':
-            cx, cy, rx, ry = cat.x, cat.y - 55 * s, 76 * s, 62 * s
-        elif cat.mode == 'eat':
-            # Еда — фронтальный кадр с миской у лап, котик стоит ровно над миской.
-            cx, cy, rx, ry = cat.x, cat.y - 62 * s, 80 * s, 68 * s
-        elif cat.mode == 'drink':
-            cx, cy, rx, ry = cat.x + cat.facing * 18 * s, cat.y - 45 * s, 62 * s, 55 * s
-        elif cat.mode == 'belly':
-            # новый широкий перекат: щёчка слева у опоры, пузико справа
-            cx, cy, rx, ry = cat.x + cat.facing * 55.0 * s, cat.y - 52.0 * s, 104.0 * s, 58.0 * s
-        elif cat.mode in ('sit', 'wake', 'groom', 'curious'):
-            cx, cy, rx, ry = cat.x, cat.y - 70 * s, 70 * s, 80 * s
-        else:
-            cx, cy, rx, ry = cat.x, cat.y - 70 * s, 58 * s, 82 * s
+        cx, cy, rx, ry = cat_hit_shape(cat, self.tv_beds)
         return ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1.0
 
     def poke_cat(self, cat: Cat, point: QPointF | None = None) -> str:
@@ -2915,38 +2919,50 @@ class World:
         self._sound('purr')
         return 'petted'
 
-    def call_cats(self) -> int:
+    def _return_away_to_screen(self, cat: Cat) -> None:
+        """Вернуть котика, ушедшего за край экрана, в видимую компанию."""
+        direction = cat.leave_dir or (1 if cat.x > self.W / 2.0 else -1)
+        self.away_cats.remove(cat)
+        cat.x = self.margin_x + 10.0 if direction < 0 else self.W - self.margin_x - 10.0
+        cat.y = self.rng.uniform(self.min_y + 30.0, self.max_y - 10.0)
+        cat.mode = 'sit'
+        cat.leave_dir = 0
+        cat.tv_bed_id = None
+        cat.sleep_bed_id = None
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.pending = ''
+        cat.hop_offset = 0.0
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.facing = 1 if direction > 0 else -1
+        cat.walk_dir = ''
+        cat.groom_until = -1.0
+        cat.pet_until = -1.0
+        cat.sleep_until = 0.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.curious_icon = None
+        cat.carrying_icon = None
+        cat.eat_finishing = False
+        cat.toy_stage = ''
+        cat.toy_stage_start = -99.0
+        self.cats.append(cat)
+        self._burst_hearts(cat.x, cat.y - 70.0 * cat.scale, 3)
+
+    def _stop_leaving(self, cat: Cat) -> None:
+        """Остановить котика, который уже шагает за край экрана."""
+        if cat.mode != 'leave':
+            return
+        self._enter_sit(cat, self.rng.uniform(1.2, 2.4))
+        cat.leave_dir = 0
+        cat.sleep_bed_id = None
+
+    def _gather_cats(self, cats: list[Cat]) -> int:
         offsets = ((-92, -26), (88, -20), (-118, 42), (114, 46), (-15, 76), (26, -78))
-        # Возвращаем тех, кто ушёл гулять за край экрана.
-        for cat in list(self.away_cats):
-            direction = cat.leave_dir or (1 if cat.x > self.W / 2.0 else -1)
-            self.away_cats.remove(cat)
-            cat.x = self.margin_x + 10.0 if direction < 0 else self.W - self.margin_x - 10.0
-            cat.y = self.rng.uniform(self.min_y + 30.0, self.max_y - 10.0)
-            cat.mode = 'sit'
-            cat.leave_dir = 0
-            cat.tv_bed_id = None
-            cat.bowl_id = None
-            cat.bowl_side = 0
-            cat.pending = ''
-            cat.hop_offset = 0.0
-            cat.state_t = 0.0
-            cat.state_dur = 0.0
-            cat.facing = 1 if direction > 0 else -1
-            cat.walk_dir = ''
-            cat.groom_until = -1.0
-            cat.pet_until = -1.0
-            cat.sleep_until = 0.0
-            cat.sleep_on_icon = False
-            cat.sleep_key = None
-            cat.curious_icon = None
-            cat.carrying_icon = None
-            cat.eat_finishing = False
-            self.cats.append(cat)
-            self._burst_hearts(cat.x, cat.y - 70.0 * cat.scale, 3)
         count = 0
         first = None
-        for i, cat in enumerate(self.cats):
+        for i, cat in enumerate(cats):
             if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
                 continue
             if cat.mode in ('dragging', 'leave'):
@@ -2960,6 +2976,29 @@ class World:
             self._say(first, self._pick_phrase(first, CALL_LINES + TENDER_LINES), 126.0)
             self._sound('meow')
         return count
+
+    def call_cats(self) -> int:
+        """Позвать всех к курсору. Заодно возвращает ушедших и уходящих."""
+        for cat in list(self.away_cats):
+            self._return_away_to_screen(cat)
+        for cat in list(self.cats):
+            if cat.mode == 'leave':
+                self._stop_leaving(cat)
+        return self._gather_cats(list(self.cats))
+
+    def invite_back_cats(self) -> int:
+        """Вернуть только убежавших и уходящих: остальные котики не отвлекаются."""
+        returned: list[Cat] = []
+        for cat in list(self.away_cats):
+            self._return_away_to_screen(cat)
+            returned.append(cat)
+        for cat in list(self.cats):
+            if cat.mode == 'leave':
+                self._stop_leaving(cat)
+                returned.append(cat)
+        if returned:
+            self._gather_cats(returned)
+        return len(returned)
 
     def set_fishing(self, active: bool) -> None:
         active = bool(active)
@@ -2976,6 +3015,9 @@ class World:
             self.fish_catches = 0
             self.fish_kick_until = -99.0
             for cat in self.cats:
+                if cat.mode == 'sleep' and self.fishing_spares_sleeping:
+                    # Пусть соня доспит; когда проснётся, сам присоединится к рыбалке.
+                    continue
                 if cat.mode in ('dragging', 'landing', 'leave', 'to_tv', 'watch_tv'):
                     continue
                 self._start_chase_toy(cat)

@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -13,11 +15,16 @@ from .ui_theme import DEFAULT_UI_THEME, normalize_ui_theme
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.23.0'
+APP_VERSION = '1.24.0'
+IS_WINDOWS = os.name == 'nt'
+# В Linux нельзя надёжно двигать настоящие значки рабочего стола, поэтому
+# «воровство» и разглядывание значков там отключаются.
+DESKTOP_ICONS_SUPPORTED = IS_WINDOWS
 
 DEFAULTS: dict = {
     'cursor_chase': True,
     'auto_cards': True,
+    'fishing_spares_sleeping': True,
     'pixel_filter': False,
     'power_saving': False,
     'night_schedule': True,
@@ -52,8 +59,11 @@ def data_dir() -> Path:
     if override:
         path = Path(override)
     else:
-        base = (Path(os.environ.get('APPDATA', str(Path.home()))) if os.name == 'nt'
-                else Path.home() / '.config')
+        if IS_WINDOWS:
+            base = Path(os.environ.get('APPDATA', str(Path.home())))
+        else:
+            xdg = os.environ.get('XDG_CONFIG_HOME')
+            base = Path(xdg) if xdg else Path.home() / '.config'
         path = base / APP_NAME
         legacy = base / LEGACY_APP_NAME
         # Один раз переносим настройки и фото из папки старого имени «Zaykotiki».
@@ -106,6 +116,7 @@ def load_settings() -> dict:
     settings['pixel_filter'] = bool(settings.get('pixel_filter', False))
     settings['power_saving'] = bool(settings.get('power_saving', False))
     settings['night_schedule'] = bool(settings.get('night_schedule', True))
+    settings['fishing_spares_sleeping'] = bool(settings.get('fishing_spares_sleeping', True))
     settings['ui_theme'] = normalize_ui_theme(settings.get('ui_theme', DEFAULT_UI_THEME))
     settings['disabled'] = bool(settings.get('disabled', False))
     settings['first_run'] = bool(settings.get('first_run', True))
@@ -141,19 +152,73 @@ def default_photo_path() -> Path:
     return asset_path('moments/moment_01.jpg')
 
 
-def autostart_command() -> str:
+def _launch_args() -> list[str]:
+    """Команда запуска игры без оболочки: exe (frozen) или python + main.py."""
     if getattr(sys, 'frozen', False):
-        return f'"{Path(sys.executable).resolve()}"'
+        return [str(Path(sys.executable).resolve())]
+    entry = str(resource_root() / 'main.py')
+    if not IS_WINDOWS:
+        # Не разворачиваем symlink venv: иначе автозапуск возьмёт системный Python.
+        return [str(Path(sys.executable)), entry]
     exe = Path(sys.executable).resolve()
     pyw = exe.with_name('pythonw.exe')
-    launcher = pyw if pyw.exists() else exe
-    entry = resource_root() / 'main.py'
-    return f'"{launcher}" "{entry}"'
+    exe = pyw if pyw.exists() else exe
+    return [str(exe), entry]
+
+
+def autostart_command() -> str:
+    args = _launch_args()
+    if IS_WINDOWS:
+        return ' '.join(f'"{arg}"' for arg in args)
+    return shlex.join(args)
+
+
+def _xdg_autostart_path() -> Path:
+    xdg = os.environ.get('XDG_CONFIG_HOME')
+    base = Path(xdg) if xdg else Path.home() / '.config'
+    return base / 'autostart' / 'malyshata.desktop'
+
+
+def _desktop_exec_quote(arg: str) -> str:
+    """Кавычки по правилам поля Exec в .desktop-файле."""
+    arg = str(arg).replace('%', '%%')
+    if arg and not re.search(r'[\s"\'\\><~|&;$*?#()`]', arg):
+        return arg
+    escaped = (arg.replace('\\', '\\\\').replace('"', '\\"')
+               .replace('`', '\\`').replace('$', '\\$'))
+    return f'"{escaped}"'
+
+
+def _linux_autostart_text() -> str:
+    launch = ' '.join(_desktop_exec_quote(arg) for arg in _launch_args())
+    lines = [
+        '[Desktop Entry]',
+        'Type=Application',
+        'Version=1.0',
+        'Name=Малышата',
+        'Name[en]=Malyshata',
+        'Comment=Пиксельные котята на рабочем столе',
+        'Comment[en]=Pixel kittens on your desktop',
+        f'Exec={launch}',
+    ]
+    icon = asset_path('app_icon.png')
+    if icon.is_file():
+        lines.append(f'Icon={icon}')
+    lines += [
+        'Terminal=false',
+        'X-GNOME-Autostart-enabled=true',
+        'X-GNOME-Autostart-Delay=4',
+        'StartupNotify=false',
+    ]
+    return '\n'.join(lines) + '\n'
 
 
 def is_autostart_enabled() -> bool:
-    if os.name != 'nt':
-        return False
+    if not IS_WINDOWS:
+        try:
+            return _xdg_autostart_path().is_file()
+        except OSError:
+            return False
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
@@ -165,7 +230,18 @@ def is_autostart_enabled() -> bool:
 
 
 def set_autostart(enabled: bool) -> None:
-    if os.name != 'nt':
+    if not IS_WINDOWS:
+        path = _xdg_autostart_path()
+        legacy = path.with_name('zaykotiki.desktop')
+        if enabled:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(_linux_autostart_text(), encoding='utf-8')
+        else:
+            for target in (path, legacy):
+                try:
+                    target.unlink()
+                except FileNotFoundError:
+                    pass
         return
     import winreg
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER,

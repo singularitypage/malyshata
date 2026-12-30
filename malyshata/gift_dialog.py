@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabe
 
 from .config import asset_path
 from .settings_dialog import STYLE
-from .theme import font, handwritten
+from .theme import font, handwritten, localize_stylesheet
 
 GIFT_TITLE = 'Подарочек от Артура'
 GIFT_GREETING = 'Дорогая Татьяна.'
@@ -36,7 +36,7 @@ class GiftDialog(QDialog):
         self.setModal(True)
         self.setMinimumSize(900, 640)
         self.setFont(font(14))
-        self.setStyleSheet(STYLE + GIFT_QSS)
+        self.setStyleSheet(localize_stylesheet(STYLE + GIFT_QSS))
         self._build()
         self.adjustSize()
 

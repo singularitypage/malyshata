@@ -8,7 +8,8 @@ import traceback
 from types import SimpleNamespace
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QRegion)
+from PySide6.QtGui import (QColor, QCursor, QFont, QFontMetricsF, QGuiApplication, QPainter, QPainterPath, QPen,
+                           QPixmap, QRegion)
 from PySide6.QtWidgets import QWidget
 
 from .bed_art import paint_bed
@@ -21,7 +22,8 @@ from .moments import moment_index_for_quote
 from .theme import INK, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .tv_art import tv_frame_name
 from .ui_icons import paint_ui_icon
-from .world import TV_BED_COST
+from .world import TV_BED_COST, cat_hit_shape
+from .x11_overlay import X11Overlay
 
 # Удержание ЛКМ дольше этого времени (или сдвиг мыши) начинает перетаскивание.
 DRAG_HOLD_SECONDS = 0.14
@@ -58,9 +60,16 @@ class Overlay(QWidget):
     placed_bowl = Signal(object)
 
     def __init__(self, world, photo_cover: QPixmap | None, origin: QPoint, size):
-        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool |
-                         Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus |
-                         Qt.WindowType.NoDropShadowWindowHint)
+        window_flags = (Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool |
+                        Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.WindowDoesNotAcceptFocus |
+                        Qt.WindowType.NoDropShadowWindowHint)
+        # Под чистым Wayland нельзя менять input-форму на лету. Делаем оверлей
+        # прозрачным для мыши навсегда, чтобы он не перекрывал рабочий стол.
+        wayland = QGuiApplication.platformName() == 'wayland'
+        if wayland:
+            window_flags |= Qt.WindowType.WindowTransparentForInput
+        super().__init__(None, window_flags)
+        self._wayland = wayland
         self.world = world
         if isinstance(photo_cover, (list, tuple)):
             self.photo_covers = list(photo_cover)
@@ -89,6 +98,7 @@ class Overlay(QWidget):
         self._cursor_kind = 'arrow'
         self._click_through: bool | None = None
         self._hwnd: int | None = None
+        self._x11: X11Overlay | None = None
         self._esc_down = False
         self._last_frame = None
         self.sprites = PIXEL_ART
@@ -124,6 +134,11 @@ class Overlay(QWidget):
     def showEvent(self, event) -> None:
         super().showEvent(event)
         self._hwnd = int(self.winId())
+        if not self._wayland and sys.platform.startswith('linux') and QGuiApplication.platformName() == 'xcb':
+            if self._x11 is None:
+                self._x11 = X11Overlay(self._hwnd)
+            else:
+                self._x11.bind(self._hwnd)
         self._click_through = None
         self._set_click_through(self._should_pass_through())
         self._last_frame = None
@@ -363,27 +378,81 @@ class Overlay(QWidget):
             return False
         return True
 
+    def _linux_input_rects(self) -> list[tuple[int, int, int, int]]:
+        """Области оверлея, которые должны ловить мышь на Linux/X11.
+
+        На XWayland глобальная позиция курсора может не обновляться, пока курсор
+        не над X-окном. Поэтому нельзя ждать наведения, чтобы включить клики:
+        форма ввода всегда содержит котиков, миски, лежанки, ТВ-кровати и открытку.
+        Остальная площадь окна остаётся прозрачной для мыши.
+        """
+        rects: list[tuple[int, int, int, int]] = []
+        w, h = self.width(), self.height()
+
+        def add(left: float, top: float, right: float, bottom: float) -> None:
+            x0 = max(0, math.floor(left))
+            y0 = max(0, math.floor(top))
+            x1 = min(w, math.ceil(right))
+            y1 = min(h, math.ceil(bottom))
+            if x1 > x0 and y1 > y0:
+                rects.append((x0, y0, x1 - x0, y1 - y0))
+
+        world = self.world
+        for cat in world.cats:
+            if cat.mode == 'away':
+                continue
+            cx, cy, rx, ry = cat_hit_shape(cat, world.tv_beds)
+            add(cx - rx, cy - ry, cx + rx, cy + ry)
+        for bowl in world.bowls:
+            # Миска вместе с кнопкой «+» и плашкой цены.
+            add(bowl.x - 55, bowl.y - 78, bowl.x + 65, bowl.y + 20)
+        for bed in world.beds:
+            add(bed.x - 72, bed.y - 76, bed.x + 72, bed.y + 16)
+        for tv in world.tv_beds:
+            add(tv.x - 150, tv.y - 200, tv.x + 150, tv.y + 24)
+        card = world.card
+        if card is not None and card.phase not in ('fetch', 'straining'):
+            add(card.x - 6, card.y - 6, card.x + card.w + 6, card.y + card.h + 6)
+        return rects
+
     def _set_click_through(self, through: bool) -> None:
         through = bool(through)
-        if self._click_through == through:
+        # На Linux/X11 форма зависит от положения котиков, а не только от наведения:
+        # её нужно пересчитывать каждый кадр, поэтому старый ранний выход не годится.
+        if self._click_through == through and self._x11 is None:
             return
         self._click_through = through
-        if sys.platform != 'win32' or not self._hwnd:
+        if not self._hwnd:
             return
-        try:
-            style = int(_user32.GetWindowLongPtrW(self._hwnd, GWL_EXSTYLE))
-            if through:
-                style |= WS_EX_TRANSPARENT
-            else:
-                style &= ~WS_EX_TRANSPARENT
-            style |= WS_EX_NOACTIVATE
-            _user32.SetWindowLongPtrW(self._hwnd, GWL_EXSTYLE, style)
-            # Смена WS_EX_TRANSPARENT должна сразу примениться к hit-testing: без
-            # обновления рамки окно иногда продолжало пропускать клики сквозь себя.
-            _user32.SetWindowPos(self._hwnd, None, 0, 0, 0, 0,
-                                 0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020)
-        except Exception:
-            pass
+        if sys.platform == 'win32':
+            try:
+                style = int(_user32.GetWindowLongPtrW(self._hwnd, GWL_EXSTYLE))
+                if through:
+                    style |= WS_EX_TRANSPARENT
+                else:
+                    style &= ~WS_EX_TRANSPARENT
+                style |= WS_EX_NOACTIVATE
+                _user32.SetWindowLongPtrW(self._hwnd, GWL_EXSTYLE, style)
+                # Смена WS_EX_TRANSPARENT должна сразу примениться к hit-testing: без
+                # обновления рамки окно иногда продолжало пропускать клики сквозь себя.
+                _user32.SetWindowPos(self._hwnd, None, 0, 0, 0, 0,
+                                     0x0002 | 0x0001 | 0x0004 | 0x0010 | 0x0020)
+            except Exception:
+                pass
+        elif self._x11 is not None:
+            # Во время перетаскивания/установки предмета нужна вся площадь экрана,
+            # иначе — только сами интерактивные объекты. Наведение курсора для
+            # доставки клика больше не требуется.
+            # На XWayland позиция курсора обновляется, только пока под ним есть
+            # X-окно. Рыбка на удочке следует за курсором, поэтому на время
+            # удочки окно должно принимать мышь по всей площади. На обычном X11
+            # это не нужно: там курсор и так виден, а пустые места остаются
+            # сквозными для кликов.
+            fishing_capture = bool(self.world.fishing
+                                   and getattr(self._x11, 'is_xwayland', False))
+            full = (self.placement is not None or self._press_candidate is not None
+                    or self._drag_kind is not None or fishing_capture)
+            self._x11.set_input(full, () if full else self._linux_input_rects())
 
     # ------------------------------------------------------------------ режимы
     def start_placement(self, kind: str) -> None:
@@ -439,12 +508,18 @@ class Overlay(QWidget):
             self.update()
 
     def _poll_escape(self) -> None:
-        if sys.platform != 'win32' or not (self.placement or self.world.fishing):
+        if not (self.placement or self.world.fishing):
             self._esc_down = False
             return
-        if _user32 is None:
+        if sys.platform == 'win32':
+            if _user32 is None:
+                return
+            down = bool(_user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000)
+        elif self._x11 is not None:
+            down = self._x11.escape_down()
+        else:
+            self._esc_down = False
             return
-        down = bool(_user32.GetAsyncKeyState(VK_ESCAPE) & 0x8000)
         if down and not self._esc_down:
             self.cancel_tool()
         self._esc_down = down

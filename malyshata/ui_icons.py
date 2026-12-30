@@ -308,6 +308,22 @@ def paint_ui_icon(p: QPainter, name: str, cx: float, cy: float, size: float, *,
         arrow = QPainterPath()
         arrow.moveTo(9.5, -5.0); arrow.lineTo(13.5, -1.0); arrow.lineTo(9.5, 3.0)
         p.drawPath(arrow)
+    elif name == 'return':
+        # Дверь и стрелка внутрь: «пригласить убежавших котиков обратно».
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(INK_SOFT, 2.8))
+        p.drawRoundedRect(QRectF(-2.0, -12.0, 14.0, 24.0), 3.0, 3.0)
+        p.setBrush(QColor(ac))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(6.5, 1.0), 1.5, 1.5)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(INK_SOFT, 2.8))
+        p.drawLine(QPointF(-13.5, -1.0), QPointF(-4.5, -1.0))
+        arrow = QPainterPath()
+        arrow.moveTo(-9.0, -5.0); arrow.lineTo(-13.5, -1.0); arrow.lineTo(-9.0, 3.0)
+        p.drawPath(arrow)
+        # Маленькое сердечко у двери — дом ждёт.
+        draw_heart(p, QPointF(-5.0, -12.5), 7.0, QColor(ac), rotation=-10)
     elif name == 'tv':
         # Ретро-телевизор с антенной, экраном и лапками-ножками.
         p.setBrush(Qt.BrushStyle.NoBrush)

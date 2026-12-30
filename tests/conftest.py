@@ -16,4 +16,7 @@ if sys.platform == 'win32':
 def qt_app():
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
+    # На Linux приложение подключает Nunito/Caveat; тесты должны видеть те же шрифты.
+    from malyshata.theme import install_platform_fonts
+    install_platform_fonts()
     yield app

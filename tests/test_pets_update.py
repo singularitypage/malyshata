@@ -489,6 +489,37 @@ def test_release_one_then_all_then_recall_with_call():
     assert all(c.mode == 'chase_cursor' for c in w.cats)
 
 
+def test_call_cats_stops_a_cat_that_is_still_leaving():
+    w = make_world(cat_count=2)
+    leaver = w.cats[0]
+    assert w.release_cats(leaver.id) == 1
+    assert leaver.mode == 'leave'
+    assert w.call_cats() == 2
+    assert leaver.mode == 'chase_cursor', '«Позвать» должна отменять незавершённый уход'
+
+
+def test_invite_back_returns_only_away_and_leaving_cats():
+    w = make_world(cat_count=3)
+    away = w.cats[0]
+    assert w.release_cats(away.id) == 1
+    run(w, 12.0)
+    assert w.away_cats == [away]
+    leaver, stayer = w.cats[0], w.cats[1]
+    stayer.mode = 'sit'
+    stayer.next_think = 999.0
+    stayer.sleep_until = 0.0
+    stayer.sleep_on_icon = False
+    stayer.sleep_key = None
+    assert w.release_cats(leaver.id) == 1
+    assert leaver.mode == 'leave'
+    assert w.invite_back_cats() == 2
+    assert not w.away_cats
+    assert away in w.cats and leaver in w.cats
+    assert away.mode == 'chase_cursor' and leaver.mode == 'chase_cursor'
+    assert stayer.mode == 'sit', '«Вернуть» не должна сзывать котиков, которые и так дома'
+    assert w.invite_back_cats() == 0
+
+
 def test_cat_count_includes_away_cats_and_removes_them_first():
     w = make_world(cat_count=3)
     w.release_cats(w.cats[0].id)

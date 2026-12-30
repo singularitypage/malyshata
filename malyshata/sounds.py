@@ -1,4 +1,4 @@
-"""Короткие звуки малышат: мурлыканье, мяу и мягкое топанье лапками."""
+"""Короткие звуки малышат: Windows MCI и QtMultimedia в Linux."""
 from __future__ import annotations
 
 import ctypes
@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 class CatSounds:
-    """Windows MCI-плеер для нескольких коротких звуков одновременно."""
+    """Несколько коротких звуков одновременно: MCI или Qt-плееры."""
 
     # ключ: (файл, MCI-тип, громкость 0..1000; 0 — громкость уже в WAV)
     SPEC = {"purr": ("purr.mp3", "mpegvideo", 380),
@@ -31,7 +31,13 @@ class CatSounds:
         self._last_played: dict[str, float] = {}
         self._step_slice = 0
         self._winmm = None
-        if sys.platform == "win32":
+        self._qt = sys.platform != 'win32'
+        self._qt_players: dict[str, object] = {}
+        self._qt_outputs: dict[str, object] = {}
+        self._step_token = 0
+        if self._qt:
+            self._init_qt()
+        else:
             try:
                 self._winmm = ctypes.windll.winmm
                 self._winmm.mciSendStringW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p,
@@ -41,6 +47,35 @@ class CatSounds:
                 self._winmm = None
                 self.last_error = str(exc)
 
+    # ------------------------------------------------------------------ Qt (Linux)
+    def _init_qt(self) -> None:
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        except Exception as exc:
+            self._qt = False
+            self.last_error = f'QtMultimedia недоступно: {exc}'
+            return
+        for key, (filename, _mci_type, volume) in self.SPEC.items():
+            path = self.directory / filename
+            if not path.is_file():
+                self._failed.add(key)
+                self.last_error = f"Нет файла {filename}"
+                continue
+            try:
+                player = QMediaPlayer()
+                audio = QAudioOutput()
+                audio.setVolume((volume or 1000) / 1000.0)
+                player.setAudioOutput(audio)
+                player.setLoops(QMediaPlayer.Loops.Once)
+                player.setSource(QUrl.fromLocalFile(str(path.resolve())))
+                self._qt_players[key] = player
+                self._qt_outputs[key] = audio
+            except Exception as exc:
+                self._failed.add(key)
+                self.last_error = str(exc)
+
+    # ------------------------------------------------------------------ Windows MCI
     def _send(self, command: str) -> tuple[int, str]:
         if self._winmm is None:
             return 1, "MCI недоступно"
@@ -76,11 +111,24 @@ class CatSounds:
         self._aliases[key] = alias
         return alias
 
+    # ------------------------------------------------------------------ общий API
     def preload(self) -> None:
         if not self.enabled:
             return
+        if self._qt:
+            return  # Qt-плееры уже загружены в __init__, остальной звук догрузится сам
         for key in self.SPEC:
             self._alias(key)
+
+    def _stop_step_slice(self, token: int) -> None:
+        if token != self._step_token:
+            return
+        player = self._qt_players.get('step')
+        if player is not None:
+            try:
+                player.stop()
+            except Exception:
+                pass
 
     def play(self, key: str) -> bool:
         if not self.enabled or key not in self.SPEC:
@@ -88,6 +136,28 @@ class CatSounds:
         now = time.monotonic()
         if now - self._last_played.get(key, -99.0) < self.MIN_GAP[key]:
             return False
+        if self._qt:
+            player = self._qt_players.get(key)
+            if player is None:
+                return False
+            try:
+                player.stop()
+                if key == 'step':
+                    index = self._step_slice % self.STEP_SLICES
+                    player.setPosition(index * self.STEP_SLICE_MS)
+                    self._step_slice = (index + 1) % self.STEP_SLICES
+                    self._step_token += 1
+                    from PySide6.QtCore import QTimer
+                    QTimer.singleShot(self.STEP_SLICE_MS - 10,
+                                      lambda token=self._step_token: self._stop_step_slice(token))
+                else:
+                    player.setPosition(0)
+                player.play()
+            except Exception as exc:
+                self.last_error = str(exc)
+                return False
+            self._last_played[key] = now
+            return True
         alias = self._alias(key)
         if alias is None:
             return False
@@ -112,10 +182,26 @@ class CatSounds:
             return
         self.enabled = enabled
         if not enabled:
-            for alias in list(self._aliases.values()):
-                self._send(f"stop {alias}")
+            if self._qt:
+                for player in self._qt_players.values():
+                    try:
+                        player.stop()
+                    except Exception:
+                        pass
+            else:
+                for alias in list(self._aliases.values()):
+                    self._send(f"stop {alias}")
 
     def close(self) -> None:
+        if self._qt:
+            for player in self._qt_players.values():
+                try:
+                    player.stop()
+                except Exception:
+                    pass
+            self._qt_players.clear()
+            self._qt_outputs.clear()
+            return
         for alias in list(self._aliases.values()):
             self._send(f"stop {alias}")
             self._send(f"close {alias}")

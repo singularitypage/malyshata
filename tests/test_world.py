@@ -101,7 +101,7 @@ def test_water_bowl_works_and_more_than_three_old_bowls_removed():
 
 
 def test_fishing_makes_cats_chase_toy_and_turns_off():
-    w = make_world()
+    w = make_world(fishing_spares_sleeping=False)
     cursor = QPointF(900, 380)
     w.update(1 / 60, cursor)
     w.set_fishing(True)
@@ -115,6 +115,27 @@ def test_fishing_makes_cats_chase_toy_and_turns_off():
     w.set_fishing(False)
     assert not w.fishing
     assert all(c.mode != 'chase_toy' for c in w.cats)
+
+
+def test_rod_spares_sleeping_cats_by_default_and_they_join_after_waking():
+    w = make_world()
+    sleeper = w.cats[0]
+    assert w.fishing_spares_sleeping is True
+    assert sleeper.mode == 'sleep' and sleeper.sleep_on_icon
+    w.set_fishing(True)
+    assert sleeper.mode == 'sleep', 'удочка не должна будить соню'
+    # Когда соня проснётся сама, она присоединится к рыбалке.
+    sleeper.sleep_until = w.t + 0.05
+    run(w, 6.0)
+    assert sleeper.mode == 'chase_toy'
+
+
+def test_rod_wakes_sleeping_cats_when_option_is_disabled():
+    w = make_world(fishing_spares_sleeping=False)
+    sleeper = w.cats[0]
+    assert sleeper.mode == 'sleep'
+    w.set_fishing(True)
+    assert sleeper.mode == 'chase_toy', 'с выключенной опцией удочка будит сонь'
 
 
 def test_call_cats_gathers_to_cursor_without_crashing():

@@ -16,14 +16,17 @@ def test_settings_roundtrip_and_validation(tmp_path, monkeypatch):
     assert s['pixel_filter'] is False and s['power_saving'] is False
     assert s['ui_theme'] == 'classic'
     assert s['night_schedule'] is True
+    assert s['fishing_spares_sleeping'] is True
     assert 'photo' not in s
     s['cat_count'] = 99
     s['icon_curiosity'] = -10
     s['icon_mischief'] = 500
+    s['fishing_spares_sleeping'] = False
     config.save_settings(s)
     s2 = config.load_settings()
     assert s2['cat_count'] == 10
     assert s2['icon_curiosity'] == 0 and s2['icon_mischief'] == 100
+    assert s2['fishing_spares_sleeping'] is False
     assert s2['first_run'] is True
 
 
@@ -64,7 +67,10 @@ def test_ui_theme_setting_accepts_classic_and_falls_back(tmp_path, monkeypatch):
 def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     monkeypatch.delenv('MALYSHATA_DATA_DIR', raising=False)
     monkeypatch.delenv('ZAYKOTIKI_DATA_DIR', raising=False)
-    monkeypatch.setenv('APPDATA', str(tmp_path / 'appdata'))
+    if os.name == 'nt':
+        monkeypatch.setenv('APPDATA', str(tmp_path / 'appdata'))
+    else:
+        monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'appdata'))
     old = tmp_path / 'appdata' / 'Zaykotiki'
     old.mkdir(parents=True)
     (old / 'settings.json').write_text(json.dumps({'cat_count': 5, 'first_run': False, 'photo': 'photo.png'}), encoding='utf-8')
@@ -80,8 +86,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_23_0_everywhere():
-    assert __version__ == config.APP_VERSION == '1.23.0'
+def test_version_is_1_24_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.24.0'
 
 
 def test_resources_are_found():

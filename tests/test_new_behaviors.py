@@ -185,6 +185,18 @@ def test_settings_graphics_options_roundtrip():
     dlg2.close()
 
 
+def test_settings_can_keep_rod_from_waking_sleepers():
+    dlg = SettingsDialog({'cat_count': 3, 'autostart': False}, ['Буся'])
+    assert dlg.chk_rod_sleep.isChecked() is True, 'по умолчанию удочка бережёт сон котиков'
+    assert dlg.result_values()['fishing_spares_sleeping'] is True
+    dlg.chk_rod_sleep.setChecked(False)
+    assert dlg.result_values()['fishing_spares_sleeping'] is False
+    dlg.close()
+    dlg2 = SettingsDialog({'cat_count': 3, 'autostart': False, 'fishing_spares_sleeping': False}, ['Буся'])
+    assert dlg2.chk_rod_sleep.isChecked() is False
+    dlg2.close()
+
+
 def test_settings_has_no_theme_choice_and_always_uses_classic():
     for stored in ('classic', 'experimental', 'что угодно', None):
         settings = {'cat_count': 3, 'autostart': False}

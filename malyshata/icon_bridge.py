@@ -1,6 +1,8 @@
 """Мост между симуляцией котиков и настоящими значками рабочего стола."""
 from __future__ import annotations
 
+import os
+
 from .desktop_icons import (fallback_icon_anchors, query_desktop_icons, set_desktop_icon_position,
                             set_desktop_icon_snap)
 
@@ -37,7 +39,9 @@ class DesktopIconBridge:
             self.infos.append(info)
             self.names.append(info.name or f'Значок {info.index + 1}')
             self.anchors.append((float(lx), float(ly)))
-        if len(self.anchors) < 4:
+        # Запасные «ненастоящие» значки нужны только Windows: там котики могут
+        # двигать реальные ярлыки. В Linux значки рабочего стола недоступны.
+        if os.name == 'nt' and len(self.anchors) < 4:
             for fx, fy in fallback_icon_anchors(self.W, self.H):
                 if 56 <= fx <= self.W - 56 and 90 <= fy <= self.H - 116:
                     self.anchors.append((float(fx), float(fy)))
