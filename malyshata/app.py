@@ -112,6 +112,7 @@ class MalyshataApp:
         self.app = app
         self.lock = lock
         self.settings = load_settings()
+        experimental = bool(self.settings.get('experimental_models', True))
         self.primary = QGuiApplication.primaryScreen()
         if self.primary is None:
             raise RuntimeError('Не найден экран')
@@ -137,11 +138,14 @@ class MalyshataApp:
             power_saving=bool(self.settings.get('power_saving', False)),
             night_schedule=bool(self.settings.get('night_schedule', True)),
             fishing_spares_sleeping=bool(self.settings.get('fishing_spares_sleeping', True)),
+            experimental_models=experimental,
             hour_provider=moscow_hour,
         )
         pixel_filter = bool(self.settings.get('pixel_filter', False))
         pixel_art.set_pixel_filter(pixel_filter)
         tv_art.set_pixel_filter(pixel_filter)
+        pixel_art.set_remaster_enabled(experimental)
+        tv_art.set_remaster_enabled(experimental)
         self.world.wallet_callback = self._on_wallet_changed
         self._last_wallet_save = time.monotonic()
         self.icon_bridge.attach_world(self.world)
@@ -153,6 +157,8 @@ class MalyshataApp:
         self.dock.place_at_bottom_center(self.avail, self.settings.get('dock_pos'))
         self.dock.action.connect(self._on_dock_action)
         self.dock.moved.connect(self._on_dock_moved)
+        self.dock.drag_started.connect(self._on_dock_drag_started)
+        self.dock.drag_finished.connect(self._on_dock_drag_finished)
         self.dock.set_wallet(int(self.world.wallet))
 
         self._cats_visible = True
@@ -257,6 +263,9 @@ class MalyshataApp:
         self.act_release = QAction('Отпустить котиков гулять', self.tray_menu)
         self.act_release.triggered.connect(lambda: self._tray_action('release'))
         self.tray_menu.addAction(self.act_release)
+        self.act_blanket = QAction('Накинуть пледик…', self.tray_menu)
+        self.act_blanket.triggered.connect(lambda: self._tray_action('blanket'))
+        self.tray_menu.addAction(self.act_blanket)
         self.act_card = QAction('Романтическая открытка', self.tray_menu)
         self.act_card.triggered.connect(lambda: self._tray_action('photo'))
         self.tray_menu.addAction(self.act_card)
@@ -311,6 +320,34 @@ class MalyshataApp:
             self.act_music.setChecked(self.music.is_playing())
         if hasattr(self, 'act_sounds'):
             self.act_sounds.setChecked(bool(self.settings.get('sounds_on', True)))
+        experimental = bool(getattr(self.world, 'experimental_models', True))
+        if hasattr(self, 'act_blanket'):
+            self.act_blanket.setVisible(experimental)
+        dock = getattr(self, 'dock', None)
+        if dock is not None:
+            dock.set_blanket_available(experimental)
+
+    def _set_experimental_mode(self, enabled: bool) -> None:
+        """Переключить ремастер моделей и пледик (настройка «Экспериментальные модели»)."""
+        enabled = bool(enabled)
+        was = bool(getattr(self.world, 'experimental_models', enabled))
+        self.world.set_experimental_models(enabled)
+        self.settings['experimental_models'] = enabled
+        pixel_art.set_remaster_enabled(enabled)
+        tv_art.set_remaster_enabled(enabled)
+        overlay = getattr(self, 'overlay', None)
+        if overlay is not None:
+            if not enabled:
+                if overlay.placement == 'blanket':
+                    overlay.cancel_placement_only()
+                overlay.set_blanket_drag(False)
+            overlay._reset_dirty_tracking()
+            overlay.update()
+        self._sync_tray()
+        if was != enabled:
+            self.world.show_toast(
+                'Экспериментальные модели включены — котики в ремастере и с пледиком ♥' if enabled
+                else 'Экспериментальные модели выключены — классические котики, пледик убран', 3.2)
 
     def _on_mode_changed(self, mode) -> None:
         self.dock.set_active_key(mode)
@@ -398,6 +435,22 @@ class MalyshataApp:
             else:
                 self.world.show_toast("Кликни по рабочему столу — насыплю вкусняшек. Esc — отмена.", 5.2)
             return
+        if key == 'blanket':
+            if not getattr(self.world, 'experimental_models', False):
+                return
+            if self.overlay.placement == 'blanket':
+                self.overlay.cancel_placement_only()
+                return
+            if not self._cats_visible:
+                self._cats_visible = True
+                self.overlay.show()
+                self.overlay.raise_()
+            self.overlay.start_placement('blanket')
+            self._sync_tray()
+            self.world.show_toast(
+                'Кликни по котику — накину пледик. Или перетащи значок пледика с панели прямо на котика. '
+                'Ещё раз — снять пледик. Esc — отмена.', 6.0)
+            return
         if key == 'rod':
             if not self._cats_visible:
                 self._cats_visible = True
@@ -460,6 +513,24 @@ class MalyshataApp:
         if key == 'quit':
             self.quit()
             return
+
+    # ------------------------------------------------------------------ перетаскивание пледика с панели
+    def _on_dock_drag_started(self, key: str) -> None:
+        if key != 'blanket' or not getattr(self.world, 'experimental_models', False):
+            return
+        if not self._cats_visible:
+            self._cats_visible = True
+            self.overlay.show()
+            self.overlay.raise_()
+        self.overlay.cancel_tool()
+        self.overlay.set_blanket_drag(True)
+        self.world.show_toast('Брось пледик на котика — он сразу начнёт гулять в нём ♥', 2.8)
+
+    def _on_dock_drag_finished(self, key: str, pos) -> None:
+        if key != 'blanket':
+            return
+        local = self.overlay.mapFromGlobal(pos)
+        self.overlay.drop_blanket(QPointF(local))
 
     # ------------------------------------------------------------------ коды разработчика
     def _apply_developer_code(self, code: str) -> dict:
@@ -801,6 +872,8 @@ class MalyshataApp:
         self.settings['power_saving'] = power_saving
         pixel_art.set_pixel_filter(pixel_filter)
         tv_art.set_pixel_filter(pixel_filter)
+        self._set_experimental_mode(bool(vals.get(
+            'experimental_models', self.settings.get('experimental_models', True))))
         self.world.power_saving = power_saving
         self.world.night_schedule = bool(vals.get('night_schedule', self.settings.get('night_schedule', True)))
         self.settings['night_schedule'] = self.world.night_schedule

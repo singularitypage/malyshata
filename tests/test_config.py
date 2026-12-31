@@ -17,16 +17,19 @@ def test_settings_roundtrip_and_validation(tmp_path, monkeypatch):
     assert s['ui_theme'] == 'classic'
     assert s['night_schedule'] is True
     assert s['fishing_spares_sleeping'] is True
+    assert s['experimental_models'] is True
     assert 'photo' not in s
     s['cat_count'] = 99
     s['icon_curiosity'] = -10
     s['icon_mischief'] = 500
     s['fishing_spares_sleeping'] = False
+    s['experimental_models'] = False
     config.save_settings(s)
     s2 = config.load_settings()
     assert s2['cat_count'] == 10
     assert s2['icon_curiosity'] == 0 and s2['icon_mischief'] == 100
     assert s2['fishing_spares_sleeping'] is False
+    assert s2['experimental_models'] is False
     assert s2['first_run'] is True
 
 
@@ -86,8 +89,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_24_0_everywhere():
-    assert __version__ == config.APP_VERSION == '1.24.0'
+def test_version_is_1_25_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.25.0'
 
 
 def test_resources_are_found():

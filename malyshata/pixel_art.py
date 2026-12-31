@@ -86,11 +86,29 @@ class PixelCatArt:
     """
 
     def __init__(self, max_entries: int = 128):
-        self._cache: OrderedDict[tuple[str, str], QPixmap] = OrderedDict()
+        # Ключ включает вариант набора: классика, ремастер или пледик. Классика и
+        # ремастер никогда не нужны одновременно, но кэш всё равно чистим при
+        # переключении, чтобы старые QPixmap не занимали память.
+        self._cache: OrderedDict[tuple[str, str, str], QPixmap] = OrderedDict()
         self.max_entries = max_entries
         self.hits = 0
         self.misses = 0
         self._root = asset_path('kittens')
+        self._remaster_root = asset_path('kittens_remaster')
+        self._blanket_root = asset_path('kittens_blanket')
+        self._remaster = False
+
+    def set_remaster_enabled(self, enabled: bool) -> None:
+        """Переключить классические кадры на ремастер. Кэш пересобирается."""
+        enabled = bool(enabled)
+        if self._remaster == enabled:
+            return
+        self._remaster = enabled
+        self._cache.clear()
+
+    @property
+    def remaster_enabled(self) -> bool:
+        return self._remaster
 
     # ---------------------------------------------------------------- выбор кадра
     def _walk_frame(self, cat, fast: bool = False) -> str:
@@ -177,11 +195,19 @@ class PixelCatArt:
         return 'sit_quarter'
 
     # ---------------------------------------------------------------- спрайты
-    def _pixmap(self, style_key: str, frame: str) -> QPixmap:
-        key = (style_key, frame)
+    def _pixmap(self, style_key: str, frame: str, variant: str = 'classic') -> QPixmap:
+        key = (variant, style_key, frame)
         pm = self._cache.get(key)
         if pm is None:
-            path = self._root / style_key / f'{frame}.png'
+            if variant == 'blanket':
+                root = self._blanket_root
+                if not (root / style_key / f'{frame}.png').is_file():
+                    root = self._remaster_root if self._remaster else self._root
+            elif variant == 'remaster':
+                root = self._remaster_root if self._remaster_root.is_dir() else self._root
+            else:
+                root = self._root
+            path = root / style_key / f'{frame}.png'
             pm = QPixmap(str(path))
             if pm.isNull():
                 raise FileNotFoundError(f'Нет спрайта {path}')
@@ -197,7 +223,25 @@ class PixelCatArt:
         return pm
 
     def sprite(self, cat, t: float) -> QPixmap:
-        return self._pixmap(_style_key(cat), self.frame_name(cat, t))
+        frame = self.frame_name(cat, t)
+        return self._pixmap(_style_key(cat), frame, self._variant(cat, frame))
+
+    def _variant(self, cat, frame: str) -> str:
+        """Какой набор рисовать: классику, ремастер или котика в пледике.
+
+        Пледовые кадры есть только для ходьбы. Если котик в пледике едет, висит
+        на курсоре или приземляется, берём обычный ремастер: blanket-арт для этих
+        состояний не нарисован.
+        """
+        if not self._remaster:
+            return 'classic'
+        if getattr(cat, 'blanket', False) and frame.startswith('walk_'):
+            return 'blanket'
+        return 'remaster'
+
+    def variant_for(self, cat, frame: str) -> str:
+        """Публичный вариант для оверлея и тестов: classic / remaster / blanket."""
+        return self._variant(cat, frame)
 
     # ---------------------------------------------------------------- рисуем котика
     def draw(self, p: QPainter, cat, t: float) -> None:
@@ -225,8 +269,9 @@ class PixelCatArt:
         frac = phase - cycle
         i = int(cycle) % DRAG_FRAMES
         style = _style_key(cat)
-        first = self._pixmap(style, f'drag_{i + 1}')
-        second = self._pixmap(style, f'drag_{(i + 1) % DRAG_FRAMES + 1}') if frac > 1e-6 else None
+        variant = 'remaster' if self._remaster else 'classic'
+        first = self._pixmap(style, f'drag_{i + 1}', variant)
+        second = self._pixmap(style, f'drag_{(i + 1) % DRAG_FRAMES + 1}', variant) if frac > 1e-6 else None
         ax = float(getattr(cat, 'drag_anchor_x', getattr(cat, 'x', 0.0)))
         ay = float(getattr(cat, 'drag_anchor_y', getattr(cat, 'y', 0.0)))
         # QPainter.rotate(+deg) в экранных координатах (y вниз) вращает по часовой стрелке: тело,
@@ -255,6 +300,15 @@ def set_pixel_filter(enabled: bool) -> None:
     """Включить/выключить пиксельный фильтр спрайтов; кэш пересоберётся сам."""
     graphics.set_pixel_filter(enabled)
     _ART._cache.clear()
+
+
+def set_remaster_enabled(enabled: bool) -> None:
+    """Включить/выключить ремастер моделек; кэш спрайтов пересобирается."""
+    _ART.set_remaster_enabled(enabled)
+
+
+def remaster_enabled() -> bool:
+    return _ART.remaster_enabled
 
 
 def draw_pixel_cat(p: QPainter, cat, t: float) -> None:
@@ -347,4 +401,5 @@ __all__ = ['PixelCatArt', 'draw_pixel_cat', 'pixel_cat_pixmap', 'paint_pixel_sha
            'EAT_MOUTH_DX', 'EAT_MOUTH_DY', 'EAT_FRAME_SECONDS', 'EAT_BITE_SECONDS',
            'EAT_FINISH_SECONDS', 'EAT_LOOP_FRAMES', 'PULL_SCALE', 'PULL_FRAME_SECONDS',
            'PULL_STEP_SRC', 'PULL_STEP', 'PULL_ROPE_TIP_SRC', 'PULL_ROPE_TIPS',
-           'pull_frame_index', 'pixel_cat_rope_tip', 'INK', 'set_pixel_filter']
+           'pull_frame_index', 'pixel_cat_rope_tip', 'INK', 'set_pixel_filter',
+           'set_remaster_enabled', 'remaster_enabled']

@@ -310,8 +310,8 @@ def test_sprite_cache_is_bounded_and_evicts_the_oldest_frame(qt_app):
     for frame in ('walk_1', 'walk_2', 'walk_3', 'walk_4'):
         assert not bank._pixmap(key, frame).isNull()
     assert len(bank._cache) == 3
-    assert (key, 'walk_1') not in bank._cache
-    assert (key, 'walk_4') in bank._cache
+    assert ('classic', key, 'walk_1') not in bank._cache
+    assert ('classic', key, 'walk_4') in bank._cache
     assert PixelCatArt().max_entries <= 128
 
 

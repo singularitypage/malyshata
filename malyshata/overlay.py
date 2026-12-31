@@ -117,6 +117,7 @@ class Overlay(QWidget):
         self._hover_tv_id: int | None = None
         self._hover_bed_id: int | None = None
         self._hover_thief = False
+        self._blanket_drag = False
 
         self._timer = QTimer(self)
         self._timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -151,6 +152,7 @@ class Overlay(QWidget):
         # Если окно спрятали посреди удержания, аккуратно завершаем жест.
         if self._press_candidate is not None or self._drag_kind is not None:
             self._finish_pointer_action(cancelled=True)
+        self._blanket_drag = False
         self._timer.stop()
         super().hideEvent(event)
 
@@ -184,7 +186,8 @@ class Overlay(QWidget):
     def _set_adaptive_interval(self) -> None:
         """30 fps в покое и до 60 fps, когда котики играют или пользователь активен."""
         w = self.world
-        if self.placement is not None or self._press_candidate is not None or self._drag_kind is not None:
+        if (self.placement is not None or self._press_candidate is not None
+                or self._drag_kind is not None or self._blanket_drag):
             ms = 15
         elif w.dragged_cat_id is not None or w.hold_bowl_id is not None or w.hold_tv_id is not None:
             ms = 15
@@ -265,7 +268,7 @@ class Overlay(QWidget):
                 boxes.append(QRectF(cat.x - 210, cat.y - 360, 420, 390))
                 sig = ('drag', round(cat.drag_anchor_x, 2), round(cat.drag_anchor_y, 2),
                        round(cat.drag_angle, 4), round(cat.drag_phase, 4), cat.facing,
-                       round(cat.scale, 3), hover)
+                       round(cat.scale, 3), hover, bool(getattr(cat, 'blanket', False)))
             else:
                 if cat.mode == 'belly':
                     # Широкий лежачий спрайт: ушки уходят почти на 155 px в сторону головы.
@@ -283,6 +286,7 @@ class Overlay(QWidget):
                 sig = (cat.mode, round(cat.x, 2), round(cat.y, 2), round(cat.hop_offset, 2),
                        cat.facing, round(cat.scale, 3), self.sprites.frame_name(cat, t),
                        zzz_bucket, hover,
+                       bool(getattr(cat, 'blanket', False)),
                        cat.carrying_icon if cat.mode in ('drag_icon', 'return_icon') else None)
             if cat.carrying_icon is not None and 0 <= cat.carrying_icon < len(w.icon_anchors):
                 # Верёвка тянется от лап котика к ярлыку — перерисовываем всю связку.
@@ -347,6 +351,9 @@ class Overlay(QWidget):
             # прижимается к другой стороне — перерисовываем обе области целиком.
             add(QRectF(p.x() - 120, p.y() - 175, 240, 210))
             add(self._placement_hint_rect().adjusted(-8, -8, 8, 8))
+        if self._blanket_drag:
+            p = self._pointer
+            add(QRectF(p.x() - 64, p.y() - 64, 128, 128))
         if self.placement is None and self._tv_hint_text():
             add(self._tv_hint_rect().adjusted(-8, -8, 8, 8))
         reg = QRegion()
@@ -366,6 +373,8 @@ class Overlay(QWidget):
         # Результаты уже посчитаны в _update_hover — не повторяем тяжёлые hit-тесты
         # (раньше каждый тик заново искал котиков, миски, ТВ и воров).
         if self.placement is not None:
+            return False
+        if self._blanket_drag:
             return False
         if self._press_candidate is not None or self._drag_kind is not None:
             return False
@@ -451,12 +460,14 @@ class Overlay(QWidget):
             fishing_capture = bool(self.world.fishing
                                    and getattr(self._x11, 'is_xwayland', False))
             full = (self.placement is not None or self._press_candidate is not None
-                    or self._drag_kind is not None or fishing_capture)
+                    or self._drag_kind is not None or fishing_capture or self._blanket_drag)
             self._x11.set_input(full, () if full else self._linux_input_rects())
 
     # ------------------------------------------------------------------ режимы
     def start_placement(self, kind: str) -> None:
-        if kind not in ('food', 'water', 'treats', 'bed', 'tv'):
+        if kind not in ('food', 'water', 'treats', 'bed', 'tv', 'blanket'):
+            return
+        if kind == 'blanket' and not getattr(self.world, 'experimental_models', False):
             return
         self._finish_pointer_action(cancelled=True)
         if self.world.fishing:
@@ -507,6 +518,47 @@ class Overlay(QWidget):
             self._reset_dirty_tracking()
             self.update()
 
+    def set_blanket_drag(self, active: bool) -> None:
+        """Показать/скрыть пледик, который тянут с панели на котика."""
+        active = bool(active) and bool(getattr(self.world, 'experimental_models', False))
+        if self._blanket_drag == active:
+            return
+        self._blanket_drag = active
+        self._pointer = QPointF(self.mapFromGlobal(QCursor.pos()))
+        self._click_through = None
+        self._last_frame = None
+        self._reset_dirty_tracking()
+        self.update()
+
+    def toggle_blanket_at(self, pos: QPointF, *, announce_miss: bool = False) -> str | None:
+        """Накинуть или снять пледик на котике под точкой. Возвращает результат World."""
+        w = self.world
+        if not getattr(w, 'experimental_models', False):
+            return None
+        cat = w.cat_at(pos)
+        if cat is None:
+            if announce_miss:
+                w.show_toast('Брось пледик на котика — он сразу укутается ♥', 2.6)
+            return None
+        result = w.toggle_blanket(cat)
+        if result == 'applied':
+            w.show_toast('Пледик накинут — теперь котик гуляет в нём ♥', 3.0)
+        elif result == 'removed':
+            w.show_toast('Пледик снят ♥', 2.4)
+        elif result == 'busy':
+            w.show_toast('Котик чуть занят — попробуй через секунду ♥', 2.4)
+        elif result == 'disabled':
+            return None
+        self._reset_dirty_tracking()
+        self.update()
+        return result
+
+    def drop_blanket(self, pos: QPointF) -> bool:
+        """Отпустить пледик, который тащили с панели, в точке pos."""
+        self.set_blanket_drag(False)
+        result = self.toggle_blanket_at(pos, announce_miss=True)
+        return result in ('applied', 'removed')
+
     def _poll_escape(self) -> None:
         if not (self.placement or self.world.fishing):
             self._esc_down = False
@@ -549,6 +601,15 @@ class Overlay(QWidget):
         card = self.world.card
         self._hover_bed_id = None
         self._hover_thief = False
+        if self._blanket_drag:
+            # Во время перетаскивания пледика подсвечиваем только призрак под курсором.
+            self._hover_cat_id = None
+            self._hover_bowl_id = None
+            self._hover_plus_bowl_id = None
+            self._hover_tv_id = None
+            self._hover_close = False
+            self._set_cursor('cross')
+            return
         if self._drag_kind is not None:
             self._hover_cat_id = None
             self._hover_bowl_id = None
@@ -805,6 +866,24 @@ class Overlay(QWidget):
         # 1) расстановка миски, лежанки или ТВ-кровати
         if self.placement is not None:
             kind = self.placement
+            if kind == 'blanket':
+                result = self.toggle_blanket_at(pos)
+                if result in ('applied', 'removed'):
+                    self.placement = None
+                    self.mode_changed.emit(None)
+                    self._last_frame = None
+                    self._click_through = None
+                    self._update_hover(pos)
+                    self.update()
+                    event.accept()
+                    return
+                if result is None:
+                    self.world.show_toast(
+                        'Пледик надевается на котика — кликни по пушистику. Esc — отмена.', 3.0)
+                self._update_hover(pos)
+                self.update()
+                event.accept()
+                return
             if kind == 'bed':
                 chosen_cat = self.world.cat_at(pos)
                 if chosen_cat is not None:
@@ -1061,6 +1140,8 @@ class Overlay(QWidget):
         # 8. Призрак миски в режиме расстановки
         if self.placement is not None:
             self._paint_placement(p)
+        elif self._blanket_drag:
+            self._paint_blanket_ghost(p, self._pointer)
 
         # 9. Имя котика под курсором
         if self.placement is None and self._hover_cat_id is not None:
@@ -1127,6 +1208,8 @@ class Overlay(QWidget):
         p.drawEllipse(edge, 3.4, 3.4)
 
     def _placement_hint_text(self) -> str:
+        if self.placement == 'blanket':
+            return "Кликни по котику — накинуть или снять пледик  ·  Esc — отмена"
         if self.placement == 'bed':
             return "Кликни по котику — его лежанка · по свободному месту — общая  ·  Esc — отмена"
         if self.placement == 'tv':
@@ -1201,10 +1284,19 @@ class Overlay(QWidget):
         p.setPen(QColor('#5c3d52'))
         p.drawText(QPointF(rect.x() + 37.0, rect.y() + rect.height() / 2.0 + fm.ascent() * 0.36), text)
 
+    def _paint_blanket_ghost(self, p: QPainter, pos: QPointF) -> None:
+        """Призрак пледика: его тянут с панели или уже выбрали инструмент."""
+        p.save()
+        p.setOpacity(0.94)
+        paint_ui_icon(p, 'blanket', pos.x(), pos.y() - 4.0, 46.0, accent='#d98d9a', active=True)
+        p.restore()
+
     def _paint_placement(self, p: QPainter) -> None:
         w = self.world
         pos = self._pointer
-        if self.placement == 'bed':
+        if self.placement == 'blanket':
+            self._paint_blanket_ghost(p, pos)
+        elif self.placement == 'bed':
             under_cat = w.cat_at(pos)
             bx0, by0 = (under_cat.x, under_cat.y) if under_cat is not None else (pos.x(), pos.y())
             ghost = SimpleNamespace(x=bx0, y=by0, id=99999, born=w.t)
@@ -1239,7 +1331,8 @@ class Overlay(QWidget):
         p.setPen(_pen(QColor('#e5c1cf'), 1.8))
         p.drawRoundedRect(QRectF(bx, by, bw, bh), 15, 15)
         placement_accent = {'food': '#ff93ad', 'water': '#76bfe8', 'treats': '#e2a43f',
-                            'bed': '#e78fa9', 'tv': '#8fa8e7'}.get(self.placement, '#ff93ad')
+                            'bed': '#e78fa9', 'tv': '#8fa8e7', 'blanket': '#d98d9a'}.get(
+                                self.placement, '#ff93ad')
         paint_ui_icon(p, self.placement, bx + 20.0, by + bh / 2.0, 21.0, accent=placement_accent)
         p.setFont(f)
         p.setPen(QColor('#5c3d52'))

@@ -24,7 +24,7 @@ Copy-Item (Join-Path $root 'install.ps1') (Join-Path $release 'install.ps1') -Fo
 Get-ChildItem $root -Filter '*.bat' -File | Copy-Item -Destination $release -Force
 if (Test-Path (Join-Path $release 'screenshots')) { Remove-Item (Join-Path $release 'screenshots') -Recurse -Force }
 Copy-Item (Join-Path $root 'screenshots') (Join-Path $release 'screenshots') -Recurse
-$zip = Join-Path $releaseParent 'Malyshata-1.24.0-win64.zip'
+$zip = Join-Path $releaseParent 'Malyshata-1.25.0-win64.zip'
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path $release -DestinationPath $zip -CompressionLevel Optimal -Force
 Write-Output ('Built: ' + (Join-Path $release 'Malyshata.exe'))

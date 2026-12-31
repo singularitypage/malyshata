@@ -53,6 +53,12 @@ ICON_THIEF_STANDOFF = 135.0
 ICON_THIEF_DRAG_SPEED = 44.0
 ICON_THIEF_RETURN_SPEED = 66.0
 
+# Котик в пледике гуляет, пока пледик на нём. Эти состояния не отвлекают его
+# от прогулки; из остальных он возвращается в ходьбу.
+BLANKET_WALK_MODES = ('walk', 'chase_cursor', 'dragging', 'landing', 'leave')
+# В эти состояния пледик не накинуть: котик занят открыткой, ярлыком или его держат.
+BLANKET_BUSY_MODES = ('dragging', 'leave', 'fetch_card', 'pull_card', 'drag_icon', 'return_icon')
+
 
 def _clamp(v: float, lo: float, hi: float) -> float:
     return lo if v < lo else hi if v > hi else v
@@ -148,6 +154,8 @@ class Cat:
     # Куда положим котика после мягкой посадки: на лежанку или к ТВ.
     drop_bed_id: int | None = None
     drop_tv_id: int | None = None
+    # Пледик, который можно накинуть на котика: пока он на нём, котик гуляет.
+    blanket: bool = False
 
     @property
     def name(self) -> str:
@@ -268,6 +276,7 @@ class World:
                  icon_stealing: bool = True, wallet: int = 0,
                  unlimited_cats: bool = False, power_saving: bool = False,
                  night_schedule: bool = True, fishing_spares_sleeping: bool = True,
+                 experimental_models: bool = True,
                  hour_provider: Optional[Callable[[], int]] = None):
         self.W = float(width)
         self.H = float(height)
@@ -286,6 +295,9 @@ class World:
         self.night_schedule = bool(night_schedule)
         # Удочка может не поднимать сонь: они присоединятся, когда проснутся сами.
         self.fishing_spares_sleeping = bool(fishing_spares_sleeping)
+        # Экспериментальный режим: ремастер-модели и пледик. При выключении
+        # приложение снимает пледики, а этот флаг не даёт накинуть новые.
+        self.experimental_models = bool(experimental_models)
         # Провайдер часа нужен для тестов и расписания сна; без него считается день.
         self.hour_provider = hour_provider
         self._phrase_history: dict[int, list[str]] = {}
@@ -703,6 +715,67 @@ class World:
         cat.drag_phase = 0.0
         cat.tv_bed_id = None
         cat.next_think = self.t + (delay if delay is not None else self.rng.uniform(2.4, 5.6))
+        if getattr(cat, 'blanket', False):
+            # Котик в пледике не сидит: сразу выбирает новый маршрут и идёт гулять.
+            self._start_blanket_walk(cat)
+
+    def _start_blanket_walk(self, cat: Cat) -> None:
+        """Начать новую прогулку в пледике (или продолжить после разворота/посадки)."""
+        if cat not in self.cats:
+            return
+        cat.mode = 'walk'
+        cat.pending = ''
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.hop_offset = 0.0
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.sleep_until = 0.0
+        cat.curious_icon = None
+        cat.carrying_icon = None
+        cat.eat_finishing = False
+        cat.groom_until = -1.0
+        cat.target_x, cat.target_y = self._pick_stroll_target(cat)
+        cat.walk_speed = self.rng.uniform(54.0, 78.0) * (0.85 + 0.3 * getattr(cat, 'trait_energy', 0.5))
+        cat.next_think = 0.0
+
+    def toggle_blanket(self, cat: Cat) -> str:
+        """Накинуть или снять пледик. Возвращает applied / removed / busy / disabled."""
+        if not self.experimental_models:
+            if getattr(cat, 'blanket', False):
+                cat.blanket = False
+                return 'removed'
+            return 'disabled'
+        if cat not in self.cats:
+            return 'busy'
+        if getattr(cat, 'blanket', False):
+            cat.blanket = False
+            return 'removed'
+        if cat.mode in BLANKET_BUSY_MODES:
+            return 'busy'
+        # Сначала мягко сбрасываем текущее занятие (сон, еду, ТВ, любопытство),
+        # пока пледик ещё не надет, и только потом отправляем котика гулять.
+        self._enter_sit(cat)
+        cat.blanket = True
+        self._start_blanket_walk(cat)
+        return 'applied'
+
+    def clear_blankets(self) -> int:
+        """Снять пледик со всех котиков (включая ушедших гулять)."""
+        cleared = 0
+        for cat in (*self.cats, *self.away_cats):
+            if getattr(cat, 'blanket', False):
+                cat.blanket = False
+                cleared += 1
+        return cleared
+
+    def set_experimental_models(self, enabled: bool) -> None:
+        """Включить/выключить экспериментальные модели и пледик."""
+        self.experimental_models = bool(enabled)
+        if not self.experimental_models:
+            self.clear_blankets()
 
     def _enter_sleep(self, cat: Cat) -> None:
         cat.mode = 'sleep'
@@ -762,6 +835,9 @@ class World:
             cat.next_think = self.t + self.rng.uniform(2.2, 4.8)
 
     def _start_going_to_sleep(self, cat: Cat, bed: Bed | None = None) -> None:
+        if getattr(cat, 'blanket', False):
+            self._start_blanket_walk(cat)
+            return
         spot = self._pick_sleep_spot(cat, bed=bed)
         if spot is None:
             self._enter_sit(cat, self.rng.uniform(2.0, 4.0))
@@ -1020,6 +1096,8 @@ class World:
         return self.rng.choice(pool[:min(8, len(pool))])
 
     def _start_icon_approach(self, cat: Cat, idx: int, *, for_drag: bool = False) -> bool:
+        if getattr(cat, 'blanket', False):
+            return False
         ix, iy = self.icon_anchors[idx]
         # Для воровства отходим дальше: котик тянет верёвку и пятится от ярлыка.
         gaps = (ICON_THIEF_STANDOFF, 110.0, 85.0) if for_drag else (70.0,)
@@ -1475,6 +1553,9 @@ class World:
             self._say(cat, self._pick_phrase(cat, pool), 112.0)
 
     def _choose_idle(self, cat: Cat) -> None:
+        if getattr(cat, 'blanket', False):
+            self._start_blanket_walk(cat)
+            return
         if self.t < cat.pet_until:
             cat.next_think = self.t + 0.8
             return
@@ -1560,6 +1641,9 @@ class World:
             cat.pounce_until = -99.0
 
     def _start_chase_toy(self, cat: Cat) -> None:
+        if getattr(cat, 'blanket', False):
+            self._start_blanket_walk(cat)
+            return
         if cat.mode in ('dragging', 'leave'):
             return
         if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
@@ -1761,6 +1845,8 @@ class World:
 
     # ------------------------------------------------------------------ TV-кровать
     def _tv_ready_cat(self, cat: Cat) -> bool:
+        if getattr(cat, 'blanket', False):
+            return False
         if cat.mode == 'sit' or cat.mode == 'chase_cursor':
             return not (self.card is not None and self.card.carrier_id == cat.id
                         and self.card.phase in CARD_ACTIVE_PHASES)
@@ -1806,6 +1892,8 @@ class World:
 
     def _send_cat_to_tv(self, cat: Cat, bed: TvBed) -> bool:
         """Отправить конкретного котика к выбранной ТВ-кровати, даже если он занят."""
+        if getattr(cat, 'blanket', False):
+            return False
         if cat not in self.cats or cat.mode in ('dragging', 'leave') or bed not in self.tv_beds:
             return False
         old = self._cat_by_id(bed.watcher_id)
@@ -2218,6 +2306,12 @@ class World:
             cat.blink_count += 1
             cat.next_blink_at = self.t + _blink_gap(cat.seed, cat.blink_count)
         mode = cat.mode
+        if cat.blanket and not self.experimental_models:
+            cat.blanket = False
+        if cat.blanket and mode not in BLANKET_WALK_MODES:
+            # Котик в пледике не ест, не спит и не смотрит ТВ — он гуляет.
+            self._enter_sit(cat)
+            mode = cat.mode
         if mode == 'dragging':
             # Наивысший приоритет: никакие другие состояния не трогают котика.
             self._update_drag(cat, dt)
@@ -2328,7 +2422,9 @@ class World:
         # 120 мс на кадр среднего ряда; 22 исходных px шага × 0.5 / 0.12 с = 91.67 px/с.
         remaining = self._step_towards(cat, cat.target_x, cat.target_y, KITTEN_WALK_SPEED, dt)
         if remaining <= 2.5 or cat.state_t > 26.0:
-            if cat.pending == 'sleep':
+            if cat.blanket:
+                self._start_blanket_walk(cat)
+            elif cat.pending == 'sleep':
                 self._enter_sleep(cat)
             elif cat.pending == 'curious' and cat.curious_icon is not None:
                 self._begin_icon_curious(cat)
@@ -2750,6 +2846,8 @@ class World:
                    for c in self.cats)
 
     def _eligible_for_bowl(self, cat: Cat, bowl: Bowl) -> bool:
+        if getattr(cat, 'blanket', False):
+            return False
         if bowl.id == self.hold_bowl_id:
             return False
         return (cat.mode not in ('fetch_card', 'pull_card', 'wake', 'belly', 'curious', 'sniff_icon', 'drag_icon',
@@ -3015,6 +3113,8 @@ class World:
             self.fish_catches = 0
             self.fish_kick_until = -99.0
             for cat in self.cats:
+                if getattr(cat, 'blanket', False):
+                    continue
                 if cat.mode == 'sleep' and self.fishing_spares_sleeping:
                     # Пусть соня доспит; когда проснётся, сам присоединится к рыбалке.
                     continue
@@ -3038,9 +3138,11 @@ class World:
         if self.t - self.last_cursor_move > 1.05 or self.cursor_speed < 55.0:
             self.next_play_at = self.t + 2.0
             return
-        candidates = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until and self.t >= c.groom_until]
+        candidates = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until
+                      and self.t >= c.groom_until and not getattr(c, 'blanket', False)]
         if not candidates:
-            candidates = [c for c in self.cats if c.mode == 'walk' and c.pending not in ('sleep', 'curious', 'drag')]
+            candidates = [c for c in self.cats if c.mode == 'walk' and c.pending not in ('sleep', 'curious', 'drag')
+                          and not getattr(c, 'blanket', False)]
         if candidates and self.rng.random() < 0.78:
             cat = min(candidates, key=lambda c: _dist(c.x, c.y, self.cursor.x(), self.cursor.y()))
             side = -1 if cat.x < self.cursor.x() else 1
@@ -3097,12 +3199,17 @@ class World:
             if manual:
                 self.show_toast('Никого нет рядом — позови малышат с прогулки ♥', 2.6)
             return False
-        idle = [c for c in self.cats if c.mode == 'sit' and self.t >= c.groom_until]
+        pool = [c for c in self.cats if not getattr(c, 'blanket', False)]
+        if not pool:
+            if manual:
+                self.show_toast('Все котики в пледиках — сначала сними с кого-нибудь пледик ♥', 2.8)
+            return False
+        idle = [c for c in pool if c.mode == 'sit' and self.t >= c.groom_until]
         if not idle:
-            idle = [c for c in self.cats if c.mode == 'walk' and c.pending not in ('sleep', 'curious', 'drag')]
+            idle = [c for c in pool if c.mode == 'walk' and c.pending not in ('sleep', 'curious', 'drag')]
         if not idle:
-            idle = [c for c in self.cats if c.mode not in ('wake', 'fetch_card', 'pull_card',
-                                                           'dragging', 'landing', 'leave', 'to_tv', 'watch_tv')]
+            idle = [c for c in pool if c.mode not in ('wake', 'fetch_card', 'pull_card',
+                                                       'dragging', 'landing', 'leave', 'to_tv', 'watch_tv')]
         if not idle:
             if not manual:
                 return False

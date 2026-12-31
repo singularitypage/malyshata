@@ -427,6 +427,36 @@ def paint_ui_icon(p: QPainter, name: str, cx: float, cy: float, size: float, *,
         p.setPen(_pen(INK_SOFT, 3.2))
         p.drawLine(QPointF(-6.5, -6.5), QPointF(6.5, 6.5))
         p.drawLine(QPointF(6.5, -6.5), QPointF(-6.5, 6.5))
+    elif name == 'blanket':
+        # Тёплый клетчатый пледик с бахромой и сердечком — кнопка «Пледик».
+        p.save()
+        p.rotate(-7.0)
+        body = QRectF(-14.0, -12.0, 28.0, 23.0)
+        clip = QPainterPath()
+        clip.addRoundedRect(body, 6.5, 6.5)
+        p.save()
+        p.setClipPath(clip)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor('#fff2e4'))
+        p.drawRoundedRect(body, 6.5, 6.5)
+        p.setBrush(QColor(ac))
+        p.setOpacity(0.55)
+        for x in (-10.5, -3.5, 3.5, 10.5):
+            p.drawRect(QRectF(x - 1.8, -13.0, 3.6, 25.0))
+        for y in (-7.0, 1.5):
+            p.drawRect(QRectF(-15.0, y, 30.0, 3.6))
+        p.setOpacity(1.0)
+        p.restore()
+        p.setBrush(QColor('#fffaf3'))
+        p.setPen(_pen(INK, 2.2))
+        p.drawRoundedRect(QRectF(-14.0, -13.5, 28.0, 7.0), 3.4, 3.4)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(INK, 1.7))
+        for x in (-10.5, -6.0, -1.5, 3.0, 7.5, 12.0):
+            p.drawLine(QPointF(x, 11.0), QPointF(x - 1.2, 14.3))
+        draw_heart(p, QPointF(0.0, 1.0), 7.5, '#ff9db7', INK, 1.25)
+        p.restore()
+        draw_sparkle(p, QPointF(13.0, -13.0), 4.8, '#ffe28c', 12)
     elif name == 'heart':
         draw_heart(p, QPointF(0, 0), 25, ac, INK, 2.5)
     elif name == 'paw':

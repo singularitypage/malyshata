@@ -14,9 +14,9 @@ from .ui_icons import paint_ui_icon
 from .ui_theme import normalize_ui_theme
 from .win_effects import apply_acrylic, disable_acrylic
 
-OUTER_W = 1230
+OUTER_W = 1258
 OUTER_H = 124
-PANEL_RECT = QRectF(18, 8, 1194, 102)
+PANEL_RECT = QRectF(18, 8, 1222, 102)
 # Тёмное акриловое стекло экспериментальной темы (в духе Artisha Connect).
 GLASS_TINT = (14, 20, 38, 170)
 
@@ -51,18 +51,25 @@ def _fit_label_font(size_px: float, weight: QFont.Weight, text: str, max_width: 
 
 class DockButton(QWidget):
     clicked = Signal(str)
+    drag_started = Signal(str)
+    drag_moved = Signal(str, QPoint)
+    drag_finished = Signal(str, QPoint)
 
     def __init__(self, key: str, label: str, icon: str, tooltip: str, *,
-                 accent: str = '#ff8fa9', compact: bool = False, parent: QWidget | None = None):
+                 accent: str = '#ff8fa9', compact: bool = False, draggable: bool = False,
+                 parent: QWidget | None = None):
         super().__init__(parent)
         self.key = key
         self.label = label
         self.icon_name = icon
         self.accent = accent
         self.compact = compact
+        self.draggable = bool(draggable)
         self.active = False
         self._hover = False
         self._pressed = False
+        self._drag_origin: QPoint | None = None
+        self._item_dragging = False
         self.label_size = 12.2
         self.theme = 'experimental'
         self._lift = 0.0
@@ -95,23 +102,47 @@ class DockButton(QWidget):
 
     def leaveEvent(self, event) -> None:
         self._hover = False
-        self._pressed = False
+        if not self._item_dragging:
+            self._pressed = False
         self.update()
         super().leaveEvent(event)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._pressed = True
+            self._drag_origin = event.globalPosition().toPoint()
+            self._item_dragging = False
             self.update()
             event.accept()
         else:
             super().mousePressEvent(event)
 
+    def mouseMoveEvent(self, event) -> None:
+        if (self.draggable and self._pressed and self._drag_origin is not None
+                and event.buttons() & Qt.MouseButton.LeftButton):
+            gp = event.globalPosition().toPoint()
+            if (not self._item_dragging
+                    and (gp - self._drag_origin).manhattanLength() >= 6):
+                self._item_dragging = True
+                self._hover = False
+                self.update()
+                self.drag_started.emit(self.key)
+            if self._item_dragging:
+                self.drag_moved.emit(self.key, gp)
+                event.accept()
+                return
+        super().mouseMoveEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._pressed:
             self._pressed = False
+            self._drag_origin = None
+            was_dragging = self._item_dragging
+            self._item_dragging = False
             self.update()
-            if self.rect().contains(event.position().toPoint()):
+            if was_dragging:
+                self.drag_finished.emit(self.key, event.globalPosition().toPoint())
+            elif self.rect().contains(event.position().toPoint()):
                 self.clicked.emit(self.key)
             event.accept()
         else:
@@ -175,6 +206,9 @@ class DockButton(QWidget):
 class DockWindow(QWidget):
     action = Signal(str)
     moved = Signal(QPoint)
+    drag_started = Signal(str)
+    drag_moved = Signal(str, QPoint)
+    drag_finished = Signal(str, QPoint)
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
@@ -255,12 +289,23 @@ class DockWindow(QWidget):
         b_hide.move(1156, 42)
         b_hide.clicked.connect(self._on_button)
         self.buttons['hide'] = b_hide
+        b_blanket = DockButton('blanket', 'Пледик', 'blanket',
+                               'Накинуть пледик: перетащи его на котика или нажми и кликни по котику · '
+                               'ещё раз — снять пледик',
+                               accent='#d98d9a', compact=True, draggable=True, parent=self)
+        b_blanket.move(1184, 42)
+        b_blanket.clicked.connect(self._on_button)
+        self.buttons['blanket'] = b_blanket
         b_leave = DockButton('quit', 'Закрыть', 'close',
                              'Закрыть Малышат (закрыть приложение). Отпустить котиков гулять — отдельная кнопка',
                              accent='#e7bb69', compact=True, parent=self)
-        b_leave.move(1184, 42)
+        b_leave.move(1212, 42)
         b_leave.clicked.connect(self._on_button)
         self.buttons['quit'] = b_leave
+        for button in self.buttons.values():
+            button.drag_started.connect(self.drag_started.emit)
+            button.drag_moved.connect(self.drag_moved.emit)
+            button.drag_finished.connect(self.drag_finished.emit)
         self.set_active_key(None)
         self._acrylic = False
         self._theme = 'experimental'
@@ -305,6 +350,12 @@ class DockWindow(QWidget):
 
     def _on_button(self, key: str) -> None:
         self.action.emit(key)
+
+    def set_blanket_available(self, available: bool) -> None:
+        """Показать/скрыть кнопку пледика при переключении экспериментального режима."""
+        button = self.buttons.get('blanket')
+        if button is not None:
+            button.setVisible(bool(available))
 
     def _refresh_active(self) -> None:
         for k, b in self.buttons.items():
