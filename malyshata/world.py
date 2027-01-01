@@ -38,6 +38,7 @@ TOY_LAND_SECONDS = 0.22
 # Экономика малышат: цены на досыпку миски и ТВ-кровать.
 REFILL_COSTS = {'food': 10, 'treat': 20, 'water': 5}
 TV_BED_COST = 150
+BLANKET_COST = 5
 COINS_PER_FISHING_CAT_SECOND = 2
 
 
@@ -723,16 +724,20 @@ class World:
         cat.next_think = self.t + (delay if delay is not None else self.rng.uniform(2.4, 5.6))
 
     def toggle_blanket(self, cat: Cat) -> str:
-        """Накинуть или снять пледик. Возвращает applied / removed / busy.
+        """Накинуть или снять пледик. Возвращает applied / removed / poor / busy.
 
         Пледик только меняет внешность: сон, еда, телевизор, переноска и игры
         продолжаются как обычно, а положение и таймеры котика не сбрасываются.
+        Накинуть пледик стоит BLANKET_COST малышариков, снять — бесплатно.
         """
         if cat not in self.cats:
             return 'busy'
         if getattr(cat, 'blanket', False):
             cat.blanket = False
             return 'removed'
+        if self.wallet < BLANKET_COST:
+            return 'poor'
+        self.add_wallet(-BLANKET_COST)
         cat.blanket = True
         return 'applied'
 

@@ -28,7 +28,7 @@ from .settings_dialog import SettingsDialog
 from .theme import font, install_platform_fonts
 from .updater import (RELEASES_URL, ReleaseCheckThread, UpdateDialog, installed_app_dir, is_newer,
                       launch_installer, update_install_supported)
-from .world import TV_BED_COST, World, moscow_hour
+from .world import BLANKET_COST, TV_BED_COST, World, moscow_hour
 
 
 def _install_excepthook() -> None:
@@ -189,6 +189,7 @@ class MalyshataApp:
 
         self.sounds = CatSounds(asset_path('sounds'))
         self.sounds.set_volume('meow', int(self.settings.get('meow_volume', 100)))
+        self.sounds.set_volume('purr', int(self.settings.get('purr_volume', 100)))
         self.sounds.set_volume('step', int(self.settings.get('step_volume', 100)))
         self.sounds.set_enabled(bool(self.settings.get('sounds_on', True)))
         self.sounds.preload()
@@ -267,7 +268,7 @@ class MalyshataApp:
         self.act_release.triggered.connect(lambda: self._tray_action('release'))
         self.tray_menu.addAction(self.act_release)
         self.act_blanket = QAction('Пледик на котика…', self.tray_menu)
-        self.act_blanket.triggered.connect(lambda: self._tray_action('blanket'))
+        self.act_blanket.triggered.connect(lambda: self._tray_action('blanket_pick'))
         self.tray_menu.addAction(self.act_blanket)
         self.act_card = QAction('Романтическая открытка', self.tray_menu)
         self.act_card.triggered.connect(lambda: self._tray_action('photo'))
@@ -383,7 +384,7 @@ class MalyshataApp:
 
     # ------------------------------------------------------------------ действия панели
     def _on_dock_action(self, key: str) -> None:
-        if key in ('food', 'water', 'treats', 'bed', 'tv'):
+        if key in ('food', 'water', 'treats', 'bed', 'tv', 'blanket'):
             if key == 'tv' and self.world.wallet < TV_BED_COST:
                 self.world.show_toast(
                     f'Телевизор стоит {TV_BED_COST} малышариков — пока не хватает. Рыбачь удочкой: 2 малышарика в секунду за каждого котика ♥',
@@ -407,10 +408,14 @@ class MalyshataApp:
             elif key == 'tv':
                 self.world.show_toast(
                     f"Кликни по котику — ТВ-кровать встанет под него. {TV_BED_COST} малышариков · потяни — перетащить, ПКМ — убрать с возвратом монет. Esc — отмена.", 6.2)
+            elif key == 'blanket':
+                self.world.show_toast(
+                    f'Кликни по котику — накину пледик за {BLANKET_COST} малышариков, а с укутанного сниму бесплатно. '
+                    'Или перетащи значок «Пледик» с панели на котика. Esc — отмена.', 6.6)
             else:
                 self.world.show_toast("Кликни по рабочему столу — насыплю вкусняшек. Esc — отмена.", 5.2)
             return
-        if key == 'blanket':
+        if key == 'blanket_pick':
             self.open_blanket_dialog()
             return
         if key == 'rod':
@@ -486,7 +491,8 @@ class MalyshataApp:
             self.overlay.raise_()
         self.overlay.cancel_tool()
         self.overlay.set_blanket_drag(True)
-        self.world.show_toast('Брось пледик на котика, чтобы укутать его ♥', 2.8)
+        self.world.show_toast(
+            f'Брось пледик на котика: накину за {BLANKET_COST} малышариков, а с укутанного сниму ♥', 3.2)
 
     def _on_dock_drag_finished(self, key: str, pos) -> None:
         if key != 'blanket':
@@ -867,13 +873,14 @@ class MalyshataApp:
         sounds_on = bool(vals.get('sounds_on', self.settings.get('sounds_on', True)))
         self.settings['sounds_on'] = sounds_on
         self.sounds.set_enabled(sounds_on)
-        for key in ('meow_volume', 'step_volume', 'music_volume'):
+        for key in ('meow_volume', 'purr_volume', 'step_volume', 'music_volume'):
             try:
                 value = max(0, min(200, int(vals.get(key, self.settings.get(key, 100)))))
             except (TypeError, ValueError):
                 value = 100
             self.settings[key] = value
         self.sounds.set_volume('meow', self.settings['meow_volume'])
+        self.sounds.set_volume('purr', self.settings['purr_volume'])
         self.sounds.set_volume('step', self.settings['step_volume'])
         self.music.set_volume(self.settings['music_volume'])
         desired_music = bool(vals.get('music_on', self.settings.get('music_on', False)))

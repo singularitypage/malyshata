@@ -9,14 +9,15 @@ from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QLinearGradient, QPaint
 from PySide6.QtWidgets import QWidget
 
 from .config import asset_path
-from .theme import INK, INK_SOFT, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
+from .theme import INK, INK_SOFT, draw_soft_shadow, draw_sparkle, font, handwritten
 from .ui_icons import paint_ui_icon
 from .ui_theme import normalize_ui_theme
 from .win_effects import apply_acrylic, disable_acrylic
+from .world import BLANKET_COST
 
-OUTER_W = 1258
+OUTER_W = 1323
 OUTER_H = 124
-PANEL_RECT = QRectF(18, 8, 1222, 102)
+PANEL_RECT = QRectF(18, 8, 1287, 102)
 # Тёмное акриловое стекло экспериментальной темы (в духе Artisha Connect).
 GLASS_TINT = (14, 20, 38, 170)
 
@@ -235,13 +236,17 @@ class DockWindow(QWidget):
             ('photo', 'Сюрприз', 'photo', 'Романтическая открытка с тёплыми словами', '#bb9bea'),
             ('bed', 'Лежанка', 'bed', 'Постелить лежанку: кликни по котику или по свободному месту · потом её можно перетащить, ПКМ — убрать', '#e79ab5'),
             ('tv', 'Телевизор', 'tv', 'Телевизор с кроватью за 150 малышариков · перетаскивается мышью, ПКМ — убрать и вернуть малышарики', '#8fa8e7'),
+            ('blanket', 'Пледик', 'blanket',
+             f'Пледик на котика за {BLANKET_COST} малышариков · нажми и кликни по котику или перетащи пледик прямо на него · ещё раз — снять пледик',
+             '#d98d9a'),
             ('release', 'Отпустить', 'leave',
              'Отпустить всех котиков гулять за край экрана · вернуть — кнопка «Вернуть»', '#e7b06a'),
             ('return', 'Вернуть', 'return',
              'Пригласить обратно убежавших котиков — они вернутся и прибегут', '#9fd3b0'),
         )
         for i, (key, label, icon, tip, accent) in enumerate(specs):
-            b = DockButton(key, label, icon, tip, accent=accent, parent=self)
+            b = DockButton(key, label, icon, tip, accent=accent, parent=self,
+                           draggable=(key == 'blanket'))
             b.move(234 + i * 65, 20)
             b.clicked.connect(self._on_button)
             self.buttons[key] = b
@@ -250,7 +255,7 @@ class DockWindow(QWidget):
                           accent='#e77d9c', parent=self)
         gift.setFixedSize(122, 82)
         gift.label_size = 11.0
-        gift.move(886, 20)
+        gift.move(951, 20)
         gift.clicked.connect(self._on_button)
         self.buttons['gift'] = gift
         b_music = DockButton('music', 'Музыка', 'music',
@@ -258,48 +263,41 @@ class DockWindow(QWidget):
                              accent='#b28adf', compact=True, parent=self)
         self.buttons['treats'].label_size = 11.0
         self.buttons['tv'].label_size = 11.0
-        b_music.move(1016, 42)
+        b_music.move(1081, 42)
         b_music.clicked.connect(self._on_button)
         self.buttons['music'] = b_music
         b_update = DockButton('update', 'Обновить игру', 'update',
                               'Обновить игру — проверить новую версию и установить её',
                               accent='#e7bb69', compact=True, parent=self)
-        b_update.move(1044, 42)
+        b_update.move(1109, 42)
         b_update.clicked.connect(self._on_button)
         self.buttons['update'] = b_update
         b_gear = DockButton('settings', 'Настройки', 'gear', 'Настройки: котики, значки, забота и уют',
                             accent='#e7bb69', compact=True, parent=self)
-        b_gear.move(1072, 42)
+        b_gear.move(1137, 42)
         b_gear.clicked.connect(self._on_button)
         self.buttons['settings'] = b_gear
         b_restore = DockButton('restore', 'Вернуть значки на место', 'restore',
                                'Вернуть значки рабочего стола на родные места',
                                accent='#e7b06a', compact=True, parent=self)
-        b_restore.move(1100, 42)
+        b_restore.move(1165, 42)
         b_restore.clicked.connect(self._on_button)
         self.buttons['restore'] = b_restore
         b_clear_items = DockButton('clear_items', 'Убрать все предметы', 'clear',
                                    'Убрать все миски, лежанки и ТВ-кровати с рабочего стола · малышарики за ТВ-кровати вернутся',
                                    accent='#e7a98a', compact=True, parent=self)
-        b_clear_items.move(1128, 42)
+        b_clear_items.move(1193, 42)
         b_clear_items.clicked.connect(self._on_button)
         self.buttons['clear_items'] = b_clear_items
         b_hide = DockButton('hide', 'Спрятать панель', 'hide', 'Спрятать панель в трей (котики останутся на столе)',
                             accent='#e7bb69', compact=True, parent=self)
-        b_hide.move(1156, 42)
+        b_hide.move(1221, 42)
         b_hide.clicked.connect(self._on_button)
         self.buttons['hide'] = b_hide
-        b_blanket = DockButton('blanket', 'Пледик', 'blanket',
-                               'Пледик на котика: выбери, кого укутать, или перетащи пледик прямо на котика · '
-                               'ещё раз — снять пледик',
-                               accent='#d98d9a', compact=True, draggable=True, parent=self)
-        b_blanket.move(1184, 42)
-        b_blanket.clicked.connect(self._on_button)
-        self.buttons['blanket'] = b_blanket
         b_leave = DockButton('quit', 'Закрыть', 'close',
                              'Закрыть Малышат (закрыть приложение). Отпустить котиков гулять — отдельная кнопка',
                              accent='#e7bb69', compact=True, parent=self)
-        b_leave.move(1212, 42)
+        b_leave.move(1249, 42)
         b_leave.clicked.connect(self._on_button)
         self.buttons['quit'] = b_leave
         for button in self.buttons.values():
@@ -408,7 +406,6 @@ class DockWindow(QWidget):
         p.drawText(QPointF(93, 73), 'малышата · Artisha Studio')
         self._paint_wallet(p)
         self._paint_divider(p, QColor(231, 197, 209), 210)
-        draw_heart(p, QPointF(1012, 94), 10.0, QColor(255, 176, 196, 170), rotation=-8)
 
     def _paint_experimental(self, p: QPainter) -> None:
         """Тёмное полупрозрачное стекло в духе Artisha Connect."""
@@ -435,7 +432,6 @@ class DockWindow(QWidget):
         p.drawText(QPointF(93, 73), 'малышата · Artisha Studio')
         self._paint_wallet(p)
         self._paint_divider(p, QColor(130, 160, 235), 130)
-        draw_heart(p, QPointF(1012, 94), 10.0, QColor(132, 170, 255, 165), rotation=-8)
 
     def _paint_wallet(self, p: QPainter) -> None:
         """Заметная капсула малышариков: крупное число, подпись под ним и сияющая монетка."""

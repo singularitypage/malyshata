@@ -428,35 +428,53 @@ def paint_ui_icon(p: QPainter, name: str, cx: float, cy: float, size: float, *,
         p.drawLine(QPointF(-6.5, -6.5), QPointF(6.5, 6.5))
         p.drawLine(QPointF(6.5, -6.5), QPointF(-6.5, 6.5))
     elif name == 'blanket':
-        # Тёплый клетчатый пледик с бахромой и сердечком — кнопка «Пледик».
+        # Тёплый клетчатый пледик: мягкий свёрнутый край, крупная клетка,
+        # бахрома и сердечко. Он же используется как «призрак» при переноске.
         p.save()
-        p.rotate(-7.0)
-        body = QRectF(-14.0, -12.0, 28.0, 23.0)
-        clip = QPainterPath()
-        clip.addRoundedRect(body, 6.5, 6.5)
+        p.rotate(-6.0)
+        body = QPainterPath()
+        body.moveTo(-15.0, -8.6)
+        body.cubicTo(-15.0, -12.4, -12.4, -14.5, -8.8, -14.5)
+        body.lineTo(9.4, -14.5)
+        body.cubicTo(12.8, -14.5, 15.0, -12.4, 15.0, -8.6)
+        body.lineTo(14.2, 8.6)
+        body.cubicTo(13.9, 11.8, 11.7, 13.6, 8.5, 13.6)
+        body.lineTo(-8.6, 13.6)
+        body.cubicTo(-11.8, 13.6, -14.0, 11.8, -14.3, 8.6)
+        body.closeSubpath()
+        p.setBrush(QColor('#fff5e8'))
+        p.setPen(_pen(INK, 2.6))
+        p.drawPath(body)
+        # клетка — в тон акцента кнопки; шахматный узор читается даже в 35 px
         p.save()
-        p.setClipPath(clip)
+        p.setClipPath(body)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor('#fff2e4'))
-        p.drawRoundedRect(body, 6.5, 6.5)
-        p.setBrush(QColor(ac))
-        p.setOpacity(0.55)
-        for x in (-10.5, -3.5, 3.5, 10.5):
-            p.drawRect(QRectF(x - 1.8, -13.0, 3.6, 25.0))
-        for y in (-7.0, 1.5):
-            p.drawRect(QRectF(-15.0, y, 30.0, 3.6))
-        p.setOpacity(1.0)
+        check = QColor(ac)
+        check.setAlpha(112)
+        p.setBrush(check)
+        for row in range(3):
+            for col in range(4):
+                if (row + col) % 2 == 0:
+                    p.drawRect(QRectF(-15.0 + col * 7.5, -7.4 + row * 7.1, 7.5, 7.1))
         p.restore()
-        p.setBrush(QColor('#fffaf3'))
-        p.setPen(_pen(INK, 2.2))
-        p.drawRoundedRect(QRectF(-14.0, -13.5, 28.0, 7.0), 3.4, 3.4)
+        # ещё раз обводим контур поверх клетки
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.setPen(_pen(INK, 1.7))
-        for x in (-10.5, -6.0, -1.5, 3.0, 7.5, 12.0):
-            p.drawLine(QPointF(x, 11.0), QPointF(x - 1.2, 14.3))
-        draw_heart(p, QPointF(0.0, 1.0), 7.5, '#ff9db7', INK, 1.25)
+        p.setPen(_pen(INK, 2.6))
+        p.drawPath(body)
+        # свёрнутый верхний край
+        p.setBrush(QColor('#fffbf4'))
+        p.setPen(_pen(INK, 2.25))
+        p.drawRoundedRect(QRectF(-14.6, -15.0, 29.2, 8.7), 4.2, 4.2)
+        p.setPen(_pen(INK_SOFT, 1.35))
+        p.drawLine(QPointF(-10.2, -8.2), QPointF(10.2, -8.2))
+        # бахрома
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(_pen(INK, 1.8))
+        for x in (-10.8, -6.5, -2.2, 2.2, 6.5, 10.8):
+            p.drawLine(QPointF(x, 13.0), QPointF(x - 0.9, 16.1))
+        draw_heart(p, QPointF(0.0, 1.4), 8.6, '#ff93ae', INK, 1.35)
         p.restore()
-        draw_sparkle(p, QPointF(13.0, -13.0), 4.8, '#ffe28c', 12)
+        draw_sparkle(p, QPointF(13.4, -14.2), 4.6, '#ffe28c', 12)
     elif name == 'heart':
         draw_heart(p, QPointF(0, 0), 25, ac, INK, 2.5)
     elif name == 'paw':

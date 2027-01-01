@@ -219,6 +219,7 @@ def test_settings_sliders_and_no_custom_photo_ui():
     assert dlg.curiosity_row.slider.value() == 55
     assert dlg.mischief_row.slider.value() == 4
     assert dlg.meow_volume_row.slider.value() == 100
+    assert dlg.purr_volume_row.slider.value() == 100
     assert dlg.step_volume_row.slider.value() == 100
     assert dlg.music_volume_row.slider.value() == 100
     assert dlg.meow_volume_row.slider.maximum() == 200
@@ -226,6 +227,7 @@ def test_settings_sliders_and_no_custom_photo_ui():
     dlg.curiosity_row.slider.setValue(80)
     dlg.mischief_row.slider.setValue(0)
     dlg.meow_volume_row.slider.setValue(180)
+    dlg.purr_volume_row.slider.setValue(60)
     dlg.step_volume_row.slider.setValue(40)
     dlg.music_volume_row.slider.setValue(170)
     assert dlg.chk_sounds.isChecked() is True
@@ -238,8 +240,40 @@ def test_settings_sliders_and_no_custom_photo_ui():
     assert vals['cat_count'] == 5 and vals['icon_curiosity'] == 80 and vals['icon_mischief'] == 0
     assert vals['sounds_on'] is False and vals['icon_stealing'] is False
     assert vals['music_on'] is True
-    assert vals['meow_volume'] == 180 and vals['step_volume'] == 40 and vals['music_volume'] == 170
+    assert (vals['meow_volume'] == 180 and vals['purr_volume'] == 60
+            and vals['step_volume'] == 40 and vals['music_volume'] == 170)
     assert 'photo_changed' not in vals
+    dlg.close()
+
+
+def test_settings_use_section_sidebar_and_roomy_scrollable_pages(qt_app):
+    from PySide6.QtWidgets import QScrollArea
+
+    dlg = SettingsDialog({'cat_count': 3, 'autostart': False}, ['Буся'])
+    dlg.show()
+    qt_app.processEvents()
+    titles = []
+    for index in range(dlg.stack.count()):
+        dlg._show_page(index)
+        qt_app.processEvents()
+        assert dlg.stack.currentIndex() == index
+        titles.append(dlg.page_title.text())
+        scroll = dlg.stack.widget(index)
+        assert isinstance(scroll, QScrollArea), 'каждый раздел прокручивается отдельно'
+        content = scroll.widget()
+        cards = [content.layout().itemAt(i).widget() for i in range(content.layout().count())]
+        cards = [card for card in cards if card is not None]
+        assert cards, 'в разделе есть карточки'
+        for card in cards:
+            assert card.width() <= scroll.viewport().width(), 'карточка не вылезает за край'
+        for upper, lower in zip(cards, cards[1:]):
+            assert upper.geometry().bottom() < lower.geometry().top(), 'карточки не наезжают друг на друга'
+    assert titles == ['Котики', 'Звук', 'Графика', 'Значки', 'Ещё']
+    assert dlg.nav_buttons[1].isChecked() is False
+    dlg.nav_buttons[1].click()
+    qt_app.processEvents()
+    assert dlg.stack.currentIndex() == 1 and dlg.page_title.text() == 'Звук'
+    assert dlg.nav_buttons[1].isChecked() and dlg.purr_volume_row.isVisible()
     dlg.close()
 
 
@@ -376,15 +410,19 @@ def test_sound_volumes_are_separate_and_clamped():
     from malyshata.sounds import CatSounds
     sounds = CatSounds(asset_path('sounds'))
     try:
-        assert sounds.volume('meow') == 100 and sounds.volume('step') == 100
+        assert sounds.volume('meow') == 100 and sounds.volume('purr') == 100 and sounds.volume('step') == 100
         assert sounds._effective_volume('meow') == pytest.approx(0.31)
+        assert sounds._effective_volume('purr') == pytest.approx(0.38)
         assert sounds._effective_volume('step') == pytest.approx(0.5)
         sounds.set_volume('meow', 50)
+        sounds.set_volume('purr', 200)
         sounds.set_volume('step', 200)
         assert sounds._effective_volume('meow') == pytest.approx(0.155)
+        assert sounds._effective_volume('purr') == pytest.approx(0.76)
         assert sounds._effective_volume('step') == pytest.approx(1.0)
         if sounds._qt:
             assert sounds._qt_outputs['meow'].volume() == pytest.approx(0.155, abs=0.01)
+            assert sounds._qt_outputs['purr'].volume() == pytest.approx(0.76, abs=0.01)
             assert sounds._qt_outputs['step'].volume() == pytest.approx(1.0, abs=0.01)
         sounds.set_volume('meow', 999)
         assert sounds.volume('meow') == 200

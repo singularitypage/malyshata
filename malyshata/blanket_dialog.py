@@ -9,6 +9,7 @@ from .config import asset_path
 from .settings_dialog import stylesheet_for_theme
 from .theme import font, install_platform_fonts
 from .ui_theme import DEFAULT_UI_THEME
+from .world import BLANKET_COST
 
 
 class BlanketDialog(QDialog):
@@ -37,7 +38,8 @@ class BlanketDialog(QDialog):
         title = QLabel('Пледик на котика', self)
         title.setObjectName('Title')
         root.addWidget(title)
-        sub = QLabel('Выбери, кого укутать. Пледик останется на котике во сне, еде, ТВ и играх.', self)
+        sub = QLabel(f'Выбери, кого укутать. Накинуть пледик — {BLANKET_COST} малышариков, снять — бесплатно. '
+                     'Пледик остаётся на котике во сне, еде, ТВ и играх.', self)
         sub.setObjectName('MutedLabel')
         sub.setFont(font(13.0))
         sub.setWordWrap(True)
@@ -103,12 +105,15 @@ class BlanketDialog(QDialog):
     def _button_tooltip(cat) -> str:
         if getattr(cat, 'blanket', False):
             return f'Снять пледик с котика {cat.name}'
-        return f'Накинуть пледик на котика {cat.name}'
+        return f'Накинуть пледик на котика {cat.name} за {BLANKET_COST} малышариков'
 
     def _toggle(self, cat) -> None:
         result = self.world.toggle_blanket(cat)
         if result == 'busy':
             self.status.setText('Котик сейчас недоступен')
+            return
+        if result == 'poor':
+            self.status.setText(f'Нужно {BLANKET_COST} малышариков — пока не хватает ♥')
             return
         self._refresh()
 

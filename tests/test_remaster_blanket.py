@@ -35,7 +35,7 @@ def proxy(mode='walk', **kw):
 def calm_world(cat_count: int = 1) -> World:
     w = World(width=1600, height=900, icon_anchors=[], cat_count=cat_count, rng_seed=12,
               cursor_chase=False, auto_cards=False, icon_curiosity=0, icon_mischief=0,
-              icon_stealing=False)
+              icon_stealing=False, wallet=1000)
     for cat in w.cats:
         cat.mode = 'sit'
         cat.next_think = 999.0
@@ -262,8 +262,24 @@ def test_clear_blankets_also_removes_from_away_cats():
     assert not first.blanket and not second.blanket
 
 
+def test_blanket_costs_five_coins_and_removing_is_free():
+    w = calm_world()
+    cat = w.cats[0]
+    w.wallet = 5
+    assert w.toggle_blanket(cat) == 'applied'
+    assert cat.blanket and w.wallet == 0
+    assert w.toggle_blanket(cat) == 'removed'
+    assert not cat.blanket and w.wallet == 0, 'снять пледик можно бесплатно'
+    assert w.toggle_blanket(cat) == 'poor'
+    assert not cat.blanket and w.wallet == 0
+    w.wallet = 4
+    assert w.toggle_blanket(cat) == 'poor'
+    assert not cat.blanket
+
+
 def test_blanket_dialog_toggles_specific_cat_and_clears_all(qt_app):
     w = calm_world(3)
+    start_wallet = w.wallet
     dlg = BlanketDialog(w)
     dlg.show()
     qt_app.processEvents()
@@ -273,11 +289,13 @@ def test_blanket_dialog_toggles_specific_cat_and_clears_all(qt_app):
     assert first_button.text() == 'Накинуть пледик'
     first_button.click()
     assert first.blanket and not second.blanket
+    assert w.wallet == start_wallet - 5, 'накинуть пледик — 5 малышариков'
     assert first_button.text() == 'Снять пледик'
     assert dlg.status.text() == 'Укутано: 1 из 3'
     assert dlg.btn_clear.isEnabled()
     dlg._buttons[second.id].click()
     assert second.blanket
+    assert w.wallet == start_wallet - 10
     assert dlg.status.text() == 'Укутано: 2 из 3'
     dlg.btn_clear.click()
     assert not first.blanket and not second.blanket
@@ -296,18 +314,42 @@ def test_settings_have_no_experimental_toggle(qt_app):
     dlg.close()
 
 
-def test_dock_has_a_compact_draggable_blanket_button(qt_app):
+def test_dock_has_a_full_size_draggable_blanket_button(qt_app):
     d = DockWindow()
     d.show()
     qt_app.processEvents()
     button = d.buttons['blanket']
-    assert button.compact and button.draggable
-    assert 'пледик' in button.toolTip().lower()
+    assert not button.compact and button.draggable
+    assert button.label == 'Пледик' and button.icon_name == 'blanket'
+    assert 'пледик' in button.toolTip().lower() and '5' in button.toolTip()
+    assert button.geometry().x() == d.buttons['tv'].geometry().x() + 65
+    assert button.geometry().right() < d.buttons['release'].geometry().left()
+    assert d.buttons['return'].geometry().right() < d.buttons['gift'].geometry().left()
+    assert d.buttons['gift'].geometry().right() < d.buttons['music'].geometry().left()
     assert all(b.x() + b.width() <= d.width() - 18 for b in d.buttons.values() if b.compact)
-    assert 'blanket' in d.buttons and d.buttons['quit'].geometry().x() > button.geometry().x()
     assert button.isVisible()
     assert not hasattr(d, 'set_blanket_available'), 'кнопка пледика больше не прячется'
     d.close()
+
+
+def test_blanket_dock_action_starts_manual_mouse_placement():
+    from malyshata.app import MalyshataApp
+
+    started = []
+    toasts = []
+
+    class FakeOverlay:
+        placement = None
+
+        def start_placement(self, kind):
+            started.append(kind)
+
+    fake = SimpleNamespace(
+        overlay=FakeOverlay(), _cats_visible=True, _sync_tray=lambda: None,
+        world=SimpleNamespace(show_toast=lambda text, seconds=3.0: toasts.append(text)))
+    MalyshataApp._on_dock_action(fake, 'blanket')
+    assert started == ['blanket'], 'кнопка включает ручное накидывание мышкой'
+    assert toasts and '5' in toasts[-1] and 'пледик' in toasts[-1].lower()
 
 
 def test_blanket_button_emits_drag_signals_but_not_click(qt_app):

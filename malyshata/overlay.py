@@ -22,7 +22,7 @@ from .moments import moment_index_for_quote
 from .theme import INK, draw_heart, draw_soft_shadow, draw_sparkle, font, handwritten
 from .tv_art import tv_frame_name
 from .ui_icons import paint_ui_icon
-from .world import TV_BED_COST, cat_hit_shape
+from .world import BLANKET_COST, TV_BED_COST, cat_hit_shape
 from .x11_overlay import X11Overlay
 
 # Удержание ЛКМ дольше этого времени (или сдвиг мыши) начинает перетаскивание.
@@ -539,9 +539,13 @@ class Overlay(QWidget):
             return None
         result = w.toggle_blanket(cat)
         if result == 'applied':
-            w.show_toast('Пледик накинут. Теперь малышу тепло ♥', 3.0)
+            w.show_toast(f'Пледик накинут за {BLANKET_COST} малышариков. Теперь малышу тепло ♥', 3.2)
         elif result == 'removed':
             w.show_toast('Пледик снят ♥', 2.4)
+        elif result == 'poor':
+            w.show_toast(
+                f'Пледик стоит {BLANKET_COST} малышариков — пока не хватает. '
+                'Рыбачь удочкой: 2 малышарика в секунду за каждого котика ♥', 4.2)
         elif result == 'busy':
             w.show_toast('Такого котика сейчас нет дома — попробуй другого ♥', 2.4)
         self._reset_dirty_tracking()
@@ -1204,7 +1208,7 @@ class Overlay(QWidget):
 
     def _placement_hint_text(self) -> str:
         if self.placement == 'blanket':
-            return "Кликни по котику — накинуть или снять пледик  ·  Esc — отмена"
+            return (f'Кликни по котику — пледик за {BLANKET_COST} малышариков или снять бесплатно  ·  Esc — отмена')
         if self.placement == 'bed':
             return "Кликни по котику — его лежанка · по свободному месту — общая  ·  Esc — отмена"
         if self.placement == 'tv':
