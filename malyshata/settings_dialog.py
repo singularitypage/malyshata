@@ -317,12 +317,6 @@ class SettingsDialog(QDialog):
         gv.addWidget(self.chk_power)
         gv.addWidget(self._label('Для слабых компьютеров и ноутбуков. Если выключить — максимальная плавность и эффекты.',
                                  object_name='MutedLabel', size=12.2))
-        self.chk_experimental = LozengeCheckBox('Экспериментальные модели и пледик', graphics)
-        self.chk_experimental.setChecked(bool(self._settings.get('experimental_models', True)))
-        self.chk_experimental.setToolTip(
-            'Новые модели котиков и пледик, который можно накинуть на котика. '
-            'Выключите — вернутся классические модели, а пледик исчезнет с панели и с котиков')
-        gv.addWidget(self.chk_experimental)
         left.addWidget(graphics)
 
         # ---- предметы на рабочем столе: перетаскивание, удаление и возврат монет
@@ -606,7 +600,6 @@ class SettingsDialog(QDialog):
             'icon_stealing': self.chk_steal.isChecked() and self._icons_supported,
             'pixel_filter': self.chk_pixel.isChecked(),
             'power_saving': self.chk_power.isChecked(),
-            'experimental_models': self.chk_experimental.isChecked(),
             'ui_theme': 'classic',
             'night_schedule': self.chk_night.isChecked(),
             'fishing_spares_sleeping': self.chk_rod_sleep.isChecked(),

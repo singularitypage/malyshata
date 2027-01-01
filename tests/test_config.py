@@ -17,20 +17,28 @@ def test_settings_roundtrip_and_validation(tmp_path, monkeypatch):
     assert s['ui_theme'] == 'classic'
     assert s['night_schedule'] is True
     assert s['fishing_spares_sleeping'] is True
-    assert s['experimental_models'] is True
     assert 'photo' not in s
     s['cat_count'] = 99
     s['icon_curiosity'] = -10
     s['icon_mischief'] = 500
     s['fishing_spares_sleeping'] = False
-    s['experimental_models'] = False
     config.save_settings(s)
     s2 = config.load_settings()
     assert s2['cat_count'] == 10
     assert s2['icon_curiosity'] == 0 and s2['icon_mischief'] == 100
     assert s2['fishing_spares_sleeping'] is False
-    assert s2['experimental_models'] is False
     assert s2['first_run'] is True
+
+
+def test_legacy_experimental_setting_is_ignored(tmp_path, monkeypatch):
+    data = tmp_path / 'data'
+    data.mkdir()
+    (data / 'settings.json').write_text(
+        json.dumps({'experimental_models': False, 'cat_count': 2}), encoding='utf-8')
+    monkeypatch.setenv('MALYSHATA_DATA_DIR', str(data))
+    s = config.load_settings()
+    assert 'experimental_models' not in s
+    assert s['cat_count'] == 2
 
 
 def test_upgrade_from_full_company_adds_busya_without_dropping_anyone(tmp_path, monkeypatch):
@@ -89,8 +97,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_25_1_everywhere():
-    assert __version__ == config.APP_VERSION == '1.25.1'
+def test_version_is_1_26_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.26.0'
 
 
 def test_resources_are_found():

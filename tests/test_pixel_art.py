@@ -75,8 +75,17 @@ def test_pixel_filter_changes_cat_and_tv_frames_and_switches_back():
     def sample(img):
         return [img.pixel(x, y) for y in range(0, img.height(), 3) for x in range(0, img.width(), 3)]
 
-    def colours(img):
-        return len(set(sample(img)))
+    def solid_neighbour_ratio(img):
+        """Доля соседних непрозрачных пикселей одного цвета: у пиксельного кадра она высокая."""
+        same = total = 0
+        for y in range(img.height()):
+            for x in range(img.width() - 1):
+                a = img.pixel(x, y)
+                b = img.pixel(x + 1, y)
+                if ((a >> 24) & 255) and ((b >> 24) & 255):
+                    total += 1
+                    same += a == b
+        return same / max(1, total)
 
     from PySide6.QtGui import QImage, QPainter
     tv = SimpleNamespace(x=200.0, y=220.0, id=1)
@@ -98,7 +107,9 @@ def test_pixel_filter_changes_cat_and_tv_frames_and_switches_back():
         filtered = PixelCatArt().sprite(c, 0.4).toImage()
         assert filtered.size() == normal.size()
         assert sample(filtered) != sample(normal)
-        assert colours(filtered) < colours(normal), 'ретро-фильтр делает кадр крупнее пикселями'
+        assert (solid_neighbour_ratio(filtered) > 0.35
+                and solid_neighbour_ratio(filtered) > solid_neighbour_ratio(normal) + 0.15), \
+            'ретро-фильтр делает кадр крупнее пикселями'
         tv_art.clear_cache()
         filtered_tv = render_tv()
         assert sample(filtered_tv) != sample(normal_tv)

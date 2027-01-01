@@ -15,6 +15,10 @@ from .config import asset_path
 # середина между лапами на полу, для переката — точка щёчки (кадры 3–6).
 SPRITE_W = 280
 SPRITE_H = 208
+# HD-кадры из наборов Malyshata-Original-HD / Malyshata-Pled сделаны с шагом 4×.
+# На экранах с масштабом больше 100% они уменьшаются до физических пикселей
+# устройства, поэтому котик остаётся того же размера, но выглядит чётче.
+HD_SCALE = 4
 PIVOT_X = 112
 PIVOT_Y = 184
 WALK_FRAME_SECONDS = 0.12
@@ -78,37 +82,61 @@ def _style_key(cat) -> str:
 
 
 class PixelCatArt:
-    """Лениво читает готовые PNG-кадры из assets/kittens/<style>/ и кэширует QPixmap.
+    """Лениво читает готовые PNG-кадры из assets/kittens_remaster (и HD-наборов) и кэширует QPixmap.
 
-    Кэш ограничен 128 кадрами (около 30 МБ): раньше лимит в 500 позволял
-    накопить все 434 кадра всех окрасов и держать в памяти сотню мегабайт.
-    Активные кадры текущих поз остаются в кэше, редкие перечитываются с диска.
+    Кэш ограничен 128 кадрами игрового размера (около 30 МБ). При масштабе
+    экрана больше 100% читаются HD-кадры 4× и уменьшаются под физические пиксели
+    устройства; лимит кэша при этом автоматически снижается, чтобы не копить
+    сотни мегабайт. Активные кадры текущих поз остаются в кэше.
     """
 
     def __init__(self, max_entries: int = 128):
-        # Ключ включает вариант набора: классика, ремастер или пледик. Классика и
-        # ремастер никогда не нужны одновременно, но кэш всё равно чистим при
-        # переключении, чтобы старые QPixmap не занимали память.
+        # Ключ включает вариант набора: обычный котик или пледик.
         self._cache: OrderedDict[tuple[str, str, str], QPixmap] = OrderedDict()
         self.max_entries = max_entries
         self.hits = 0
         self.misses = 0
-        self._root = asset_path('kittens')
-        self._remaster_root = asset_path('kittens_remaster')
+        self._normal_root = asset_path('kittens_remaster')
         self._blanket_root = asset_path('kittens_blanket')
-        self._remaster = False
+        self._normal_hd_root = asset_path('kittens_hd')
+        self._blanket_hd_root = asset_path('kittens_blanket_hd')
+        self._display_scale = 1.0
 
-    def set_remaster_enabled(self, enabled: bool) -> None:
-        """Переключить классические кадры на ремастер. Кэш пересобирается."""
-        enabled = bool(enabled)
-        if self._remaster == enabled:
+    def set_display_scale(self, scale: float) -> None:
+        """Масштаб экрана (1.0, 1.25, 2.0…). При изменении кэш пересобирается."""
+        scale = max(1.0, float(scale or 1.0))
+        if abs(scale - self._display_scale) < 1e-4:
             return
-        self._remaster = enabled
+        self._display_scale = scale
         self._cache.clear()
 
     @property
-    def remaster_enabled(self) -> bool:
-        return self._remaster
+    def display_scale(self) -> float:
+        return self._display_scale
+
+    def _cache_limit(self) -> int:
+        # HD-кадр в 16 раз тяжелее игрового; на 2× экране держим 32 кадра,
+        # а не 128, чтобы память оставалась в разумных пределах.
+        if self._display_scale <= 1.0:
+            return self.max_entries
+        return max(24, int(self.max_entries / (self._display_scale ** 2)))
+
+    def _scale_hd(self, pm: QPixmap) -> QPixmap:
+        """Уменьшить HD-кадр (4×) под физические пиксели экрана и задать DPR.
+
+        Логический размер остаётся игровым (280×208 и т. п.), поэтому все
+        координаты, якоря и точки нажатия менять не нужно.
+        """
+        logical_w = pm.width() / HD_SCALE
+        logical_h = pm.height() / HD_SCALE
+        target_w = max(1, int(round(logical_w * self._display_scale)))
+        target_h = max(1, int(round(logical_h * self._display_scale)))
+        if (target_w, target_h) != (pm.width(), pm.height()):
+            pm = pm.scaled(target_w, target_h, Qt.AspectRatioMode.IgnoreAspectRatio,
+                           Qt.TransformationMode.SmoothTransformation)
+        if logical_w > 0:
+            pm.setDevicePixelRatio(target_w / logical_w)
+        return pm
 
     # ---------------------------------------------------------------- выбор кадра
     def _walk_frame(self, cat, fast: bool = False) -> str:
@@ -195,27 +223,30 @@ class PixelCatArt:
         return 'sit_quarter'
 
     # ---------------------------------------------------------------- спрайты
-    def _pixmap(self, style_key: str, frame: str, variant: str = 'classic') -> QPixmap:
+    def _pixmap(self, style_key: str, frame: str, variant: str = 'remaster') -> QPixmap:
         key = (variant, style_key, frame)
         pm = self._cache.get(key)
         if pm is None:
             if variant == 'blanket':
-                root = self._blanket_root
-                if not (root / style_key / f'{frame}.png').is_file():
-                    root = self._remaster_root if self._remaster else self._root
-            elif variant == 'remaster':
-                root = self._remaster_root if self._remaster_root.is_dir() else self._root
+                base_root, hd_root = self._blanket_root, self._blanket_hd_root
             else:
-                root = self._root
-            path = root / style_key / f'{frame}.png'
+                base_root, hd_root = self._normal_root, self._normal_hd_root
+            use_hd = self._display_scale > 1.0 and not graphics.pixel_filter_enabled()
+            path = (hd_root if use_hd else base_root) / style_key / f'{frame}.png'
+            if use_hd and not path.is_file():
+                use_hd = False
+                path = base_root / style_key / f'{frame}.png'
             pm = QPixmap(str(path))
             if pm.isNull():
                 raise FileNotFoundError(f'Нет спрайта {path}')
-            if graphics.pixel_filter_enabled():
+            if use_hd:
+                pm = self._scale_hd(pm)
+            elif graphics.pixel_filter_enabled():
                 pm = graphics.pixelate_pixmap(pm)
             self.misses += 1
             self._cache[key] = pm
-            if len(self._cache) > self.max_entries:
+            limit = self._cache_limit()
+            while len(self._cache) > limit:
                 self._cache.popitem(last=False)
         else:
             self.hits += 1
@@ -227,20 +258,13 @@ class PixelCatArt:
         return self._pixmap(_style_key(cat), frame, self._variant(cat, frame))
 
     def _variant(self, cat, frame: str) -> str:
-        """Какой набор рисовать: классику, ремастер или котика в пледике.
-
-        Пледовые кадры есть только для ходьбы. Если котик в пледике едет, висит
-        на курсоре или приземляется, берём обычный ремастер: blanket-арт для этих
-        состояний не нарисован.
-        """
-        if not self._remaster:
-            return 'classic'
-        if getattr(cat, 'blanket', False) and frame.startswith('walk_'):
+        """Один и тот же скин для всех кадров, включая сон и прыжки."""
+        if getattr(cat, 'blanket', False):
             return 'blanket'
         return 'remaster'
 
     def variant_for(self, cat, frame: str) -> str:
-        """Публичный вариант для оверлея и тестов: classic / remaster / blanket."""
+        """Публичный вариант для оверлея и тестов: remaster / blanket."""
         return self._variant(cat, frame)
 
     # ---------------------------------------------------------------- рисуем котика
@@ -253,7 +277,8 @@ class PixelCatArt:
         cx = int(round(cat.x))
         top = int(round(cat.y + getattr(cat, 'hop_offset', 0.0))) - PIVOT_Y
         p.save()
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,
+                        not graphics.pixel_filter_enabled())
         if getattr(cat, 'facing', 1) < 0:
             p.translate(cx, 0)
             p.scale(-1.0, 1.0)
@@ -269,7 +294,7 @@ class PixelCatArt:
         frac = phase - cycle
         i = int(cycle) % DRAG_FRAMES
         style = _style_key(cat)
-        variant = 'remaster' if self._remaster else 'classic'
+        variant = self._variant(cat, f'drag_{i + 1}')
         first = self._pixmap(style, f'drag_{i + 1}', variant)
         second = self._pixmap(style, f'drag_{(i + 1) % DRAG_FRAMES + 1}', variant) if frac > 1e-6 else None
         ax = float(getattr(cat, 'drag_anchor_x', getattr(cat, 'x', 0.0)))
@@ -279,7 +304,8 @@ class PixelCatArt:
         angle_deg = -math.degrees(float(getattr(cat, 'drag_angle', 0.0) or 0.0))
         p.save()
         try:
-            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform,
+                            not graphics.pixel_filter_enabled())
             p.translate(ax, ay)
             p.rotate(angle_deg)
             if second is None:
@@ -302,13 +328,13 @@ def set_pixel_filter(enabled: bool) -> None:
     _ART._cache.clear()
 
 
-def set_remaster_enabled(enabled: bool) -> None:
-    """Включить/выключить ремастер моделек; кэш спрайтов пересобирается."""
-    _ART.set_remaster_enabled(enabled)
+def set_display_scale(scale: float) -> None:
+    """Сообщить рендеру масштаб экрана: на HiDPI включатся HD-кадры 4×."""
+    _ART.set_display_scale(scale)
 
 
-def remaster_enabled() -> bool:
-    return _ART.remaster_enabled
+def display_scale() -> float:
+    return _ART.display_scale
 
 
 def draw_pixel_cat(p: QPainter, cat, t: float) -> None:
@@ -402,4 +428,4 @@ __all__ = ['PixelCatArt', 'draw_pixel_cat', 'pixel_cat_pixmap', 'paint_pixel_sha
            'EAT_FINISH_SECONDS', 'EAT_LOOP_FRAMES', 'PULL_SCALE', 'PULL_FRAME_SECONDS',
            'PULL_STEP_SRC', 'PULL_STEP', 'PULL_ROPE_TIP_SRC', 'PULL_ROPE_TIPS',
            'pull_frame_index', 'pixel_cat_rope_tip', 'INK', 'set_pixel_filter',
-           'set_remaster_enabled', 'remaster_enabled']
+           'set_display_scale', 'display_scale', 'HD_SCALE']

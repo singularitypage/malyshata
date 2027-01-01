@@ -1,0 +1,29 @@
+{
+  "version": "1.24.0",
+  "pixel_ratio": 4,
+  "display_scale": 0.25,
+  "canvas": [
+    1120,
+    832
+  ],
+  "anchor": [
+    448,
+    736
+  ],
+  "drag_canvas": [
+    1280,
+    928
+  ],
+  "drag_anchor": [
+    672,
+    256
+  ],
+  "tv_canvas": [
+    704,
+    640
+  ],
+  "tv_anchor": [
+    352,
+    600
+  ]
+}

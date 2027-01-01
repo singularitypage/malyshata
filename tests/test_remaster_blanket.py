@@ -1,4 +1,4 @@
-"""Ремастер-модели и экспериментальный пледик: ассеты, загрузчик, мир, интерфейс."""
+"""HD-модели и пледик: ассеты, загрузчик, мир, интерфейс."""
 from __future__ import annotations
 
 import json
@@ -15,13 +15,9 @@ from malyshata.cat_style import STYLES, style_for_slot
 from malyshata.config import asset_path
 from malyshata.dock import DockWindow
 from malyshata.overlay import Overlay
-from malyshata.pixel_art import DRAG_H, DRAG_W, SPRITE_H, SPRITE_W, PixelCatArt
+from malyshata.pixel_art import DRAG_H, DRAG_W, HD_SCALE, SPRITE_H, SPRITE_W, PixelCatArt
 from malyshata.settings_dialog import SettingsDialog
 from malyshata.world import World
-
-WALK_DIRS = ('front', 'front_side', 'side', 'back')
-BLANKET_FRAMES = ([f'walk_{d}_{i}' for d in WALK_DIRS for i in range(1, 5)]
-                  + [f'walk_{i}' for i in range(1, 5)])
 
 
 def proxy(mode='walk', **kw):
@@ -66,66 +62,105 @@ def image_bytes(img: QImage) -> bytes:
 
 
 # ------------------------------------------------------------------ ассеты
-def test_remaster_and_blanket_assets_are_complete():
-    remaster = asset_path('kittens_remaster')
-    classic = asset_path('kittens')
-    blanket = asset_path('kittens_blanket')
-    remaster_manifest = json.loads((remaster / 'manifest.json').read_text(encoding='utf-8'))
-    classic_manifest = json.loads((classic / 'manifest.json').read_text(encoding='utf-8'))
-    assert remaster_manifest['frames'] == classic_manifest['frames']
-    assert remaster_manifest['canvas'] == classic_manifest['canvas']
-    assert remaster_manifest['anchor'] == classic_manifest['anchor']
+def test_hd_and_game_assets_are_complete():
+    manifest = json.loads((asset_path('kittens_remaster') / 'manifest.json').read_text(encoding='utf-8'))
+    classic_manifest = json.loads((asset_path('kittens') / 'manifest.json').read_text(encoding='utf-8'))
+    assert manifest['frames'] == classic_manifest['frames']
+    assert manifest['canvas'] == classic_manifest['canvas']
+    assert manifest['anchor'] == classic_manifest['anchor']
+    frames = manifest['frames']
     for style in STYLES:
-        for name in remaster_manifest['frames']:
-            assert (remaster / style.key / f'{name}.png').is_file(), (style.key, name)
+        for root_name in ('kittens_remaster', 'kittens_blanket', 'kittens_hd', 'kittens_blanket_hd'):
+            root = asset_path(root_name) / style.key
+            assert sorted(p.stem for p in root.glob('*.png')) == sorted(frames), (root_name, style.key)
         for name in ('sit_front', 'walk_side_4'):
-            assert Image.open(remaster / style.key / f'{name}.png').size == (SPRITE_W, SPRITE_H)
+            assert Image.open(asset_path('kittens_remaster') / style.key / f'{name}.png').size == (SPRITE_W, SPRITE_H)
+            assert Image.open(asset_path('kittens_hd') / style.key / f'{name}.png').size == (SPRITE_W * HD_SCALE, SPRITE_H * HD_SCALE)
         for name in ('drag_1', 'drag_6'):
-            assert Image.open(remaster / style.key / f'{name}.png').size == (DRAG_W, DRAG_H)
+            assert Image.open(asset_path('kittens_remaster') / style.key / f'{name}.png').size == (DRAG_W, DRAG_H)
+            assert Image.open(asset_path('kittens_hd') / style.key / f'{name}.png').size == (DRAG_W * HD_SCALE, DRAG_H * HD_SCALE)
         for name in ('tv_1', 'tv_6'):
-            assert Image.open(remaster / style.key / f'{name}.png').size == (tv_art.TV_W, tv_art.TV_H)
-        blanket_names = sorted(p.stem for p in (blanket / style.key).glob('*.png'))
-        assert blanket_names == sorted(BLANKET_FRAMES), style.key
-        for name in ('walk_1', 'walk_front_side_3'):
-            im = Image.open(blanket / style.key / f'{name}.png').convert('RGBA')
-            assert im.size == (SPRITE_W, SPRITE_H)
-            assert im.getchannel('A').getbbox() is not None
+            assert Image.open(asset_path('kittens_remaster') / style.key / f'{name}.png').size == (tv_art.TV_W, tv_art.TV_H)
+            assert Image.open(asset_path('kittens_blanket_hd') / style.key / f'{name}.png').size == (tv_art.TV_W * HD_SCALE, tv_art.TV_H * HD_SCALE)
+        for name in frames:
+            bp = asset_path('kittens_blanket') / style.key / f'{name}.png'
+            rp = asset_path('kittens_remaster') / style.key / f'{name}.png'
+            with Image.open(bp) as b, Image.open(rp) as r:
+                assert b.size == r.size and b.mode == 'RGBA', bp
+                assert b.tobytes() != r.tobytes(), bp
     icon = Image.open(asset_path('tv_bed_icon_remaster.png')).convert('RGBA')
     assert icon.size == (tv_art.TV_W, tv_art.TV_H)
-    # Ремастер действительно отличается от классики, а пледик — от обычной ходьбы.
-    assert (Image.open(classic / 'busya' / 'sit_front.png').convert('RGBA').tobytes()
-            != Image.open(remaster / 'busya' / 'sit_front.png').convert('RGBA').tobytes())
-    assert (Image.open(remaster / 'busya' / 'walk_side_1.png').convert('RGBA').tobytes()
-            != Image.open(blanket / 'busya' / 'walk_side_1.png').convert('RGBA').tobytes())
+    hd_icon = Image.open(asset_path('tv_bed_icon_hd.png')).convert('RGBA')
+    assert hd_icon.size == (tv_art.TV_W * HD_SCALE, tv_art.TV_H * HD_SCALE)
+    assert (Image.open(asset_path('kittens') / 'busya' / 'sit_front.png').convert('RGBA').tobytes()
+            != Image.open(asset_path('kittens_remaster') / 'busya' / 'sit_front.png').convert('RGBA').tobytes())
 
 
-def test_remaster_loader_switches_art_and_uses_blanket_frames_for_walking(qt_app):
+def test_loader_shows_new_art_uses_blanket_everywhere_and_switches_to_hd(qt_app):
     bank = PixelCatArt()
+    assert not hasattr(bank, 'set_remaster_enabled'), 'экспериментальный переключатель убран'
+    bank.set_display_scale(1.0)
     cat = proxy('walk', blanket=False)
-    classic = bank.sprite(cat, 0.4).toImage()
-    bank.set_remaster_enabled(True)
+    plain = bank.sprite(cat, 0.4).toImage()
+    assert (plain.width(), plain.height()) == (SPRITE_W, SPRITE_H)
+    frame = bank.frame_name(cat, 0.4)
+    assert bank.variant_for(cat, frame) == 'remaster'
+    cat.blanket = True
+    for mode in ('walk', 'sit', 'curious', 'belly', 'eat', 'drink', 'sleep', 'joy', 'landing',
+                 'dragging', 'pull_card', 'chase_toy'):
+        cat.mode = mode
+        for stage in (('crouch', 'jump', 'land') if mode == 'chase_toy' else ('',)):
+            cat.toy_stage = stage
+            frame = bank.frame_name(cat, 0.4)
+            assert bank.variant_for(cat, frame) == 'blanket', (mode, stage)
+            cat.blanket = False
+            no_blanket = bank.sprite(cat, 0.4).toImage()
+            cat.blanket = True
+            assert bank.frame_name(cat, 0.4) == frame
+            assert image_bytes(bank.sprite(cat, 0.4).toImage()) != image_bytes(no_blanket), (mode, stage)
+    cat.drag_phase = 1.3
+    cat.mode = 'dragging'
+    rendered = {}
+    for on in (True, False):
+        cat.blanket = on
+        cat.drag_anchor_x = 200
+        cat.drag_anchor_y = 95
+        img = QImage(400, 310, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(0)
+        p = QPainter(img)
+        bank.draw(p, cat, 0.4)
+        p.end()
+        rendered[on] = image_bytes(img)
+    assert rendered[True] != rendered[False]
+    # На HiDPI читается HD-кадр 4×: физический размер вдвое больше, DPR = 2,
+    # а логический холст остаётся тем же, поэтому якоря и клики не меняются.
+    bank.set_display_scale(2.0)
     try:
-        remaster = bank.sprite(cat, 0.4).toImage()
-        assert image_bytes(remaster) != image_bytes(classic)
-        frame = bank.frame_name(cat, 0.4)
-        assert bank.variant_for(cat, frame) == 'remaster'
-        cat.blanket = True
-        frame = bank.frame_name(cat, 0.4)
-        assert frame.startswith('walk_')
-        assert bank.variant_for(cat, frame) == 'blanket'
-        blanket = bank.sprite(cat, 0.4).toImage()
-        assert image_bytes(blanket) != image_bytes(remaster)
-        # Для сидения пледик-кадров нет: рисуем обычный ремастер.
-        cat.mode = 'sit'
-        assert bank.variant_for(cat, bank.frame_name(cat, 0.4)) == 'remaster'
+        for variant in ('remaster', 'blanket'):
+            pm = bank._pixmap(STYLES[0].key, 'sit_front', variant)
+            assert pm.devicePixelRatio() == 2.0
+            assert (pm.width(), pm.height()) == (SPRITE_W * 2, SPRITE_H * 2)
+            assert pm.width() / pm.devicePixelRatio() == SPRITE_W
+            assert pm.height() / pm.devicePixelRatio() == SPRITE_H
     finally:
-        bank.set_remaster_enabled(False)
-    cat.mode = 'walk'
-    cat.blanket = False
-    assert image_bytes(bank.sprite(cat, 0.4).toImage()) == image_bytes(classic)
+        bank.set_display_scale(1.0)
+    assert (bank.sprite(proxy('sit'), 0.4).width(), bank.sprite(proxy('sit'), 0.4).height()) == (SPRITE_W, SPRITE_H)
 
 
-def test_tv_art_uses_remaster_frames_and_icon(qt_app):
+def test_hd_cache_stays_bounded(qt_app):
+    bank = PixelCatArt(max_entries=128)
+    assert bank._cache_limit() == 128
+    bank.set_display_scale(2.0)
+    assert bank._cache_limit() == 32
+    for i in range(40):
+        bank._pixmap(STYLES[0].key, f'walk_{i % 4 + 1}')
+        assert len(bank._cache) <= 32
+    bank.set_display_scale(1.0)
+
+
+def test_tv_art_uses_new_art_blanket_and_hd(qt_app):
+    tv_art.clear_cache()
+    tv_art.set_display_scale(1.0)
     tv = SimpleNamespace(x=200.0, y=220.0, id=1)
     watch = proxy('sleep', seed=1.37)
 
@@ -137,97 +172,103 @@ def test_tv_art_uses_remaster_frames_and_icon(qt_app):
         p.end()
         return img
 
-    tv_art.set_remaster_enabled(False)
-    tv_art.clear_cache()
-    classic_empty = render(None)
-    classic_scene = render(watch)
-    tv_art.set_remaster_enabled(True)
+    normal = render(watch)
+    watch.blanket = True
+    covered = render(watch)
+    assert image_bytes(covered) != image_bytes(normal)
+    assert any(key[1].startswith('blanket/') for key in tv_art.cache_keys())
+    watch.blanket = False
+    assert image_bytes(render(watch)) == image_bytes(normal)
+    tv_art.set_display_scale(2.0)
     try:
-        remaster_empty = render(None)
-        remaster_scene = render(watch)
-        assert image_bytes(remaster_empty) != image_bytes(classic_empty)
-        assert image_bytes(remaster_scene) != image_bytes(classic_scene)
+        scene = tv_art._pixmap(STYLES[0].key, 'tv_1', blanket=True)
+        assert scene.devicePixelRatio() == 2.0
+        assert (scene.width(), scene.height()) == (tv_art.TV_W * 2, tv_art.TV_H * 2)
+        icon = tv_art._pixmap('', 'tv_bed_icon')
+        assert icon.devicePixelRatio() == 2.0
+        assert (icon.width(), icon.height()) == (tv_art.TV_W * 2, tv_art.TV_H * 2)
     finally:
-        tv_art.set_remaster_enabled(False)
+        tv_art.set_display_scale(1.0)
         tv_art.clear_cache()
 
 
 # ------------------------------------------------------------------ мир
-def test_blanket_cat_walks_and_does_not_go_to_sleep():
-    w = calm_world(1)
+def test_blanket_does_not_change_action_or_its_progress():
+    w = calm_world()
     cat = w.cats[0]
-    assert w.toggle_blanket(cat) == 'applied'
-    assert cat.blanket and cat.mode == 'walk'
-    cat.pending = 'sleep'
-    w._start_going_to_sleep(cat)
-    assert cat.mode == 'walk' and cat.pending == '' and cat.blanket
-    w.update(1 / 60, QPointF(800.0, 450.0))
-    assert cat.mode == 'walk'
-    # Даже после достижения цели котик в пледике выбирает новый маршрут.
-    cat.x, cat.y = cat.target_x, cat.target_y
-    for _ in range(240):
-        w.update(1 / 60, QPointF(800.0, 450.0))
-    assert cat.blanket and cat.mode == 'walk'
-    assert w.toggle_blanket(cat) == 'removed'
-    assert not cat.blanket
-
-
-def test_blanket_cat_is_not_distracted_by_food_card_tv_or_fishing():
-    w = calm_world(1)
-    cat = w.cats[0]
-    assert w.toggle_blanket(cat) == 'applied'
-    w.place_bowl('food', 900.0, 500.0)
-    assert cat.bowl_id is None and cat.mode == 'walk'
-    assert w.request_card(manual=True) is False
-    w.wallet = 500
-    bed = w.place_tv_bed(cat.x, cat.y, watcher_id=cat.id)
-    assert bed is not None and bed.watcher_id is None and cat.mode == 'walk'
-    w.set_fishing(True)
-    assert cat.mode == 'walk'
-    w.set_fishing(False)
-    w.update(1 / 60, QPointF(800.0, 450.0))
-    assert cat.mode == 'walk'
-
-
-def test_blanket_rejects_busy_modes_and_clears_when_experimental_disabled():
-    w = calm_world(1)
-    cat = w.cats[0]
-    for mode in ('dragging', 'leave', 'fetch_card', 'pull_card', 'drag_icon', 'return_icon'):
+    for mode in ('dragging','landing','sit','walk','to_food','eat','drink','belly','sleep',
+                 'watch_tv','chase_toy','pull_card','drag_icon','return_icon','leave'):
         cat.mode = mode
-        assert w.toggle_blanket(cat) == 'busy', mode
-        assert cat.blanket is False
-    cat.mode = 'sleep'
+        cat.state_t = 0.251
+        cat.pending = 'sleep'
+        cat.sleep_until = 7.3
+        cat.toy_stage = 'jump'
+        cat.hop_offset = -31.0
+        cat.tv_bed_id = 17
+        before = (cat.mode, cat.state_t, cat.pending, cat.sleep_until, cat.toy_stage,
+                  cat.hop_offset, cat.tv_bed_id, cat.x, cat.y)
+        for expected in ('applied', 'removed'):
+            assert w.toggle_blanket(cat) == expected
+            assert cat.blanket == (expected == 'applied')
+            assert before == (cat.mode, cat.state_t, cat.pending, cat.sleep_until, cat.toy_stage,
+                              cat.hop_offset, cat.tv_bed_id, cat.x, cat.y)
+
+
+def test_blanket_cat_can_fall_asleep_and_play():
+    w = calm_world()
+    cat = w.cats[0]
     assert w.toggle_blanket(cat) == 'applied'
-    assert cat.mode == 'walk' and cat.blanket
-    w.set_experimental_models(False)
-    assert cat.blanket is False and w.experimental_models is False
-    assert w.toggle_blanket(cat) == 'disabled'
-    w.set_experimental_models(True)
-    assert w.toggle_blanket(cat) == 'applied'
-    # clear_blankets снимает пледик и с ушедшего гулять котика.
-    w2 = calm_world(2)
-    first, second = w2.cats
-    assert w2.toggle_blanket(first) == 'applied'
-    assert w2.toggle_blanket(second) == 'applied'
-    w2.cats.remove(first)
+    w._start_going_to_sleep(cat)
+    assert cat.pending == 'sleep'
+    cat.x, cat.y = cat.target_x, cat.target_y
+    w._update_walk(cat, 1 / 60)
+    assert cat.mode == 'sleep'
+    w.update(1 / 60, QPointF(800, 450))
+    assert cat.blanket and cat.mode == 'sleep'
+    w._enter_sit(cat)
+    assert cat.blanket and cat.mode == 'sit'
+    w.set_fishing(True)
+    assert cat.mode == 'chase_toy' and cat.blanket
+
+
+def test_blanket_can_eat_pull_card_and_watch_tv():
+    for activity in ('food', 'tv', 'card'):
+        w = calm_world()
+        cat = w.cats[0]
+        w.wallet = 500
+        assert w.toggle_blanket(cat) == 'applied'
+        if activity == 'food':
+            w.place_bowl('food', cat.x, cat.y)
+            assert cat.mode == 'to_food' and cat.bowl_id is not None
+        elif activity == 'card':
+            assert w.request_card(manual=True) and cat.mode == 'fetch_card'
+        else:
+            bed = w.place_tv_bed(cat.x, cat.y, watcher_id=cat.id)
+            assert bed.watcher_id == cat.id and cat.mode in ('to_tv', 'watch_tv')
+        assert cat.blanket
+
+
+def test_clear_blankets_also_removes_from_away_cats():
+    w = calm_world(2)
+    first, second = w.cats
+    assert w.toggle_blanket(first) == 'applied'
+    assert w.toggle_blanket(second) == 'applied'
+    w.cats.remove(first)
     first.mode = 'away'
-    w2.away_cats.append(first)
-    assert w2.clear_blankets() == 2
+    w.away_cats.append(first)
+    assert w.toggle_blanket(first) == 'busy'
+    assert w.clear_blankets() == 2
     assert not first.blanket and not second.blanket
 
 
 # ------------------------------------------------------------------ интерфейс
-def test_settings_have_a_separate_experimental_toggle(qt_app):
+def test_settings_have_no_experimental_toggle(qt_app):
     dlg = SettingsDialog({'cat_count': 3, 'autostart': False}, ['Буся'])
-    assert hasattr(dlg, 'chk_experimental')
-    assert dlg.chk_experimental.isChecked() is True
-    assert dlg.result_values()['experimental_models'] is True
-    dlg.chk_experimental.setChecked(False)
-    assert dlg.result_values()['experimental_models'] is False
+    assert not hasattr(dlg, 'chk_experimental')
+    values = dlg.result_values()
+    assert 'experimental_models' not in values
+    assert 'pixel_filter' in values and 'power_saving' in values
     dlg.close()
-    dlg2 = SettingsDialog({'cat_count': 3, 'autostart': False, 'experimental_models': False}, ['Буся'])
-    assert dlg2.chk_experimental.isChecked() is False
-    dlg2.close()
 
 
 def test_dock_has_a_compact_draggable_blanket_button(qt_app):
@@ -240,10 +281,7 @@ def test_dock_has_a_compact_draggable_blanket_button(qt_app):
     assert all(b.x() + b.width() <= d.width() - 18 for b in d.buttons.values() if b.compact)
     assert 'blanket' in d.buttons and d.buttons['quit'].geometry().x() > button.geometry().x()
     assert button.isVisible()
-    d.set_blanket_available(False)
-    assert not button.isVisible()
-    d.set_blanket_available(True)
-    assert button.isVisible()
+    assert not hasattr(d, 'set_blanket_available'), 'кнопка пледика больше не прячется'
     d.close()
 
 
@@ -289,7 +327,7 @@ def test_overlay_blanket_placement_toggle_drop_and_ghost(qt_app):
     press = QMouseEvent(QEvent.Type.MouseButtonPress, pos, pos, Qt.MouseButton.LeftButton,
                         Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
     ov.mousePressEvent(press)
-    assert cat.blanket and cat.mode == 'walk' and ov.placement is None
+    assert cat.blanket and cat.mode == 'sit' and ov.placement is None
     # Бросок с панели: тот же переключатель, но без режима расстановки.
     assert ov.drop_blanket(pos) is True
     assert not cat.blanket
@@ -307,6 +345,40 @@ def test_overlay_blanket_placement_toggle_drop_and_ghost(qt_app):
     ov._paint_blanket_ghost(p, QPointF(200.0, 150.0))
     p.end()
     assert any(image_bytes(img))
-    w.set_experimental_models(False)
-    ov.start_placement('blanket')
-    assert ov.placement is None
+
+
+def test_all_blanket_files_load_in_qt_and_match_their_anchors(qt_app):
+    bank = PixelCatArt()
+    bank.set_display_scale(1.0)
+    tv_art.set_display_scale(1.0)
+    tv_art.clear_cache()
+    manifest = json.loads((asset_path('kittens') / 'manifest.json').read_text(encoding='utf-8'))
+    for style in STYLES:
+        for name in manifest['frames']:
+            large = name.startswith('drag_')
+            tv = name.startswith('tv_')
+            expected = manifest['drag_canvas' if large else 'tv_canvas' if tv else 'canvas']
+            pix = bank._pixmap(style.key, name, 'blanket')
+            assert [pix.width(), pix.height()] == expected and pix.hasAlphaChannel()
+            if tv:
+                assert tv_art._pixmap(style.key, name, blanket=True).toImage() == pix.toImage()
+
+
+def test_toy_jump_phases_and_return_to_rest_keep_blanket():
+    w = calm_world()
+    cat = w.cats[0]
+    assert w.toggle_blanket(cat) == 'applied'
+    w.set_fishing(True)
+    bank = PixelCatArt()
+    cat.toy_stage = 'crouch'
+    cat.toy_stage_start = w.t
+    for dt, expected in ((.05, 'crouch'), (.11, 'jump'), (.15, 'jump'), (.16, 'land')):
+        w.t += dt
+        w._update_chase_toy(cat, dt)
+        frame = bank.frame_name(cat, w.t)
+        assert frame == expected and bank.variant_for(cat, frame) == 'blanket'
+        if dt == .15:
+            assert abs(cat.hop_offset + 44.) < .001
+    w.set_fishing(False)
+    w._enter_sit(cat)
+    assert cat.blanket and cat.mode == 'sit'

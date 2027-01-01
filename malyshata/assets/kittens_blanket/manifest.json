@@ -1,0 +1,254 @@
+{
+  "canvas": [
+    280,
+    208
+  ],
+  "anchor": [
+    112,
+    184
+  ],
+  "walk_frame_seconds": 0.12,
+  "walk_stride_source_px": 22.0,
+  "walk_speed_px_s": 91.67,
+  "belly_roll_seconds": 0.8,
+  "belly_frame_cuts": [
+    0.12,
+    0.24,
+    0.37,
+    0.5,
+    0.8
+  ],
+  "styles": {
+    "busya": "busya",
+    "persik": "orange",
+    "chernika": "tuxedo",
+    "miya": "white",
+    "luna": "luna",
+    "tofu": "tofu",
+    "vanil": "vanil"
+  },
+  "frames": [
+    "belly_1",
+    "belly_2",
+    "belly_3",
+    "belly_4",
+    "belly_5",
+    "belly_6",
+    "crouch",
+    "drag_1",
+    "drag_2",
+    "drag_3",
+    "drag_4",
+    "drag_5",
+    "drag_6",
+    "eat_1",
+    "eat_2",
+    "eat_3",
+    "eat_4",
+    "eat_5",
+    "eat_6",
+    "jump",
+    "land",
+    "pull_1",
+    "pull_2",
+    "pull_3",
+    "pull_4",
+    "pull_5",
+    "pull_6",
+    "sit_back",
+    "sit_front",
+    "sit_front_blink",
+    "sit_profile",
+    "sit_quarter",
+    "sit_quarter_blink",
+    "sleep",
+    "sleep_breath_1",
+    "sleep_breath_2",
+    "tv_1",
+    "tv_2",
+    "tv_3",
+    "tv_4",
+    "tv_5",
+    "tv_6",
+    "walk_1",
+    "walk_2",
+    "walk_3",
+    "walk_4",
+    "walk_back_1",
+    "walk_back_2",
+    "walk_back_3",
+    "walk_back_4",
+    "walk_front_1",
+    "walk_front_2",
+    "walk_front_3",
+    "walk_front_4",
+    "walk_front_side_1",
+    "walk_front_side_2",
+    "walk_front_side_3",
+    "walk_front_side_4",
+    "walk_side_1",
+    "walk_side_2",
+    "walk_side_3",
+    "walk_side_4"
+  ],
+  "drag_canvas": [
+    320,
+    232
+  ],
+  "drag_anchor": [
+    168,
+    64
+  ],
+  "drag_scale": 0.74,
+  "drag_anchor_src": [
+    176.0,
+    34.0
+  ],
+  "drag_registration_src": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      7,
+      0
+    ],
+    [
+      2,
+      0
+    ],
+    [
+      -1,
+      0
+    ],
+    [
+      6,
+      -1
+    ]
+  ],
+  "drag_registration_busya_src": [
+    [
+      0,
+      0
+    ],
+    [
+      4,
+      0
+    ],
+    [
+      18,
+      0
+    ],
+    [
+      29,
+      0
+    ],
+    [
+      35,
+      0
+    ],
+    [
+      49,
+      0
+    ]
+  ],
+  "drag_feet_dy": 158.0,
+  "walk_scale": 0.5,
+  "walk_views": [
+    "front",
+    "front_side",
+    "side",
+    "back"
+  ],
+  "tv_canvas": [
+    176,
+    160
+  ],
+  "tv_anchor": [
+    88,
+    150
+  ],
+  "tv_scene_width": 160.0,
+  "tv_icon": "tv_bed_icon.png",
+  "eat_frame_seconds": 0.14,
+  "eat_bite_seconds": 0.22,
+  "eat_finish_seconds": 0.14,
+  "eat_loop_frames": [
+    2,
+    3,
+    4,
+    5,
+    4,
+    5
+  ],
+  "eat_scale": 0.7,
+  "eat_mouth_src": [
+    48.0,
+    -4.0
+  ],
+  "pull_frame_seconds": [
+    0.18,
+    0.12,
+    0.12,
+    0.18,
+    0.12,
+    0.12
+  ],
+  "pull_step_source_px": 26.0,
+  "pull_rope_tip_src": [
+    [
+      118.0,
+      -58.5
+    ],
+    [
+      108.0,
+      -59.0
+    ],
+    [
+      117.0,
+      -59.5
+    ],
+    [
+      124.0,
+      -58.0
+    ],
+    [
+      118.0,
+      -59.5
+    ],
+    [
+      123.0,
+      -59.0
+    ]
+  ],
+  "action_scale": 0.78,
+  "source_sheets": [
+    "orange_12",
+    "orange_6",
+    "tuxedo_12",
+    "tuxedo_6",
+    "white_12",
+    "white_6",
+    "actions_eat",
+    "actions_pull",
+    "drag_hang",
+    "tv_bed",
+    "tv_bed_icon",
+    "walk_white",
+    "walk_tuxedo",
+    "walk_peach",
+    "walk_orange",
+    "busya_12",
+    "busya_6",
+    "busya_actions_eat",
+    "busya_actions_pull",
+    "busya_drag_hang",
+    "busya_tv_bed",
+    "walk_busya"
+  ],
+  "sources": "tools/kitten_sources (утверждённые листы пользователя)"
+}

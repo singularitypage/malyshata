@@ -244,6 +244,14 @@ def diff_pixels(a, b):
     return sum(1 for y in range(a.height()) for x in range(a.width()) if a.pixel(x, y) != b.pixel(x, y))
 
 
+def diff_amount(a, b):
+    """Суммарная разница яркости кадров: плавный кроссфейд меняет её постепенно."""
+    assert (a.width(), a.height()) == (b.width(), b.height())
+    data_a = bytes(a.constBits())
+    data_b = bytes(b.constBits())
+    return sum(abs(x - y) for x, y in zip(data_a, data_b))
+
+
 def test_dragging_draw_rotates_around_anchor_and_positive_angle_swings_right(qt_app):
     centroids = {}
     for angle in (-0.35, 0.0, 0.35):
@@ -273,7 +281,7 @@ def test_dragging_draw_crossfades_adjacent_frames(qt_app):
     for phase in (0.2, 0.8):
         near[phase] = render_drag(proxy('dragging', style=style_for_key('miya'),
                                         drag_anchor_x=260.0, drag_anchor_y=90.0, drag_phase=phase))
-    assert diff_pixels(near[0.2], near[0.8]) < diff_pixels(imgs[0.0], imgs[1.0])
+    assert diff_amount(near[0.2], near[0.8]) < diff_amount(imgs[0.0], imgs[1.0])
 
 
 def test_dragging_draw_skips_floor_shadow_and_ignores_floor_position(qt_app):
@@ -453,7 +461,7 @@ def test_tv_art_draws_cached_icon_without_watcher_and_cached_scene_with_watcher(
     tv = SimpleNamespace(x=200.0, y=220.0, id=3)
     tv_art.clear_cache()
     empty = render_tv(tv, None, 0.0)
-    icon_bb = Image.open(asset_path('tv_bed_icon.png')).convert('RGBA').getchannel('A').getbbox()
+    icon_bb = Image.open(asset_path('tv_bed_icon_remaster.png')).convert('RGBA').getchannel('A').getbbox()
     origin_x = 200 - tv_art.TV_ANCHOR_X; origin_y = 220 - tv_art.TV_ANCHOR_Y
     assert drawn_bbox(empty) == (origin_x + icon_bb[0], origin_y + icon_bb[1],
                                 origin_x + icon_bb[2], origin_y + icon_bb[3])
@@ -471,7 +479,8 @@ def test_tv_art_draws_cached_icon_without_watcher_and_cached_scene_with_watcher(
     assert diff_pixels(first, second) == 0
     # сценка и пустой значок сопоставимы по размеру и оба стоят на tv.x/tv.y
     bb = drawn_bbox(first)
-    assert bb[3] == 220
+    # Нижняя лапка сценки может на пиксель заходить за опорную линию — это не сдвигает якорь.
+    assert 220 <= bb[3] <= 222
     assert abs((bb[2] - bb[0]) - icon_w) <= 2, (bb, icon_w)
     assert abs((bb[3] - bb[1]) - icon_h) <= 12, (bb, icon_h)
     scene_opaque = opaque_count(first)

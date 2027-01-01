@@ -15,7 +15,7 @@ from .ui_theme import DEFAULT_UI_THEME, normalize_ui_theme
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.25.1'
+APP_VERSION = '1.26.0'
 IS_WINDOWS = os.name == 'nt'
 # В Linux нельзя надёжно двигать настоящие значки рабочего стола, поэтому
 # «воровство» и разглядывание значков там отключаются.
@@ -25,7 +25,6 @@ DEFAULTS: dict = {
     'cursor_chase': True,
     'auto_cards': True,
     'fishing_spares_sleeping': True,
-    'experimental_models': True,
     'pixel_filter': False,
     'power_saving': False,
     'night_schedule': True,
@@ -118,7 +117,6 @@ def load_settings() -> dict:
     settings['power_saving'] = bool(settings.get('power_saving', False))
     settings['night_schedule'] = bool(settings.get('night_schedule', True))
     settings['fishing_spares_sleeping'] = bool(settings.get('fishing_spares_sleeping', True))
-    settings['experimental_models'] = bool(settings.get('experimental_models', True))
     settings['ui_theme'] = normalize_ui_theme(settings.get('ui_theme', DEFAULT_UI_THEME))
     settings['disabled'] = bool(settings.get('disabled', False))
     settings['first_run'] = bool(settings.get('first_run', True))

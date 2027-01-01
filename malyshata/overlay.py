@@ -318,7 +318,8 @@ class Overlay(QWidget):
             frame = tv_frame_name(watcher, tv, t) if watcher is not None else ''
             hover_tv = watcher is not None and self._hover_cat_id == watcher.id
             sig = (round(tv.x, 2), round(tv.y, 2),
-                   tv.watcher_id if watcher is not None else None, frame, hover_tv)
+                   tv.watcher_id if watcher is not None else None, frame, hover_tv,
+                   bool(getattr(watcher, "blanket", False)))
             changed(('tv', tv.id), sig, [QRectF(tv.x - 140, tv.y - 190, 280, 220)])
 
         # Объект исчез (миску убрали, котик ушёл гулять): возвращаем его прошлый
@@ -467,8 +468,6 @@ class Overlay(QWidget):
     def start_placement(self, kind: str) -> None:
         if kind not in ('food', 'water', 'treats', 'bed', 'tv', 'blanket'):
             return
-        if kind == 'blanket' and not getattr(self.world, 'experimental_models', False):
-            return
         self._finish_pointer_action(cancelled=True)
         if self.world.fishing:
             self.world.set_fishing(False)
@@ -520,7 +519,7 @@ class Overlay(QWidget):
 
     def set_blanket_drag(self, active: bool) -> None:
         """Показать/скрыть пледик, который тянут с панели на котика."""
-        active = bool(active) and bool(getattr(self.world, 'experimental_models', False))
+        active = bool(active)
         if self._blanket_drag == active:
             return
         self._blanket_drag = active
@@ -533,8 +532,6 @@ class Overlay(QWidget):
     def toggle_blanket_at(self, pos: QPointF, *, announce_miss: bool = False) -> str | None:
         """Накинуть или снять пледик на котике под точкой. Возвращает результат World."""
         w = self.world
-        if not getattr(w, 'experimental_models', False):
-            return None
         cat = w.cat_at(pos)
         if cat is None:
             if announce_miss:
@@ -542,13 +539,11 @@ class Overlay(QWidget):
             return None
         result = w.toggle_blanket(cat)
         if result == 'applied':
-            w.show_toast('Пледик накинут — теперь котик гуляет в нём ♥', 3.0)
+            w.show_toast('Пледик накинут. Теперь малышу тепло ♥', 3.0)
         elif result == 'removed':
             w.show_toast('Пледик снят ♥', 2.4)
         elif result == 'busy':
-            w.show_toast('Котик чуть занят — попробуй через секунду ♥', 2.4)
-        elif result == 'disabled':
-            return None
+            w.show_toast('Такого котика сейчас нет дома — попробуй другого ♥', 2.4)
         self._reset_dirty_tracking()
         self.update()
         return result

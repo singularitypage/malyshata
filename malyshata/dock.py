@@ -351,12 +351,6 @@ class DockWindow(QWidget):
     def _on_button(self, key: str) -> None:
         self.action.emit(key)
 
-    def set_blanket_available(self, available: bool) -> None:
-        """Показать/скрыть кнопку пледика при переключении экспериментального режима."""
-        button = self.buttons.get('blanket')
-        if button is not None:
-            button.setVisible(bool(available))
-
     def _refresh_active(self) -> None:
         for k, b in self.buttons.items():
             b.set_active(k == self._mode_key or (k == 'music' and self._music_active))
