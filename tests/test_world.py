@@ -5,7 +5,7 @@ import math
 import pytest
 from PySide6.QtCore import QPointF
 
-from malyshata.world import CARD_H, CARD_W, ROMANTIC_QUOTES, World
+from malyshata.world import CARD_H, CARD_IDLE_RETURN_SECONDS, CARD_W, ROMANTIC_QUOTES, World
 
 
 ICONS = [(240, 300), (360, 300), (480, 300), (600, 300), (240, 420), (360, 420)]
@@ -22,6 +22,16 @@ def run(w: World, seconds: float, cursor=None):
     cur = cursor or QPointF(800, 450)
     for _ in range(int(round(seconds * 60))):
         w.update(1 / 60, cur)
+
+
+def wait_for_initial_sleeper(w: World, timeout: float = 14.0):
+    """Дождаться, пока первый котик придёт с края и уляжется на значке."""
+    cat = w.cats[0]
+    for _ in range(int(timeout * 60)):
+        w.update(1 / 60, QPointF(800, 450))
+        if cat.mode == 'sleep':
+            return cat
+    raise AssertionError('первый котик не успел прийти с края и уснуть')
 
 
 def test_required_quote_and_quote_pool():
@@ -45,15 +55,31 @@ def test_required_quote_and_quote_pool():
 def test_initial_cat_sleeps_on_desktop_icon():
     w = make_world()
     assert len(w.cats) == 3
-    c = w.cats[0]
+    assert all(c.x < 0 or c.x > w.W for c in w.cats), 'при запуске все приходят из-за края'
+    assert all(c.mode == 'walk' and c.entering for c in w.cats)
+    c = wait_for_initial_sleeper(w)
     assert c.mode == 'sleep' and c.sleep_on_icon is True
     assert any(abs(c.x - x) < 2 and abs(c.y - y) < 2 for x, y in w.icon_anchors)
     assert {x.mode for x in w.cats[1:]} <= {'sit', 'walk'}
 
 
+def test_added_cats_enter_from_offscreen_edges():
+    w = make_world(cat_count=1)
+    w.set_cat_count(3)
+    added = w.cats[1:]
+    assert len(added) == 2
+    for cat in added:
+        assert cat.mode == 'walk' and cat.entering
+        assert cat.x < 0 or cat.x > w.W
+        assert w.margin_x < cat.target_x < w.W - w.margin_x
+    # За полсекунды они успевают сделать несколько шагов, но ещё идут с края.
+    run(w, 0.5)
+    assert all(cat.mode == 'walk' and cat.entering for cat in added)
+
+
 def test_poke_wakes_sleeper_and_runs_away():
     w = make_world()
-    c = w.cats[0]
+    c = wait_for_initial_sleeper(w)
     start = (c.x, c.y)
     result = w.poke_cat(c, QPointF(c.x + 20, c.y - 10))
     assert result == 'woke'
@@ -118,21 +144,24 @@ def test_fishing_makes_cats_chase_toy_and_turns_off():
 
 
 def test_rod_spares_sleeping_cats_by_default_and_they_join_after_waking():
-    w = make_world()
-    sleeper = w.cats[0]
+    w = make_world(icon_curiosity=0)
+    sleeper = wait_for_initial_sleeper(w)
     assert w.fishing_spares_sleeping is True
     assert sleeper.mode == 'sleep' and sleeper.sleep_on_icon
     w.set_fishing(True)
     assert sleeper.mode == 'sleep', 'удочка не должна будить соню'
     # Когда соня проснётся сама, она присоединится к рыбалке.
     sleeper.sleep_until = w.t + 0.05
-    run(w, 6.0)
+    for _ in range(60 * 12):
+        w.update(1 / 60, QPointF(800, 450))
+        if sleeper.mode == 'chase_toy':
+            break
     assert sleeper.mode == 'chase_toy'
 
 
 def test_rod_wakes_sleeping_cats_when_option_is_disabled():
     w = make_world(fishing_spares_sleeping=False)
-    sleeper = w.cats[0]
+    sleeper = wait_for_initial_sleeper(w)
     assert sleeper.mode == 'sleep'
     w.set_fishing(True)
     assert sleeper.mode == 'chase_toy', 'с выключенной опцией удочка будит сонь'
@@ -173,9 +202,50 @@ def test_auto_card_turns_on_at_scheduled_time():
     assert w.card is not None
 
 
+def test_idle_card_is_carried_away_and_cat_returns_home():
+    w = make_world(cat_count=1)
+    for name in ('next_card_at', 'next_curiosity_at', 'next_icon_drag_at', 'next_praise_at',
+                 'next_meow_at', 'next_bed_request_at', 'next_play_at'):
+        if hasattr(w, name):
+            setattr(w, name, 1e12)
+    assert w.request_card(manual=True) is True
+    for _ in range(60 * 30):
+        w.update(1 / 60, QPointF(800, 450))
+        if w.card is not None and w.card.phase == 'settled':
+            break
+    card = w.card
+    assert card is not None and card.phase == 'settled'
+    carrier = next(c for c in w.cats if c.id == card.carrier_id)
+    home = (carrier.x, carrier.y)
+    seen = []
+    w.sound_hook = seen.append
+    # Клик по открытке продлевает её пребывание на столе.
+    w.touch_card()
+    assert card.last_touch_t == w.t
+    # А без клика срабатывает таймер: котик мяукает и уносит фото.
+    card.last_touch_t = w.t - CARD_IDLE_RETURN_SECONDS - 0.1
+    run(w, 0.1)
+    assert w.card is card and card.phase == 'returning'
+    assert carrier.mode == 'pull_card'
+    assert 'meow' in seen
+    for _ in range(60 * 25):
+        w.update(1 / 60, QPointF(800, 450))
+        if w.card is None:
+            break
+    assert w.card is None
+    assert carrier.mode == 'walk' and carrier.entering, 'котик возвращается из-за края'
+    for _ in range(60 * 25):
+        w.update(1 / 60, QPointF(800, 450))
+        if (carrier.mode == 'sit' and abs(carrier.x - home[0]) < 4
+                and abs(carrier.y - home[1]) < 4):
+            break
+    assert carrier.mode == 'sit'
+    assert abs(carrier.x - home[0]) < 4 and abs(carrier.y - home[1]) < 4
+
+
 def test_natural_sleep_timeout_wakes_cat_without_error():
     w = make_world()
-    c = w.cats[0]
+    c = wait_for_initial_sleeper(w)
     assert c.mode == 'sleep'
     c.sleep_until = w.t + 0.15
     run(w, 1.2)

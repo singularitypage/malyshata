@@ -33,7 +33,7 @@ def close_button_hit(card, point: QPointF) -> bool:
 
 
 def card_contains(card, point: QPointF) -> bool:
-    if card is None or card.phase in ('fetch', 'straining'):
+    if card is None or card.phase in ('fetch', 'straining', 'returning'):
         return False
     return card.rect().adjusted(-4, -4, 4, 4).contains(point)
 
@@ -293,7 +293,7 @@ def paint_card(p: QPainter, card, photo: QPixmap | None, t: float) -> None:
     scale_x = 1.0
     scale_y = 1.0
     dy = 0.0
-    if card.phase == 'pulling':
+    if card.phase in ('pulling', 'returning'):
         rot = math.sin(card.state_t * 4.3 + card.side * 1.7) * 1.25
         dy = math.sin(card.state_t * 8.6) * 1.5
     elif card.phase == 'settled':

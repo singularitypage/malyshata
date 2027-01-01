@@ -195,7 +195,7 @@ class Overlay(QWidget):
             ms = 20
         elif w.t - w.last_cursor_move < 0.55 and w.cursor_speed > 70.0:
             ms = 20
-        elif (w.card is not None and (w.card.phase in ('fetch', 'straining', 'pulling', 'closing') or
+        elif (w.card is not None and (w.card.phase in ('fetch', 'straining', 'pulling', 'returning', 'closing') or
               (w.card.phase == 'settled' and w.t - w.card.settle_t < 1.2))):
             ms = 20
         else:
@@ -421,7 +421,7 @@ class Overlay(QWidget):
         for tv in world.tv_beds:
             add(tv.x - 150, tv.y - 200, tv.x + 150, tv.y + 24)
         card = world.card
-        if card is not None and card.phase not in ('fetch', 'straining'):
+        if card is not None and card.phase not in ('fetch', 'straining', 'returning'):
             add(card.x - 6, card.y - 6, card.x + card.w + 6, card.y + card.h + 6)
         return rects
 
@@ -954,6 +954,7 @@ class Overlay(QWidget):
             return
         if card is not None and card_contains(card, pos):
             # клик по самой открытке — щедрое облачко сердечек
+            self.world.touch_card()
             self.world._burst_hearts(pos.x(), pos.y(), 10)
             self.world._burst_hearts(card.x + card.w * 0.5, card.y + 56.0, 4)
             event.accept()
@@ -1113,7 +1114,7 @@ class Overlay(QWidget):
                             cost=w.refill_cost(bowl))
 
         # 3. Верёвочка от видимого кончика на спрайте до ближнего края фото, затем сама открытка.
-        if w.card is not None and w.card.phase == 'pulling':
+        if w.card is not None and w.card.phase in ('pulling', 'returning'):
             carrier = self._cat_by_id(w.card.carrier_id)
             tip = pixel_cat_rope_tip(carrier, t) if carrier is not None else None
             if tip is not None:

@@ -10,6 +10,10 @@ from malyshata.world import World
 
 def calm(w: World) -> None:
     for cat in w.cats:
+        if cat.entering or not (w.margin_x <= cat.x <= w.W - w.margin_x):
+            cat.x = cat.target_x
+            cat.y = cat.target_y
+        cat.entering = False
         cat.mode = 'sit'
         cat.next_think = 999.0
         cat.sleep_on_icon = False

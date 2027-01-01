@@ -28,7 +28,9 @@ CARD_W = 420.0
 CARD_H = 552.0
 PULL_GAP = 100.0
 PULL_STRAIN_SECONDS = 0.7
-CARD_ACTIVE_PHASES = ('fetch', 'straining', 'pulling')
+CARD_ACTIVE_PHASES = ('fetch', 'straining', 'pulling', 'returning')
+# Если по открытке столько секунд не кликали, котик уносит её обратно.
+CARD_IDLE_RETURN_SECONDS = 30.0
 # Верх корма/печенья в центре существующей миски относительно bowl.y.
 BOWL_FOOD_TOP = -34.0
 TOY_CROUCH_SECONDS = 0.15
@@ -160,6 +162,11 @@ class Cat:
     drop_tv_id: int | None = None
     # Пледик меняет только внешний вид и сохраняется при смене занятия.
     blanket: bool = False
+    # Котик выходит из-за бокового края или возвращается после уноса открытки.
+    # Пока флаг стоит, его нельзя прижимать к границам кадра.
+    entering: bool = False
+    card_return_x: float = 0.0
+    card_return_y: float = 0.0
 
     @property
     def name(self) -> str:
@@ -221,7 +228,7 @@ class Particle:
 
 @dataclass
 class CardState:
-    phase: str  # fetch | straining | pulling | settled | closing
+    phase: str  # fetch | straining | pulling | settled | closing | returning
     x: float
     y: float
     w: float
@@ -239,6 +246,7 @@ class CardState:
     hover_close: bool = False
     base_w: float = CARD_W
     base_h: float = CARD_H
+    last_touch_t: float = 0.0
 
     def rect(self) -> QRectF:
         return QRectF(self.x, self.y, self.w, self.h)
@@ -444,33 +452,59 @@ class World:
                     break
             cat.tv_bed_id = None
 
+    def _begin_entering(self, cat: Cat, target_x: float, target_y: float, *, pending: str = '') -> None:
+        """Вывести котика из-за бокового края и довести до точки внутри экрана."""
+        min_target_y = 90.0 if pending == 'sleep' else self.min_y + 8.0
+        target_x = _clamp(target_x, self.margin_x + 24.0, self.W - self.margin_x - 24.0)
+        target_y = _clamp(target_y, min_target_y, self.max_y - 8.0)
+        from_left = target_x <= self.W / 2.0
+        cat.mode = 'walk'
+        cat.entering = True
+        cat.pending = pending
+        cat.target_x, cat.target_y = target_x, target_y
+        cat.x = -LEAVE_EDGE if from_left else self.W + LEAVE_EDGE
+        cat.y = _clamp(target_y + self.rng.uniform(-24.0, 24.0), min_target_y, self.max_y - 8.0)
+        cat.facing = 1 if from_left else -1
+        cat.state_t = 0.0
+        cat.phase = 0.0
+        cat.step_phase = -1
+        cat.walk_dir = 'side'
+        cat.hop_offset = 0.0
+        cat.groom_until = -1.0
+        cat.pet_until = -1.0
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.pull_frame = 0
+        cat.pull_wait_finish = False
+        cat.next_think = 0.0
+
     def _setup_cats(self, count: int) -> None:
-        # Первая кошечка сразу спит на значке — так проще познакомиться с соней.
+        # Все малыши приходят с бокового края, а не появляются на столе мгновенно.
+        # Первая кошечка по пути устраивается спать на значке — так проще познакомиться с соней.
         icon = self._first_sleep_spot()
         if icon is not None:
             ix, iy = icon
-            c0 = self._new_cat(style_for_slot(0), ix, iy, mode='sleep', facing=self.rng.choice((-1, 1)),
-                               sleep_until=60.0, sleep_on_icon=True, sleep_key=(round(ix), round(iy)))
-        else:
             c0 = self._new_cat(style_for_slot(0), self.W * 0.22, self.min_y + 70,
-                               mode='sleep', facing=1, sleep_until=55.0)
-        # Вторая — сидит и смотрит по сторонам
+                               mode='walk', pending='sleep',
+                               sleep_on_icon=True, sleep_key=(round(ix), round(iy)))
+            self._begin_entering(c0, ix, iy, pending='sleep')
+        else:
+            c0 = self._new_cat(style_for_slot(0), self.W * 0.22, self.min_y + 70, mode='walk')
+            self._begin_entering(c0, self.W * 0.22, self.min_y + 70, pending='sleep')
+        # Вторая приходит и усаживается смотреть по сторонам.
         if count >= 2:
             cx = _clamp(self.W * 0.56, self.margin_x + 40, self.W - self.margin_x - 40)
             cy = _clamp(self.H * 0.57, self.min_y, self.max_y)
-            self._new_cat(style_for_slot(1), cx, cy, mode='sit', facing=-1, next_think=5.0)
-        # Остальные — гуляют
+            c1 = self._new_cat(style_for_slot(1), cx, cy, mode='walk', facing=-1)
+            self._begin_entering(c1, cx, cy)
+        # Остальные входят с края и расходятся по столу.
         for slot in range(2, count):
             if slot == 2:
                 sx, sy = _clamp(self.W * 0.36, self.margin_x + 50, self.W - self.margin_x - 50), _clamp(self.H * 0.68, self.min_y, self.max_y)
             else:
                 sx, sy = self._random_point()
-            style = style_for_slot(slot)
-            cat = self._new_cat(style, sx, sy, mode='walk', walk_speed=self.rng.uniform(58, 76),
-                                next_think=self.rng.uniform(3.5, 6.0))
-            tx, ty = self._random_point()
-            cat.target_x, cat.target_y = tx, ty
-            cat.state_t = 0.0
+            cat = self._new_cat(style_for_slot(slot), sx, sy, mode='walk')
+            self._begin_entering(cat, sx, sy)
 
     def _first_sleep_spot(self) -> tuple[float, float] | None:
         if not self.icon_anchors:
@@ -490,11 +524,9 @@ class World:
         while self.total_cat_count() < count:
             style = self._next_unused_style()
             x, y = self._random_point(120, self.W - 120, self.min_y + 60, self.max_y - 20)
-            cat = self._new_cat(style, x, y, mode='sit', facing=self.rng.choice((-1, 1)),
-                                next_think=self.t + self.rng.uniform(1.2, 2.8))
-            self._burst_hearts(x, y - 70, 5)
-            if self.fishing:
-                self._start_chase_toy(cat)
+            cat = self._new_cat(style, x, y, mode='walk', facing=self.rng.choice((-1, 1)))
+            # Новый котик приходит с края, а не возникает посреди стола.
+            self._begin_entering(cat, x, y, pending='toy' if self.fishing else '')
         while self.total_cat_count() > count:
             if self.away_cats:
                 # Сначала убираем тех, кто и так гуляет за экраном, — видимые котики остаются.
@@ -699,6 +731,7 @@ class World:
     # ------------------------------------------------------------------ cat state helpers
     def _enter_sit(self, cat: Cat, delay: float | None = None) -> None:
         cat.mode = 'sit'
+        cat.entering = False
         self._release_tv(cat)
         cat.eat_finishing = False
         cat.pull_frame = 0
@@ -752,6 +785,7 @@ class World:
 
     def _enter_sleep(self, cat: Cat) -> None:
         cat.mode = 'sleep'
+        cat.entering = False
         cat.state_t = 0.0
         cat.state_dur = 0.0
         cat.hop_offset = 0.0
@@ -1524,6 +1558,11 @@ class World:
         if self.t < cat.pet_until:
             cat.next_think = self.t + 0.8
             return
+        # Котик, принёсший открытку, остаётся рядом с ней, пока её не закроют
+        # или пока он сам не унесёт её обратно по таймеру.
+        if self.card is not None and self.card.carrier_id == cat.id:
+            cat.next_think = self.t + 1.0
+            return
         if self.fishing:
             self._start_chase_toy(cat)
             return
@@ -2258,6 +2297,8 @@ class World:
 
     # ------------------------------------------------------------------ per-cat update
     def _update_cat(self, cat: Cat, dt: float) -> None:
+        if cat.mode != 'walk':
+            cat.entering = False
         cat.state_t += dt
         if self.t >= cat.next_blink_at:
             cat.blink_until = self.t + 0.13
@@ -2323,7 +2364,10 @@ class World:
                 self._gentle_wake(cat)
         # страховка от NaN и вылета за границы
         min_y = 90.0 if (mode == 'sleep' or (mode == 'walk' and cat.pending == 'sleep') or mode == 'wake') else self.min_y
-        cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
+        entering = cat.mode == 'walk' and cat.entering
+        returning_card = cat.mode == 'pull_card' and self.card is not None and self.card.phase == 'returning'
+        if not (entering or returning_card):
+            cat.x = _clamp(cat.x, self.margin_x, self.W - self.margin_x)
         cat.y = _clamp(cat.y, min_y, self.max_y)
         if cat.mode == 'belly':
             # Лежачий спрайт широкий и несимметричный; при развороте влево ушки
@@ -2374,6 +2418,9 @@ class World:
         # 120 мс на кадр среднего ряда; 22 исходных px шага × 0.5 / 0.12 с = 91.67 px/с.
         remaining = self._step_towards(cat, cat.target_x, cat.target_y, KITTEN_WALK_SPEED, dt)
         if remaining <= 2.5 or cat.state_t > 26.0:
+            if cat.entering:
+                cat.x, cat.y = cat.target_x, cat.target_y
+            cat.entering = False
             if cat.pending == 'sleep':
                 self._enter_sleep(cat)
             elif cat.pending == 'curious' and cat.curious_icon is not None:
@@ -2382,6 +2429,8 @@ class World:
                 self._begin_icon_sniff(cat)
             elif cat.pending == 'return_icon' and cat.returning_icon is not None:
                 self._begin_icon_return(cat)
+            elif cat.pending == 'toy' and self.fishing:
+                self._start_chase_toy(cat)
             else:
                 self._enter_sit(cat)
 
@@ -2698,6 +2747,11 @@ class World:
         """
         for c in self.cats:
             if c.mode in ('dragging', 'leave', 'watch_tv', 'away'):
+                continue
+            if c.mode == 'walk' and c.entering:
+                continue
+            if c.mode == 'pull_card' and self.card is not None and self.card.phase == 'returning':
+                c.y = _clamp(c.y, self.min_y, self.max_y)
                 continue
             c.x = _clamp(c.x, self.margin_x, self.W - self.margin_x)
             c.y = _clamp(c.y, self.min_y, self.max_y)
@@ -3135,6 +3189,7 @@ class World:
                     self.card.quote_idx = self._next_quote_index()
                     self.card.bounce = 0.0
                     self.card.flip_t = 0.42
+                    self.card.last_touch_t = self.t
                     self._burst_hearts(self.card.x + self.card.w / 2, self.card.y + 35, 6)
                     self.show_toast("Ещё немного тёплых слов для тебя ♥", 2.8)
                 return False
@@ -3234,6 +3289,11 @@ class World:
         if card is None:
             self._enter_sit(cat)
             return
+        if card.phase == 'returning':
+            offscreen = (card.x + card.w <= 0.0) if card.side > 0 else (card.x >= self.W)
+            if offscreen:
+                self._finish_card_return(cat)
+                return
         cat.facing = 1 if card.side > 0 else -1
         cat.phase = 0.0
         cat.step_phase = 0
@@ -3254,7 +3314,10 @@ class World:
         if cat.pull_wait_finish:
             # Фото уже полностью выехало: доигрываем текущий кадр-шаг и только потом садимся.
             if frame_idx != cat.pull_frame:
-                self._settle_card(cat)
+                if card.phase == 'returning':
+                    self._finish_card_return(cat)
+                else:
+                    self._settle_card(cat)
             else:
                 card.x = self._pull_card_x(cat, card)
                 card.y = card.target_y
@@ -3284,6 +3347,7 @@ class World:
         card.phase = 'settled'
         card.state_t = 0.0
         card.settle_t = self.t
+        card.last_touch_t = self.t
         card.bounce = 0.0
         self._burst_hearts(card.x + card.w / 2, card.y + 90, 10)
         self._burst_sparkles(card.x + card.w / 2, card.y + 45, 10)
@@ -3294,6 +3358,68 @@ class World:
         # Отпустил верёвочку — сидит и довольно смотрит на вытянутое фото.
         cat.facing = 1 if cat.x < card.x + card.w / 2 else -1
         self.next_card_at = self.t + self.rng.uniform(185.0, 360.0)
+
+    def _card_carrier_ready(self, card: CardState) -> Cat | None:
+        carrier = self._cat_by_id(card.carrier_id)
+        if carrier is None or carrier not in self.cats or carrier.mode != 'sit':
+            return None
+        expected_x = card.x - PULL_GAP if card.side > 0 else card.x + card.w + PULL_GAP
+        expected_y = _clamp(card.y + card.h * 0.77, self.min_y + 20.0, self.max_y - 4.0)
+        if abs(carrier.x - expected_x) > 70.0 or abs(carrier.y - expected_y) > 90.0:
+            return None
+        return carrier
+
+    def touch_card(self) -> None:
+        """Клик по открытке продлевает её пребывание на столе."""
+        if self.card is not None:
+            self.card.last_touch_t = self.t
+
+    def _start_card_return(self, card: CardState) -> bool:
+        carrier = self._card_carrier_ready(card)
+        if carrier is None:
+            return False
+        carrier.card_return_x = carrier.x
+        carrier.card_return_y = carrier.y
+        carrier.mode = 'pull_card'
+        carrier.state_t = 0.0
+        carrier.phase = 0.0
+        carrier.step_phase = 0
+        carrier.pull_frame = 0
+        carrier.pull_wait_finish = False
+        carrier.bowl_id = None
+        carrier.bowl_side = 0
+        carrier.hop_offset = 0.0
+        carrier.groom_until = -1.0
+        carrier.pet_until = -1.0
+        carrier.facing = 1 if card.side > 0 else -1
+        if card.side > 0:
+            carrier.target_x = -PULL_GAP - card.w - 30.0
+        else:
+            carrier.target_x = self.W + PULL_GAP + card.w + 30.0
+        carrier.target_y = carrier.y
+        card.phase = 'returning'
+        card.state_t = 0.0
+        card.x = self._pull_card_x(carrier, card)
+        card.y = card.target_y
+        self._sound('meow')
+        self._say(carrier, self._pick_phrase(carrier, (
+            'мяу~', 'фото пора вернуть~', 'я уберу фото в галерею~', 'пусть фото отдохнёт~')), 118.0, force=True)
+        return True
+
+    def _finish_card_return(self, cat: Cat) -> None:
+        if self.card is not None:
+            self.card = None
+        self.next_card_at = self.t + self.rng.uniform(120.0, 240.0)
+        self._begin_entering(cat, cat.card_return_x, cat.card_return_y)
+
+    def _auto_retire_card(self, card: CardState) -> None:
+        who = self._cat_by_id(card.carrier_id)
+        if who is None or who not in self.cats:
+            who = min(self.cats, key=lambda c: abs(c.x - (card.x + card.w / 2.0))) if self.cats else None
+        if who is not None:
+            self._sound('meow')
+            self._say(who, 'мяу~', 118.0, force=True)
+        self.close_card()
 
     def _update_card(self, dt: float) -> None:
         card = self.card
@@ -3313,6 +3439,10 @@ class World:
                 self._burst_sparkles(cx, cy, 6)
                 self.next_card_at = self.t + self.rng.uniform(180.0, 330.0)
         elif card.phase == 'settled':
+            if self.t - card.last_touch_t >= CARD_IDLE_RETURN_SECONDS:
+                if not self._start_card_return(card):
+                    self._auto_retire_card(card)
+                return
             # иногда сердечки сами поднимаются от открытки
             if self.rng.random() < dt * 1.8:
                 self.add_particle('heart', card.x + self.rng.uniform(card.w * 0.1, card.w * 0.9), card.y + card.h - 20,
@@ -3380,4 +3510,5 @@ class World:
 
 __all__ = ["World", "Cat", "Bowl", "Particle", "CardState", "ROMANTIC_QUOTES", "MOMENTS",
            "CARD_W", "CARD_H", "PULL_GAP", "PULL_STRAIN_SECONDS", "CARD_ACTIVE_PHASES",
+           "CARD_IDLE_RETURN_SECONDS",
            "BOWL_FOOD_TOP", "STYLES", "style_for_key"]

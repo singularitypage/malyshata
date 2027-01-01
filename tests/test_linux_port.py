@@ -146,6 +146,10 @@ def test_linux_fishing_takes_full_input_only_on_xwayland():
     w = World(width=1000, height=800, icon_anchors=(), cat_count=1, rng_seed=3,
               cursor_chase=False, auto_cards=False, icon_curiosity=0, icon_mischief=0,
               icon_stealing=False, hour_provider=lambda: 12)
+    # Для проверки областей ввода котик должен быть уже на экране.
+    w.cats[0].x, w.cats[0].y = 500.0, 400.0
+    w.cats[0].mode = 'sit'
+    w.cats[0].entering = False
     overlay = Overlay(w, None, QPoint(0, 0), QSize(1000, 800))
     overlay.resize(1000, 800)
     calls = []

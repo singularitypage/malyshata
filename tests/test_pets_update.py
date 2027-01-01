@@ -20,6 +20,11 @@ ICONS = [(240, 300), (360, 300), (480, 300), (600, 300), (240, 420), (360, 420)]
 def calm(w: World) -> None:
     """Выключить случайные таймеры, чтобы проверять конкретную механику."""
     for cat in w.cats:
+        # Новые котики входят с края; для старых сценариев ставим их сразу на место.
+        if cat.entering or not (w.margin_x <= cat.x <= w.W - w.margin_x):
+            cat.x = cat.target_x
+            cat.y = cat.target_y
+        cat.entering = False
         cat.mode = 'sit'
         cat.next_think = 999.0
         cat.sleep_on_icon = False
