@@ -35,6 +35,7 @@ def calm(w: World) -> None:
     w.next_praise_at = 1e12
     w.next_meow_at = 1e12
     w.next_bed_request_at = 1e12
+    w.next_care_request_at = 1e12
     w.next_play_at = 1e12
     w._bowl_reminders = []
 

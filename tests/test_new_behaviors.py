@@ -311,14 +311,18 @@ def test_treats_bowl_is_placed_eaten_and_refilled():
 
 
 def test_tanya_praise_phrases_are_used_in_speech_bubbles():
-    from malyshata.speech import TANYA_PRAISE
+    from malyshata.speech import TANYA_PRAISE, TENDER_LINES
     assert len(TANYA_PRAISE) >= 20 and len(set(TANYA_PRAISE)) == len(TANYA_PRAISE)
     assert all(any(form in phrase for form in ('Таня', 'Таню', 'Таней')) for phrase in TANYA_PRAISE)
     w = make_world(cat_count=2)
     w.next_praise_at = 0.0
     run(w, 0.5)
     texts = [p.text for p in w.particles if p.kind == 'text']
-    assert any(text in TANYA_PRAISE for text in texts), texts
+    assert any(text in TENDER_LINES for text in texts), texts
+    # Фразы для Тани действительно звучат в облачке.
+    cat = w.cats[0]
+    w._say(cat, w._pick_phrase(cat, TANYA_PRAISE), 112.0, force=True)
+    assert any(p.kind == 'text' and p.text in TANYA_PRAISE for p in w.particles)
 
 
 def test_gift_text_is_warm_and_complete():
@@ -459,7 +463,7 @@ def test_icon_stealing_can_be_switched_off_and_on():
     assert w.next_icon_drag_at > w.t + 1000.0
 
 
-def test_bed_belongs_to_chosen_cat_and_others_can_still_sleep_anywhere():
+def test_beds_are_priority_and_owned_beds_stay_with_owner():
     w = make_world(cat_count=3, rng_seed=3)
     for c in w.cats:
         c.mode = 'sit'; c.next_think = 999.0; c.sleep_on_icon = False
@@ -467,15 +471,24 @@ def test_bed_belongs_to_chosen_cat_and_others_can_still_sleep_anywhere():
     bed = w.place_bed(c0.x, c0.y, owner_id=c0.id)
     assert bed in w.beds and bed.owner_id == c0.id
     assert c0.mode == 'walk' and c0.pending == 'sleep' and c0.sleep_bed_id == bed.id
-    assert all((s is None or s[3] != bed.id) for s in (w._pick_sleep_spot(c1) for _ in range(30)))
+    # Чужая лежанка не становится спальным местом для остальных.
+    assert all((s is not None and s[3] is None)
+               for s in (w._pick_sleep_spot(c1) for _ in range(30)))
     w._enter_sleep(c0)
     assert c0.sleep_bed_id == bed.id
     w.next_bed_request_at = 0.0
     w._bed_request_tick()
     assert any(p.kind == 'text' and p.text == 'Таня, поставь мне тоже лежанку' for p in w.particles)
-    choices = [w._pick_sleep_spot(c0) for _ in range(30)]
-    assert any(s is not None and s[3] == bed.id for s in choices)
-    assert any(s is not None and s[3] != bed.id for s in choices), 'котики могут спать и не только на лежанке'
+    # Свободная общая лежанка всегда важнее пола.
+    shared = w.place_bed(900.0, 600.0)
+    assert all((s is not None and s[3] == shared.id)
+               for s in (w._pick_sleep_spot(c1) for _ in range(30)))
+    # Если все лежанки заняты, котик ложится на пол или греется рядом со спящим.
+    c2.x, c2.y = shared.x, shared.y
+    c2.mode = 'sleep'
+    c2.sleep_bed_id = shared.id
+    choices = [w._pick_sleep_spot(c1) for _ in range(30)]
+    assert choices and all(s is not None and s[3] is None for s in choices)
 
 
 def test_two_pets_flip_to_belly_and_scratch_extends_it():

@@ -39,7 +39,8 @@ for i in range(1800):
     if world.card is not None and world.card.phase=='settled': break
 world.set_cat_count(4); c0,c1,c2,c3=world.cats[:4]
 food=world.place_bowl('food',330,735); water=world.place_bowl('water',1430,770)
-c0.x=108; c0.y=430; c0.facing=1; c0.mode='sleep'; c0.sleep_on_icon=True; c0.sleep_key=(108,430); c0.sleep_until=999999; c0.pet_until=-1; c0.hop_offset=0
+sleep_bed=world.place_bed(250,360,owner_id=c0.id)
+c0.x=sleep_bed.x; c0.y=sleep_bed.y; c0.facing=1; c0.mode='sleep'; c0.sleep_bed_id=sleep_bed.id; c0.sleep_on_icon=False; c0.sleep_key=None; c0.sleep_until=999999; c0.pet_until=-1; c0.hop_offset=0
 c1.mode='eat'; c1.bowl_id=food.id; c1.bowl_side=-1; c1.x=food.x-EAT_MOUTH_DX; c1.y=food.y+BOWL_FOOD_TOP-EAT_MOUTH_DY; c1.facing=1; c1.state_t=0.35; c1.state_dur=99; c1.eat_finishing=False; c1.phase=2.2; c1.hop_offset=0; food.amount=0.68
 c2.mode='drink'; c2.bowl_id=water.id; c2.bowl_side=1; c2.x=water.x+58; c2.y=water.y+5; c2.facing=-1; c2.state_t=1.2; c2.state_dur=99; c2.phase=2.4; c2.hop_offset=0; water.amount=0.62
 world.fishing=True; world.cursor=QPointF(1285,300); world.prev_cursor=QPointF(1285,300); world.fish_anchor=QPointF(1233,282); world.fish_pos=QPointF(1240,365); world.fish_vx=30; world.fish_vy=-12; world.fish_kick_until=-1

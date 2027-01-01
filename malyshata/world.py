@@ -16,13 +16,20 @@ from .pixel_art import (EAT_FINISH_SECONDS, EAT_MOUTH_DX, EAT_MOUTH_DY, PULL_FRA
 
 from .developer import DEV_CATS_HARD_LIMIT
 from .moments import MOMENTS, ROMANTIC_QUOTES
-from .speech import (CALL_LINES, CURIOUS_LINES, FINISH_LINES, JOY_LINES, OBSERVE_LINES, PET_SOUNDS,
-                     PULL_LINES, SASHA_PRAISE, SWEET_LINES, TANYA_PRAISE, TENDER_LINES)
+from .speech import (CALL_LINES, CURIOUS_LINES, FEED_REQUEST_LINES, FINISH_LINES, JOY_LINES,
+                     OBSERVE_LINES, PET_SOUNDS, PULL_LINES, SASHA_PRAISE, SWEET_LINES, TANYA_PRAISE,
+                     TENDER_LINES, WATER_REQUEST_LINES)
 
 
 def moscow_hour() -> int:
     """Текущий час по Москве (UTC+3, без перевода часов)."""
     return int(time.gmtime(time.time() + 3 * 3600).tm_hour)
+
+
+def moscow_minutes() -> int:
+    """Текущие минуты от полуночи по Москве (UTC+3, без перевода часов)."""
+    tm = time.gmtime(time.time() + 3 * 3600)
+    return int(tm.tm_hour) * 60 + int(tm.tm_min)
 
 CARD_W = 420.0
 CARD_H = 552.0
@@ -41,7 +48,7 @@ TOY_LAND_SECONDS = 0.22
 REFILL_COSTS = {'food': 10, 'treat': 20, 'water': 5}
 TV_BED_COST = 150
 BLANKET_COST = 5
-COINS_PER_FISHING_CAT_SECOND = 2
+COINS_PER_FISHING_CAT_SECOND = 1
 
 
 def _coins_word(n: int) -> str:
@@ -167,6 +174,9 @@ class Cat:
     entering: bool = False
     card_return_x: float = 0.0
     card_return_y: float = 0.0
+    # Просьба к Тане покормить или попоить: kind (food/water) и время, пока она в силе.
+    care_request: str = ''
+    care_request_until: float = 0.0
 
     @property
     def name(self) -> str:
@@ -288,7 +298,9 @@ class World:
                  icon_stealing: bool = True, wallet: int = 0,
                  unlimited_cats: bool = False, power_saving: bool = False,
                  night_schedule: bool = True, fishing_spares_sleeping: bool = True,
-                 hour_provider: Optional[Callable[[], int]] = None):
+                 hour_provider: Optional[Callable[[], int]] = None,
+                 sleep_start: int = 60, sleep_end: int = 540,
+                 clock_provider: Optional[Callable[[], int]] = None):
         self.W = float(width)
         self.H = float(height)
         self.bounds = QRectF(0, 0, self.W, self.H)
@@ -308,6 +320,10 @@ class World:
         self.fishing_spares_sleeping = bool(fishing_spares_sleeping)
         # Провайдер часа нужен для тестов и расписания сна; без него считается день.
         self.hour_provider = hour_provider
+        # Провайдер минут от полуночи (по Москве) — точное расписание сна.
+        self.clock_provider = clock_provider
+        self.sleep_start = int(sleep_start) % 1440
+        self.sleep_end = int(sleep_end) % 1440
         self._phrase_history: dict[int, list[str]] = {}
         self.wallet_callback = None
         self._fish_income = 0.0
@@ -369,6 +385,7 @@ class World:
         self.next_praise_at = self.rng.uniform(4.0, 7.5)
         self.next_meow_at = 14.0
         self.next_bed_request_at = 30.0
+        self.next_care_request_at = self.rng.uniform(70.0, 100.0)
         self.sound_hook = None
 
     # ------------------------------------------------------------------ bounds
@@ -480,17 +497,14 @@ class World:
 
     def _setup_cats(self, count: int) -> None:
         # Все малыши приходят с бокового края, а не появляются на столе мгновенно.
-        # Первая кошечка по пути устраивается спать на значке — так проще познакомиться с соней.
-        icon = self._first_sleep_spot()
-        if icon is not None:
-            ix, iy = icon
-            c0 = self._new_cat(style_for_slot(0), self.W * 0.22, self.min_y + 70,
-                               mode='walk', pending='sleep',
-                               sleep_on_icon=True, sleep_key=(round(ix), round(iy)))
-            self._begin_entering(c0, ix, iy, pending='sleep')
-        else:
-            c0 = self._new_cat(style_for_slot(0), self.W * 0.22, self.min_y + 70, mode='walk')
-            self._begin_entering(c0, self.W * 0.22, self.min_y + 70, pending='sleep')
+        # Первая кошечка по пути ищет лежанку или место рядом с другими — без значков.
+        c0 = self._new_cat(style_for_slot(0), self.W * 0.22, self.min_y + 70, mode='walk')
+        spot = self._pick_sleep_spot(c0)
+        if spot is None:
+            spot = (self.W * 0.22, self.min_y + 150.0, False, None)
+        sx, sy, _on_icon, bed_id = spot
+        c0.sleep_bed_id = bed_id
+        self._begin_entering(c0, sx, sy, pending='sleep')
         # Вторая приходит и усаживается смотреть по сторонам.
         if count >= 2:
             cx = _clamp(self.W * 0.56, self.margin_x + 40, self.W - self.margin_x - 40)
@@ -505,17 +519,6 @@ class World:
                 sx, sy = self._random_point()
             cat = self._new_cat(style_for_slot(slot), sx, sy, mode='walk')
             self._begin_entering(cat, sx, sy)
-
-    def _first_sleep_spot(self) -> tuple[float, float] | None:
-        if not self.icon_anchors:
-            return None
-        # Берём значок, который не в самом углу и не в центре будущей открытки.
-        anchors = sorted(self.icon_anchors, key=lambda p: (abs(p[1] - self.H * 0.45), p[0]))
-        for x, y in anchors:
-            if 100 <= x <= self.W - 100 and 104 <= y <= self.max_y - 12:
-                return x, y
-        x, y = anchors[0]
-        return _clamp(x, 100, self.W - 100), _clamp(y, 105, self.max_y - 10)
 
     def set_cat_count(self, count: int, *, allow_more: bool = False) -> None:
         """Изменить поголовье. allow_more=True снимает обычный лимит (по числу окрасов)."""
@@ -579,8 +582,8 @@ class World:
         if not self.fishing:
             self._fish_income = 0.0
             return
-        # С удочкой каждый котик компании приносит по 2 малышарика в секунду:
-        # 1 котик — 2/с, 2 котика — 4/с и так далее. Ушедшие гулять тоже
+        # С удочкой каждый котик компании приносит по 1 малышарику в секунду:
+        # 1 котик — 1/с, 2 котика — 2/с и так далее. Ушедшие гулять тоже
         # считаются в компании, поэтому доход не пропадает, пока они вне экрана.
         self._fish_income += dt * COINS_PER_FISHING_CAT_SECOND * self.total_cat_count()
         gained = int(self._fish_income)
@@ -624,16 +627,76 @@ class World:
 
     def _current_hour(self) -> int:
         """Час суток по Москве; без провайдера считается нейтральный день (для тестов)."""
-        if self.hour_provider is None:
-            return 12
-        try:
-            return int(self.hour_provider()) % 24
-        except Exception:
-            return 12
+        return self._current_minute() // 60
+
+    def _current_minute(self) -> int:
+        """Минуты от полуночи по Москве; без провайдеров — нейтральный полдень."""
+        if self.clock_provider is not None:
+            try:
+                return int(self.clock_provider()) % 1440
+            except Exception:
+                pass
+        if self.hour_provider is not None:
+            try:
+                return (int(self.hour_provider()) % 24) * 60
+            except Exception:
+                pass
+        return 12 * 60
+
+    def _scheduled_sleep_minutes(self) -> int:
+        """Сколько минут расписания сна ещё осталось с текущего момента (0 — не время спать)."""
+        start = self.sleep_start % 1440
+        end = self.sleep_end % 1440
+        if start == end:
+            # Одинаковое время — расписание выключено.
+            return 0
+        now = self._current_minute()
+        if start < end:
+            return max(0, end - now) if start <= now < end else 0
+        # Через полночь: например, с 23:30 до 08:00.
+        if now >= start:
+            return 1440 - now + end
+        if now < end:
+            return end - now
+        return 0
+
+    def _sleep_seconds_left(self) -> float:
+        return float(self._scheduled_sleep_minutes() * 60)
 
     def _is_sleep_time(self) -> bool:
-        """Ночное расписание: с 01:00 до 09:00 по МСК котики в основном спят."""
-        return self.night_schedule and 1 <= self._current_hour() < 9
+        """Расписание сна: котики спят в заданном окне (по умолчанию 01:00–09:00 МСК)."""
+        return bool(self.night_schedule) and self._scheduled_sleep_minutes() > 0
+
+    def apply_sleep_schedule(self, enabled: bool, start: int, end: int) -> None:
+        """Применить новое расписание сна из настроек, не перезапуская игру."""
+        try:
+            start = int(start) % 1440
+            end = int(end) % 1440
+        except (TypeError, ValueError):
+            start, end = self.sleep_start, self.sleep_end
+        enabled = bool(enabled)
+        changed = (enabled != self.night_schedule or start != self.sleep_start
+                   or end != self.sleep_end)
+        self.night_schedule = enabled
+        self.sleep_start = start
+        self.sleep_end = end
+        if not changed:
+            # Настройки могли сохранить ради другого параметра — сон не трогаем.
+            return
+        left = self._sleep_seconds_left() if enabled else 0.0
+        for cat in list(self.cats):
+            if cat.mode != 'sleep':
+                continue
+            if left > 0.0:
+                if cat.tv_bed_id is not None:
+                    # В ТВ-кровати котик спит строго до конца расписания.
+                    cat.sleep_until = self.t + left
+                elif cat.sleep_until > self.t + left + 25.0:
+                    # Обычный сон подрезаем, чтобы он не тянулся далеко за новое окно.
+                    cat.sleep_until = self.t + left + self.rng.uniform(0.0, 25.0)
+            else:
+                # Расписание выключили или окно сдвинули — мягко будим сонь.
+                self._gentle_wake(cat)
 
     def _pick_phrase(self, cat: Cat, lines: Iterable[str]) -> str:
         """Случайная фраза без недавних повторов — у каждого котика своя память."""
@@ -723,6 +786,7 @@ class World:
         self._praise_tick()
         self._meow_tick()
         self._bed_request_tick()
+        self._care_request_tick()
         self._icon_curiosity_tick()
         self._icon_mischief_tick()
         self._tv_tick()
@@ -744,6 +808,7 @@ class World:
         cat.hop_offset = 0.0
         cat.sleep_on_icon = False
         cat.sleep_key = None
+        cat.sleep_bed_id = None
         cat.sleep_until = 0.0
         cat.curious_icon = None
         cat.carrying_icon = None
@@ -794,15 +859,19 @@ class World:
         cat.bowl_side = 0
         cat.groom_until = -1.0
         cat.pet_until = -1.0
+        cat.care_request = ''
+        cat.care_request_until = 0.0
         lazy = max(0.0, min(1.0, getattr(cat, 'trait_laziness', 0.5)))
         if self._is_sleep_time():
-            # Ночью сон глубокий и долгий; ленивые котики спят ещё слаще.
-            base = self.rng.uniform(90.0, 210.0) if cat.sleep_on_icon else self.rng.uniform(75.0, 170.0)
+            # По расписанию сон глубокий и долгий — котики спят заметно больше,
+            # чем ходят. Ленивые спят ещё слаще, а сон не длится дольше расписания.
+            base = self.rng.uniform(260.0, 520.0)
             base *= 0.85 + 0.35 * lazy
+            base = min(base, max(40.0, self._sleep_seconds_left() + self.rng.uniform(0.0, 25.0)))
         else:
-            # Днём котики в основном гуляют и наблюдают: сон короткий, чтобы
-            # один «тихий час» не съедал большую часть светлого времени.
-            base = self.rng.uniform(20.0, 36.0) if cat.sleep_on_icon else self.rng.uniform(12.0, 26.0)
+            # Днём котики в основном гуляют и наблюдают: сон короткий, но не
+            # настолько, чтобы просыпаться каждые несколько секунд.
+            base = self.rng.uniform(26.0, 48.0)
             base *= 0.85 + 0.30 * lazy
         cat.sleep_until = self.t + base
         cat.next_think = 0.0
@@ -813,7 +882,10 @@ class World:
     def _gentle_wake(self, cat: Cat) -> None:
         """Сон закончился сам: котик просыпается, а если спал на значке — спрыгивает и идёт гулять."""
         was_on_icon = bool(cat.sleep_on_icon)
+        tv_bed = self._tv_bed_by_id(cat.tv_bed_id) if cat.tv_bed_id is not None else None
+        self._release_tv(cat)
         cat.sleep_until = 0.0
+        cat.sleep_bed_id = None
         cat.sleep_on_icon = False
         cat.sleep_key = None
         cat.groom_until = -1.0
@@ -839,6 +911,11 @@ class World:
         else:
             cat.mode = 'sit'
             cat.pending = ''
+            if tv_bed is not None:
+                # Встаём рядом с ТВ-кроватью, а не поверх неё.
+                side = -1 if cat.x <= tv_bed.x else 1
+                cat.x = _clamp(tv_bed.x + side * 118.0, self.margin_x, self.W - self.margin_x)
+                cat.y = _clamp(tv_bed.y, self.min_y, self.max_y)
             cat.next_think = self.t + self.rng.uniform(2.2, 4.8)
 
     def _start_going_to_sleep(self, cat: Cat, bed: Bed | None = None) -> None:
@@ -858,9 +935,55 @@ class World:
         cat.state_t = 0.0
         cat.walk_speed = self.rng.uniform(56, 70)
         cat.groom_until = -1.0
+        cat.care_request = ''
+        cat.care_request_until = 0.0
         cat.next_think = 0.0
 
+    def _cuddle_chance(self, cat: Cat) -> float:
+        """Вероятность, что котик захочет прижаться к спящему соседу."""
+        social = max(0.0, min(1.0, getattr(cat, 'trait_sociability', 0.5)))
+        lazy = max(0.0, min(1.0, getattr(cat, 'trait_laziness', 0.5)))
+        return 0.12 + 0.46 * social + 0.12 * lazy
+
+    def _sleep_spot_free(self, x: float, y: float, occupied: list[tuple[float, float]],
+                         card_rect: QRectF | None) -> bool:
+        if not (self.margin_x + 32.0 <= x <= self.W - self.margin_x - 32.0):
+            return False
+        if not (self.min_y + 8.0 <= y <= self.max_y - 8.0):
+            return False
+        if any(_dist(x, y, ox, oy) < 72.0 for ox, oy in occupied):
+            return False
+        if card_rect is not None and card_rect.adjusted(-38, -38, 38, 38).contains(QPointF(x, y)):
+            return False
+        if any(_dist(x, y, bed.x, bed.y) < 96.0 for bed in self.beds):
+            return False
+        for tv in self.tv_beds:
+            if QRectF(tv.x - 100.0, tv.y - 164.0, 200.0, 180.0).contains(QPointF(x, y)):
+                return False
+        return True
+
+    def _cuddle_spot(self, sleepers: list[Cat], occupied: list[tuple[float, float]],
+                     card_rect: QRectF | None) -> tuple[float, float] | None:
+        candidates = list(sleepers)
+        self.rng.shuffle(candidates)
+        for sleeper in candidates[:3]:
+            on_bed = sleeper.sleep_bed_id is not None
+            others = [p for p in occupied if _dist(p[0], p[1], sleeper.x, sleeper.y) > 2.0]
+            for _ in range(16):
+                side = self.rng.choice((-1, 1))
+                if on_bed:
+                    dx = side * self.rng.uniform(116.0, 150.0)
+                else:
+                    dx = side * self.rng.uniform(60.0, 88.0)
+                dy = self.rng.uniform(-8.0, 20.0)
+                x = _clamp(sleeper.x + dx, self.margin_x + 34.0, self.W - self.margin_x - 34.0)
+                y = _clamp(sleeper.y + dy, self.min_y + 10.0, self.max_y - 8.0)
+                if self._sleep_spot_free(x, y, others, card_rect):
+                    return x, y
+        return None
+
     def _pick_sleep_spot(self, cat: Cat, bed: Bed | None = None) -> tuple[float, float, bool, int | None] | None:
+        """Куда лечь: своя или свободная лежанка, тёплый бок спящего соседа или пол."""
         if bed is not None:
             return bed.x, bed.y, False, bed.id
         occupied: list[tuple[float, float]] = []
@@ -870,38 +993,32 @@ class World:
             if other.mode == 'sleep' or (other.mode == 'walk' and other.pending == 'sleep'):
                 occupied.append((other.x, other.y))
         card_rect = self._card_rect()
-        # Лежанки — необязательное место сна: иногда котик идёт туда, иногда спит как раньше.
+        # 1. Лежанки в приоритете: своя, а если её нет — ближайшая свободная.
+        free_beds = []
         for candidate in self.beds:
             if candidate.owner_id is not None and candidate.owner_id != cat.id:
                 continue
-            busy = any(other.id != cat.id and other.sleep_bed_id == candidate.id and
-                       (other.mode == 'sleep' or (other.mode == 'walk' and other.pending == 'sleep'))
-                       for other in self.cats)
-            if busy:
+            if self._bed_busy(candidate, ignore_id=cat.id):
                 continue
             if card_rect is not None and card_rect.adjusted(-20, -20, 20, 20).contains(QPointF(candidate.x, candidate.y)):
                 continue
-            if self.rng.random() < 0.55:
-                return candidate.x, candidate.y, False, candidate.id
-        icon_pool: list[tuple[float, float]] = []
-        for x, y in self.icon_anchors:
-            if not (70 <= x <= self.W - 70 and 108 <= y <= self.max_y - 8):
-                continue
-            if any(_dist(x, y, ox, oy) < 76 for ox, oy in occupied):
-                continue
-            if card_rect is not None and card_rect.adjusted(-36, -36, 36, 36).contains(QPointF(x, y)):
-                continue
-            icon_pool.append((x, y))
-        if icon_pool and self.rng.random() < 0.78:
-            x, y = self.rng.choice(icon_pool)
-            return x, y, True, None
+            free_beds.append(candidate)
+        if free_beds:
+            own = next((b for b in free_beds if b.owner_id == cat.id), None)
+            chosen = own or min(free_beds,
+                                key=lambda b: _dist(cat.x, cat.y, b.x, b.y) + self.rng.uniform(0.0, 140.0))
+            return chosen.x, chosen.y, False, chosen.id
+        # 2. Иногда хочется прижаться к уже спящему соседу и погреться.
+        sleepers = [c for c in self.cats if c.id != cat.id and c.mode == 'sleep' and c.tv_bed_id is None]
+        if sleepers and self.rng.random() < self._cuddle_chance(cat):
+            spot = self._cuddle_spot(sleepers, occupied, card_rect)
+            if spot is not None:
+                return spot[0], spot[1], False, None
+        # 3. Лежанок нет или все заняты — ложимся на пол подальше от соседей.
         for _ in range(30):
-            x, y = self._random_point(90, self.W - 90, self.min_y + 24, self.max_y - 12)
-            if any(_dist(x, y, ox, oy) < 88 for ox, oy in occupied):
-                continue
-            if card_rect is not None and card_rect.adjusted(-38, -38, 38, 38).contains(QPointF(x, y)):
-                continue
-            return x, y, False, None
+            x, y = self._random_point(90.0, self.W - 90.0, self.min_y + 24.0, self.max_y - 12.0)
+            if self._sleep_spot_free(x, y, occupied, card_rect):
+                return x, y, False, None
         return None
 
     # ------------------------------------------------------------------ лежанки
@@ -1043,6 +1160,87 @@ class World:
         cats = [c for c in self.cats if c.mode == 'sit' and self.t >= c.pet_until and self.t >= c.groom_until]
         if cats:
             self._say(self.rng.choice(cats), 'Таня, поставь мне тоже лежанку', 112.0)
+
+    # ------------------------------------------------------------------ просьбы покормить или попоить
+    def _find_care_bowl(self, cat: Cat, kind: str) -> tuple[Bowl, int] | None:
+        best: tuple[float, Bowl, int] | None = None
+        for bowl in self.bowls:
+            if bowl.kind != kind or bowl.id == self.hold_bowl_id or bowl.amount <= 0.02:
+                continue
+            side = next((s for s in (-1, 1) if not self._bowl_side_in_use(bowl, s)), None)
+            if side is None:
+                continue
+            distance = _dist(cat.x, cat.y, bowl.x, bowl.y)
+            if best is None or distance < best[0]:
+                best = (distance, bowl, side)
+        if best is None:
+            return None
+        return best[1], best[2]
+
+    def _care_request_servable(self, cat: Cat) -> bool:
+        if cat.mode not in ('sit', 'walk'):
+            return False
+        if cat.mode == 'walk' and cat.pending in ('sleep', 'curious', 'drag'):
+            return False
+        if self._tv_bed_locked(cat):
+            return False
+        if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
+            return False
+        return self.t >= cat.pet_until
+
+    def _serve_care_request(self, cat: Cat) -> bool:
+        kind = cat.care_request
+        if not kind or not self._care_request_servable(cat):
+            return False
+        choice = self._find_care_bowl(cat, kind)
+        if choice is None:
+            return False
+        bowl, side = choice
+        self._send_cat_to_bowl(cat, bowl, side)
+        return True
+
+    def _start_care_request(self, cat: Cat, kind: str | None = None) -> bool:
+        if cat not in self.cats or cat.care_request:
+            return False
+        if kind not in ('food', 'water'):
+            kind = self.rng.choice(('food', 'water'))
+        cat.care_request = kind
+        # Просьба должна успеть дождаться миски, даже если Таня придёт не сразу.
+        cat.care_request_until = self.t + self.rng.uniform(360.0, 600.0)
+        if kind == 'water':
+            self._say(cat, self._pick_phrase(cat, WATER_REQUEST_LINES), 122.0, force=True)
+            missing = 'водички'
+        else:
+            self._say(cat, self._pick_phrase(cat, FEED_REQUEST_LINES), 122.0, force=True)
+            missing = 'кушать'
+        self._sound('meow')
+        if self._serve_care_request(cat):
+            return True
+        self.show_toast(f'{cat.name} просит {missing} — поставь миску ♥', 3.2)
+        return True
+
+    def _care_request_tick(self) -> None:
+        # Истёкшие просьбы забываются, а новые появляются время от времени.
+        for cat in self.cats:
+            if cat.care_request and cat.care_request_until and self.t >= cat.care_request_until:
+                if not (cat.bowl_id is not None and cat.mode in ('to_food', 'to_water', 'eat', 'drink')):
+                    cat.care_request = ''
+                    cat.care_request_until = 0.0
+            elif cat.care_request:
+                # Миску могли поставить или освободить позже — просьба всё ещё в силе.
+                self._serve_care_request(cat)
+        if self.t < self.next_care_request_at:
+            return
+        self.next_care_request_at = self.t + self.rng.uniform(65.0, 125.0)
+        candidates = [c for c in self.cats
+                      if c.mode == 'sit' and not c.care_request
+                      and self.t >= c.groom_until and self.t >= c.pet_until
+                      and not self._tv_bed_locked(c)
+                      and not (self.card is not None and self.card.carrier_id == c.id
+                               and self.card.phase in CARD_ACTIVE_PHASES)]
+        if not candidates:
+            return
+        self._start_care_request(self.rng.choice(candidates))
 
     # ------------------------------------------------------------------ значки рабочего стола
     def configure_icon_behavior(self, curiosity: int, mischief: int, stealing: bool | None = None) -> None:
@@ -1709,6 +1907,7 @@ class World:
         cat.bowl_side = 0
         cat.sleep_on_icon = False
         cat.sleep_key = None
+        cat.sleep_bed_id = None
         cat.sleep_until = 0.0
         cat.groom_until = -1.0
         cat.pet_until = -1.0
@@ -1856,7 +2055,37 @@ class World:
     def tv_watcher_inside(self, bed: TvBed) -> bool:
         """Котик уже лежит в кровати (а не только бежит к ней)."""
         watcher = self._cat_by_id(bed.watcher_id)
-        return watcher is not None and watcher.mode == 'watch_tv'
+        return watcher is not None and watcher.mode in ('watch_tv', 'sleep')
+
+    def _tv_bed_locked(self, cat: Cat) -> bool:
+        """Котик спит в ТВ-кровати по расписанию и не должен вставать до утра."""
+        return (cat.mode == 'sleep' and cat.tv_bed_id is not None
+                and bool(self.night_schedule) and self._scheduled_sleep_minutes() > 0)
+
+    def _enter_tv_sleep(self, cat: Cat, bed: TvBed) -> None:
+        """Уложить котика в ТВ-кровать до конца расписания сна."""
+        cat.mode = 'sleep'
+        cat.tv_bed_id = bed.id
+        cat.x, cat.y = bed.x, bed.y
+        cat.state_t = 0.0
+        cat.state_dur = 0.0
+        cat.hop_offset = 0.0
+        cat.pending = ''
+        cat.bowl_id = None
+        cat.bowl_side = 0
+        cat.groom_until = -1.0
+        cat.pet_until = -1.0
+        cat.sleep_on_icon = False
+        cat.sleep_key = None
+        cat.sleep_bed_id = None
+        cat.care_request = ''
+        cat.care_request_until = 0.0
+        cat.sleep_until = self.t + max(1.0, self._sleep_seconds_left())
+        cat.next_think = 0.0
+        cat.walk_dir = ''
+        cat.step_phase = -1
+        self._puff(cat.x, cat.y - 5.0, 3, '#fff6ef')
+        self._sound('purr')
 
     def _clamp_tv_position(self, x: float, y: float) -> tuple[float, float]:
         # Шире, чем было: кровать можно ставить почти к любому краю, как миску.
@@ -1928,6 +2157,11 @@ class World:
         if old is None:
             bed.watcher_id = None
             return
+        if old.mode == 'sleep' and old.tv_bed_id == bed.id:
+            # Соню в ТВ-кровати будит только явное действие: новая кровать, уборка или его собственный выбор.
+            self._gentle_wake(old)
+            bed.watcher_id = None
+            return
         was_inside = old.mode == 'watch_tv'
         self._release_tv(old)
         if old in self.cats and old.mode in ('watch_tv', 'to_tv'):
@@ -1940,6 +2174,9 @@ class World:
         bed.watcher_id = None
 
     def _assign_tv(self, bed: TvBed) -> Cat | None:
+        if self._is_sleep_time():
+            # По расписанию сна телевизор не смотрим: котики спят.
+            return None
         if bed.watcher_id is not None:
             return None
         candidates = [c for c in self.cats if self._tv_ready_cat(c)]
@@ -1961,11 +2198,13 @@ class World:
             if bed.watcher_id is not None:
                 watcher = self._cat_by_id(bed.watcher_id)
                 if (watcher is None or watcher.tv_bed_id != bed.id
-                        or watcher.mode not in ('to_tv', 'watch_tv')):
+                        or watcher.mode not in ('to_tv', 'watch_tv', 'sleep')):
                     bed.watcher_id = None
                     bed.next_at = max(bed.next_at, self.t + 1.5)
                 continue
             if self.t < bed.next_at:
+                continue
+            if self._is_sleep_time():
                 continue
             if self._assign_tv(bed) is None:
                 bed.next_at = self.t + 2.0
@@ -2023,7 +2262,7 @@ class World:
         for cat in self.cats:
             if cat.tv_bed_id != bed.id:
                 continue
-            if cat.mode == 'watch_tv':
+            if cat.mode in ('watch_tv', 'sleep'):
                 # Зритель едет вместе с кроватью.
                 cat.x, cat.y = bed.x, bed.y
             elif cat.mode == 'to_tv':
@@ -2062,7 +2301,7 @@ class World:
         for cat in self.cats:
             if cat.tv_bed_id != bed.id:
                 continue
-            if cat.mode == 'watch_tv':
+            if cat.mode in ('watch_tv', 'sleep'):
                 cat.x, cat.y = bed.x, bed.y
             elif cat.mode == 'to_tv':
                 cat.target_x, cat.target_y = bed.x, bed.y
@@ -2077,6 +2316,10 @@ class World:
             if cat.tv_bed_id != bed.id:
                 continue
             was_inside = cat.mode == 'watch_tv'
+            if cat.mode == 'sleep':
+                # Котик спал в кровати — убираем её вместе с пробуждением.
+                self._gentle_wake(cat)
+                continue
             self._release_tv(cat)
             if cat.mode in ('watch_tv', 'to_tv'):
                 self._enter_sit(cat, self.rng.uniform(1.2, 2.6))
@@ -2129,6 +2372,9 @@ class World:
         cat.hop_offset = 0.0
         if remaining <= 4.0 or cat.state_t > 24.0:
             cat.x, cat.y = bed.x, bed.y
+            if self._is_sleep_time():
+                self._enter_tv_sleep(cat, bed)
+                return
             cat.mode = 'watch_tv'
             cat.state_t = 0.0
             cat.state_dur = self.rng.uniform(17.0, 30.0)
@@ -2144,6 +2390,10 @@ class World:
             self._enter_sit(cat, self.rng.uniform(1.6, 3.0))
             return
         cat.hop_offset = 0.0
+        if self._is_sleep_time():
+            # Начался режим сна — зритель укладывается в кровати до конца расписания.
+            self._enter_tv_sleep(cat, bed)
+            return
         if cat.state_t >= cat.state_dur:
             self._enter_sit(cat, self.rng.uniform(2.2, 4.4))
 
@@ -2161,7 +2411,8 @@ class World:
 
     def release_cats(self, cat_id: int | None = None) -> int:
         """Отпустить гулять: без cat_id — всех, с cat_id — одного конкретного."""
-        targets = [c for c in self.cats if cat_id is None or c.id == cat_id]
+        targets = [c for c in self.cats if (cat_id is None or c.id == cat_id)
+                   and not self._tv_bed_locked(c)]
         moved = 0
         for cat in targets:
             if cat.mode == 'leave':
@@ -2199,7 +2450,10 @@ class World:
             else:
                 self.show_toast(f'{targets[0].name} убежала гулять ♥', 2.3)
         elif cat_id is None:
-            self.show_toast('На экране уже никого нет — загляни в «Вернуть»', 2.6)
+            if any(self._tv_bed_locked(c) for c in self.cats):
+                self.show_toast('Сони в ТВ-кроватях остаются до конца расписания сна ♥', 2.8)
+            else:
+                self.show_toast('На экране уже никого нет — загляни в «Вернуть»', 2.6)
         return moved
 
     def _update_leave(self, cat: Cat, dt: float) -> None:
@@ -2360,7 +2614,12 @@ class World:
             self._update_pull_card(cat, dt)
         elif mode == 'sleep':
             cat.hop_offset = 0.0
-            if cat.sleep_until > 0 and self.t >= cat.sleep_until:
+            if cat.tv_bed_id is not None:
+                # В ТВ-кровати котик лежит до конца расписания, даже если его "сон" давно истёк.
+                bed = self._tv_bed_by_id(cat.tv_bed_id)
+                if bed is None or not self._tv_bed_locked(cat):
+                    self._gentle_wake(cat)
+            elif cat.sleep_until > 0 and self.t >= cat.sleep_until:
                 self._gentle_wake(cat)
         # страховка от NaN и вылета за границы
         min_y = 90.0 if (mode == 'sleep' or (mode == 'walk' and cat.pending == 'sleep') or mode == 'wake') else self.min_y
@@ -2852,6 +3111,9 @@ class World:
     def _eligible_for_bowl(self, cat: Cat, bowl: Bowl) -> bool:
         if bowl.id == self.hold_bowl_id:
             return False
+        if cat.mode == 'sleep' and cat.tv_bed_id is not None:
+            # Котик спит в ТВ-кровати по расписанию — не будим ради миски.
+            return False
         return (cat.mode not in ('fetch_card', 'pull_card', 'wake', 'belly', 'curious', 'sniff_icon', 'drag_icon',
                                  'dragging', 'landing', 'leave', 'to_tv', 'watch_tv')
                 and not (cat.mode == 'walk' and cat.pending in ('curious', 'drag'))
@@ -2874,6 +3136,10 @@ class World:
         cat.state_dur = 0.0
         cat.eat_finishing = False
         cat.pending = ''
+        if cat.care_request and cat.care_request == bowl.kind:
+            # Просьба исполнена: котик уже идёт к подходящей миске.
+            cat.care_request = ''
+            cat.care_request_until = 0.0
         cat.hop_offset = 0.0
         cat.groom_until = -1.0
         cat.sleep_on_icon = False
@@ -2912,6 +3178,8 @@ class World:
             cat = next((c for c in self.cats if c.id == cid), None)
             if bowl is None or bowl.amount <= 0.02 or cat is None:
                 continue
+            if cat.mode == 'sleep' and cat.tv_bed_id is not None:
+                continue
             if not self._eligible_for_bowl(cat, bowl):
                 if cat.bowl_id == bowl.id and cat.mode in ('to_food', 'to_water', 'eat', 'drink'):
                     continue
@@ -2939,7 +3207,9 @@ class World:
             candidates = [c for c in self.cats if self._eligible_for_bowl(c, bowl)]
             if not candidates:
                 break
-            candidates.sort(key=lambda c: _dist(c.x, c.y, target_x, target_y))
+            # Сначала обслуживаем тех, кто сам просил покормить или попоить.
+            candidates.sort(key=lambda c: (0 if c.care_request and c.care_request == bowl.kind else 1,
+                                           _dist(c.x, c.y, target_x, target_y)))
             self._send_cat_to_bowl(candidates[0], bowl, side)
             assigned += 1
         return assigned
@@ -2972,11 +3242,20 @@ class World:
         if self.request_icon_return(cat):
             return 'icon_return'
         if cat.mode == 'sleep':
+            if self._tv_bed_locked(cat):
+                # Соню в ТВ-кровати не поднимаем: клик просто гладит.
+                cat.pet_until = self.t + 1.15
+                cat.last_pet = self.t
+                self._burst_hearts(cat.x + self.rng.uniform(-18, 18), cat.y - 102 * cat.scale, 5)
+                self._say(cat, self._pick_phrase(cat, TENDER_LINES + PET_SOUNDS), 132.0, force=True)
+                self._sound('purr')
+                return 'petted'
             cat.flee_from = (point.x(), point.y())
             cat.mode = 'wake'
             cat.state_t = 0.0
             cat.state_dur = 0.34
             cat.sleep_until = 0.0
+            cat.sleep_bed_id = None
             cat.sleep_on_icon = False
             cat.sleep_key = None
             cat.pending = ''
@@ -3065,6 +3344,8 @@ class World:
         for i, cat in enumerate(cats):
             if self.card is not None and self.card.carrier_id == cat.id and self.card.phase in CARD_ACTIVE_PHASES:
                 continue
+            if self._tv_bed_locked(cat):
+                continue  # спящего в ТВ-кровати не зовём до конца расписания
             if cat.mode in ('dragging', 'leave'):
                 continue
             off = offsets[i % len(offsets)]
@@ -3115,7 +3396,7 @@ class World:
             self.fish_catches = 0
             self.fish_kick_until = -99.0
             for cat in self.cats:
-                if cat.mode == 'sleep' and self.fishing_spares_sleeping:
+                if cat.mode == 'sleep' and (self.fishing_spares_sleeping or cat.tv_bed_id is not None):
                     # Пусть соня доспит; когда проснётся, сам присоединится к рыбалке.
                     continue
                 if cat.mode in ('dragging', 'landing', 'leave', 'to_tv', 'watch_tv'):
@@ -3199,7 +3480,12 @@ class World:
             if manual:
                 self.show_toast('Никого нет рядом — позови малышат с прогулки ♥', 2.6)
             return False
-        pool = self.cats
+        # Котика, спящего в ТВ-кровати по расписанию, не поднимаем даже ради открытки.
+        pool = [c for c in self.cats if not self._tv_bed_locked(c)]
+        if not pool:
+            if manual:
+                self.show_toast('Все котики спят в ТВ-кроватях — попробуй чуть позже ♥', 2.2)
+            return False
         idle = [c for c in pool if c.mode == 'sit' and self.t >= c.groom_until]
         if not idle:
             idle = [c for c in pool if c.mode == 'walk' and c.pending not in ('sleep', 'curious', 'drag')]

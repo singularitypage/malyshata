@@ -38,8 +38,9 @@ world=World(width=W,height=H,icon_anchors=[(108,250),(108,340),(108,430),(108,52
 world.set_cat_count(4)
 c0,c1,c2,c3=world.cats[:4]
 food=world.place_bowl('food',360,735); water=world.place_bowl('water',1430,770)
-# сон на значке
-c0.x=108; c0.y=430; c0.facing=1; c0.mode='sleep'; c0.sleep_on_icon=True; c0.sleep_key=(108,430); c0.sleep_until=99999; c0.pet_until=-1; c0.hop_offset=0
+# сон на лежанке
+sleep_bed=world.place_bed(250,360,owner_id=c0.id)
+c0.x=sleep_bed.x; c0.y=sleep_bed.y; c0.facing=1; c0.mode='sleep'; c0.sleep_bed_id=sleep_bed.id; c0.sleep_on_icon=False; c0.sleep_key=None; c0.sleep_until=99999; c0.pet_until=-1; c0.hop_offset=0
 # ест
 c1.mode='eat'; c1.bowl_id=food.id; c1.bowl_side=-1; c1.x=food.x-EAT_MOUTH_DX; c1.y=food.y+BOWL_FOOD_TOP-EAT_MOUTH_DY; c1.facing=1; c1.state_t=0.35; c1.state_dur=99; c1.eat_finishing=False; c1.phase=2.2; c1.hop_offset=0; c1.pet_until=-1; c1.sparkle_until=-1; c1.groom_until=-1; food.amount=0.67
 # играет с рыбкой

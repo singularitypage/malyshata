@@ -28,7 +28,7 @@ from .settings_dialog import SettingsDialog
 from .theme import font, install_platform_fonts
 from .updater import (RELEASES_URL, ReleaseCheckThread, UpdateDialog, installed_app_dir, is_newer,
                       launch_installer, update_install_supported)
-from .world import BLANKET_COST, TV_BED_COST, World, moscow_hour
+from .world import BLANKET_COST, TV_BED_COST, World, moscow_minutes
 
 
 def _install_excepthook() -> None:
@@ -137,8 +137,10 @@ class MalyshataApp:
             unlimited_cats=bool(self.settings.get('dev_unlimited_cats', False)),
             power_saving=bool(self.settings.get('power_saving', False)),
             night_schedule=bool(self.settings.get('night_schedule', True)),
+            sleep_start=int(self.settings.get('sleep_start', 60)),
+            sleep_end=int(self.settings.get('sleep_end', 540)),
             fishing_spares_sleeping=bool(self.settings.get('fishing_spares_sleeping', True)),
-            hour_provider=moscow_hour,
+            clock_provider=moscow_minutes,
         )
         pixel_filter = bool(self.settings.get('pixel_filter', False))
         pixel_art.set_pixel_filter(pixel_filter)
@@ -387,7 +389,7 @@ class MalyshataApp:
         if key in ('food', 'water', 'treats', 'bed', 'tv', 'blanket'):
             if key == 'tv' and self.world.wallet < TV_BED_COST:
                 self.world.show_toast(
-                    f'Телевизор стоит {TV_BED_COST} малышариков — пока не хватает. Рыбачь удочкой: 2 малышарика в секунду за каждого котика ♥',
+                    f'Телевизор стоит {TV_BED_COST} малышариков — пока не хватает. Рыбачь удочкой: 1 малышарик в секунду за каждого котика ♥',
                     4.2)
                 return
             if self.overlay.placement == key:
@@ -427,9 +429,9 @@ class MalyshataApp:
             self._sync_tray()
             if active:
                 if self.world.fishing_spares_sleeping:
-                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. Сонь не бужу — пусть досыпают. За каждого котика — 2 малышарика в секунду. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 6.2)
+                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. Сонь не бужу — пусть досыпают. За каждого котика — 1 малышарик в секунду. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 6.2)
                 else:
-                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. За каждого котика — 2 малышарика в секунду. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 6.2)
+                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. За каждого котика — 1 малышарик в секунду. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 6.2)
             return
         if key == 'call':
             self.overlay.cancel_tool()
@@ -865,8 +867,13 @@ class MalyshataApp:
         pixel_art.set_pixel_filter(pixel_filter)
         tv_art.set_pixel_filter(pixel_filter)
         self.world.power_saving = power_saving
-        self.world.night_schedule = bool(vals.get('night_schedule', self.settings.get('night_schedule', True)))
-        self.settings['night_schedule'] = self.world.night_schedule
+        night_schedule = bool(vals.get('night_schedule', self.settings.get('night_schedule', True)))
+        sleep_start = int(vals.get('sleep_start', self.settings.get('sleep_start', 60)))
+        sleep_end = int(vals.get('sleep_end', self.settings.get('sleep_end', 540)))
+        self.settings['night_schedule'] = night_schedule
+        self.settings['sleep_start'] = sleep_start % 1440
+        self.settings['sleep_end'] = sleep_end % 1440
+        self.world.apply_sleep_schedule(night_schedule, sleep_start, sleep_end)
         # Выбор темы отключён — всегда классика 1.16.
         self.settings['ui_theme'] = 'classic'
         self.dock.set_theme('classic')

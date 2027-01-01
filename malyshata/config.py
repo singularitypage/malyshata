@@ -15,7 +15,7 @@ from .ui_theme import DEFAULT_UI_THEME, normalize_ui_theme
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.29.0'
+APP_VERSION = '1.30.0'
 IS_WINDOWS = os.name == 'nt'
 # В Linux нельзя надёжно двигать настоящие значки рабочего стола, поэтому
 # «воровство» и разглядывание значков там отключаются.
@@ -28,6 +28,9 @@ DEFAULTS: dict = {
     'pixel_filter': False,
     'power_saving': False,
     'night_schedule': True,
+    # Расписание сна: минуты от полуночи по Москве. 60 и 540 — это 01:00 и 09:00.
+    'sleep_start': 60,
+    'sleep_end': 540,
     'ui_theme': DEFAULT_UI_THEME,
     'cat_count': 3,
     'disabled': False,
@@ -120,6 +123,11 @@ def load_settings() -> dict:
     settings['pixel_filter'] = bool(settings.get('pixel_filter', False))
     settings['power_saving'] = bool(settings.get('power_saving', False))
     settings['night_schedule'] = bool(settings.get('night_schedule', True))
+    for key, fallback in (('sleep_start', 60), ('sleep_end', 540)):
+        try:
+            settings[key] = int(settings.get(key, fallback)) % 1440
+        except (TypeError, ValueError):
+            settings[key] = fallback
     settings['fishing_spares_sleeping'] = bool(settings.get('fishing_spares_sleeping', True))
     settings['ui_theme'] = normalize_ui_theme(settings.get('ui_theme', DEFAULT_UI_THEME))
     settings['disabled'] = bool(settings.get('disabled', False))

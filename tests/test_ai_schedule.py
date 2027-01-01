@@ -37,6 +37,7 @@ def calm(w: World) -> None:
     w.next_meow_at = 1e12
     w.next_play_at = 1e12
     w.next_bed_request_at = 1e12
+    w.next_care_request_at = 1e12
     w.next_card_at = 1e12
 
 
@@ -78,7 +79,7 @@ def test_night_routine_is_mostly_sleep_and_day_is_active() -> None:
         if i >= 60 * 10:
             total += len(w.cats)
             asleep += sum(1 for c in w.cats if c.mode == "sleep")
-    assert asleep / total >= 0.45, "ночью котики в основном спят"
+    assert asleep / total >= 0.70, "ночью котики спят гораздо больше, чем гуляют"
     w_day = make_world(hour=15, cat_count=4)
     calm(w_day)
     awake = total = 0

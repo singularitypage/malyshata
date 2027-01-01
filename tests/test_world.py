@@ -52,14 +52,16 @@ def test_required_quote_and_quote_pool():
     assert len(set(ROMANTIC_QUOTES)) == len(ROMANTIC_QUOTES)
 
 
-def test_initial_cat_sleeps_on_desktop_icon():
+def test_initial_cat_sleeps_on_floor_not_desktop_icon():
     w = make_world()
     assert len(w.cats) == 3
     assert all(c.x < 0 or c.x > w.W for c in w.cats), 'при запуске все приходят из-за края'
     assert all(c.mode == 'walk' and c.entering for c in w.cats)
     c = wait_for_initial_sleeper(w)
-    assert c.mode == 'sleep' and c.sleep_on_icon is True
-    assert any(abs(c.x - x) < 2 and abs(c.y - y) < 2 for x, y in w.icon_anchors)
+    assert c.mode == 'sleep' and c.sleep_on_icon is False
+    assert c.sleep_bed_id is None
+    assert all(not (abs(c.x - x) < 2 and abs(c.y - y) < 2) for x, y in w.icon_anchors), \
+        'на значках котики больше не спят'
     assert {x.mode for x in w.cats[1:]} <= {'sit', 'walk'}
 
 
@@ -147,7 +149,7 @@ def test_rod_spares_sleeping_cats_by_default_and_they_join_after_waking():
     w = make_world(icon_curiosity=0)
     sleeper = wait_for_initial_sleeper(w)
     assert w.fishing_spares_sleeping is True
-    assert sleeper.mode == 'sleep' and sleeper.sleep_on_icon
+    assert sleeper.mode == 'sleep' and sleeper.sleep_on_icon is False
     w.set_fishing(True)
     assert sleeper.mode == 'sleep', 'удочка не должна будить соню'
     # Когда соня проснётся сама, она присоединится к рыбалке.
@@ -205,7 +207,7 @@ def test_auto_card_turns_on_at_scheduled_time():
 def test_idle_card_is_carried_away_and_cat_returns_home():
     w = make_world(cat_count=1)
     for name in ('next_card_at', 'next_curiosity_at', 'next_icon_drag_at', 'next_praise_at',
-                 'next_meow_at', 'next_bed_request_at', 'next_play_at'):
+                 'next_meow_at', 'next_bed_request_at', 'next_care_request_at', 'next_play_at'):
         if hasattr(w, name):
             setattr(w, name, 1e12)
     assert w.request_card(manual=True) is True

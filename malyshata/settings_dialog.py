@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, QSize, Qt, QTimer
+from PySide6.QtCore import QRectF, QSize, Qt, QTime, QTimer
 from PySide6.QtGui import (QColor, QFont, QFontMetrics, QGuiApplication, QIcon, QPainter, QPainterPath,
                            QPen, QPixmap)
-from PySide6.QtWidgets import (QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QStackedWidget,
+from PySide6.QtWidgets import (QAbstractSpinBox, QCheckBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSlider,
+                               QStackedWidget, QTimeEdit,
                                QVBoxLayout, QWidget)
 
 from . import __version__
@@ -299,6 +300,30 @@ class SettingsDialog(QDialog):
         line.setFixedHeight(1)
         return line
 
+    def _time_edit(self, parent, minutes: int) -> QTimeEdit:
+        edit = QTimeEdit(parent)
+        edit.setObjectName('TimeEdit')
+        edit.setDisplayFormat('HH:mm')
+        edit.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+        minutes = max(0, min(1439, int(minutes)))
+        edit.setTime(QTime(minutes // 60, minutes % 60))
+        edit.setFixedWidth(88)
+        edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        edit.setFont(font(15.0, QFont.Weight.DemiBold))
+        edit.setCursor(Qt.CursorShape.PointingHandCursor)
+        edit.setToolTip('Время по Москве')
+        return edit
+
+    @staticmethod
+    def _time_minutes(value: QTime) -> int:
+        return (value.hour() % 24) * 60 + value.minute()
+
+    def _sync_sleep_time_edits(self, enabled: bool) -> None:
+        if not hasattr(self, 'sleep_start_edit'):
+            return
+        self.sleep_start_edit.setEnabled(bool(enabled))
+        self.sleep_end_edit.setEnabled(bool(enabled))
+
     def _build(self) -> None:
         root = QHBoxLayout(self)
         root.setContentsMargins(18, 18, 18, 18)
@@ -344,7 +369,7 @@ class SettingsDialog(QDialog):
         side.addSpacing(2)
 
         self._page_meta = [
-            ('Котики', 'Компания, характер и забота', 'Кошачья компания, характер и забота'),
+            ('Котики', 'Компания, расписание сна, характер и забота', 'Кошачья компания, сон, характер и забота'),
             ('Звук', 'Громкость каждого звука и музыка', 'Мяуканье, урчание, лапки и музыка'),
             ('Графика', 'Оформление, плавность и нагрузка', 'Пиксельный фильтр и режим экономии'),
             ('Значки', 'Шалости с ярлыками на рабочем столе', 'Любопытство, озорство и возврат ярлыков'),
@@ -436,6 +461,33 @@ class SettingsDialog(QDialog):
                                    1, count_max, count, _count_word, ('1', str(count_max)), company)
         cv.addWidget(self.count_row)
 
+        sleep_card, slv = self._section_card(
+            'Расписание сна',
+            'Котики спят в выбранное время, а в остальное — гуляют и отдыхают.')
+        slv.setSpacing(8)
+        self.chk_night = LozengeCheckBox('Спать по расписанию', sleep_card)
+        self.chk_night.setChecked(bool(self._settings.get('night_schedule', True)))
+        self.chk_night.setToolTip('В выбранное время котики надолго засыпают: на лежанке, в ТВ-кровати '
+                                  'или рядышком друг с другом. Выключено — спят только иногда и недолго')
+        slv.addWidget(self.chk_night)
+        time_row = QHBoxLayout()
+        time_row.setSpacing(8)
+        time_row.addWidget(self._label('Спать с', object_name='MutedLabel', size=13.2, wrap=False))
+        self.sleep_start_edit = self._time_edit(sleep_card, int(self._settings.get('sleep_start', 60)))
+        time_row.addWidget(self.sleep_start_edit)
+        time_row.addWidget(self._label('до', object_name='MutedLabel', size=13.2, wrap=False))
+        self.sleep_end_edit = self._time_edit(sleep_card, int(self._settings.get('sleep_end', 540)))
+        time_row.addWidget(self.sleep_end_edit)
+        time_row.addWidget(self._label('(МСК)', object_name='MutedLabel', size=13.2, wrap=False))
+        time_row.addStretch(1)
+        slv.addLayout(time_row)
+        self.chk_night.toggled.connect(self._sync_sleep_time_edits)
+        self._sync_sleep_time_edits(self.chk_night.isChecked())
+        slv.addWidget(self._label(
+            'Время по Москве. Если начало позже конца, котики спят через полночь — например, '
+            'с 23:30 до 08:00. Одинаковое время — расписание выключено.',
+            object_name='MutedLabel', size=12.0))
+
         character, chv = self._section_card(
             'Характер и забота',
             'Привычки и любимые занятия котиков. Их можно менять в любой момент.')
@@ -448,13 +500,9 @@ class SettingsDialog(QDialog):
         self.chk_cards.setChecked(bool(self._settings.get('auto_cards', True)))
         self.chk_cards.setToolTip('Иногда котик сам вытягивает открытку с тёплыми словами и фото. Выключено — только по кнопке «Сюрприз»')
         chv.addWidget(self.chk_cards)
-        self.chk_night = LozengeCheckBox('Ночной сон с 01:00 до 09:00 (МСК)', character)
-        self.chk_night.setChecked(bool(self._settings.get('night_schedule', True)))
-        self.chk_night.setToolTip('С часу ночи до девяти утра котики в основном спят. Выключено — расписание сна не действует')
-        chv.addWidget(self.chk_night)
         self.chk_rod_sleep = LozengeCheckBox('Удочка не будит спящих котиков', character)
         self.chk_rod_sleep.setChecked(bool(self._settings.get('fishing_spares_sleeping', True)))
-        self.chk_rod_sleep.setToolTip('Если включено, соня на лежанке или значке не проснётся от удочки и присоединится к игре, когда выспится. Выключено — рыбка будит всех')
+        self.chk_rod_sleep.setToolTip('Если включено, соня на лежанке или в ТВ-кровати не проснётся от удочки и присоединится к игре, когда выспится. Выключено — рыбка будит всех')
         chv.addWidget(self.chk_rod_sleep)
 
         # ================= Звук =================
@@ -632,7 +680,7 @@ class SettingsDialog(QDialog):
         self.btn_dev_cats.setVisible(bool(self._settings.get('dev_unlimited_cats', False)))
         dv.addWidget(self.btn_dev_cats, 0, Qt.AlignmentFlag.AlignLeft)
 
-        pages = [make_page(company, character), make_page(sound), make_page(graphics),
+        pages = [make_page(company, sleep_card, character), make_page(sound), make_page(graphics),
                  make_page(curious)]
         more_cards = [startup, things]
         if linux_card is not None:
@@ -793,6 +841,8 @@ class SettingsDialog(QDialog):
             'power_saving': self.chk_power.isChecked(),
             'ui_theme': 'classic',
             'night_schedule': self.chk_night.isChecked(),
+            'sleep_start': self._time_minutes(self.sleep_start_edit.time()),
+            'sleep_end': self._time_minutes(self.sleep_end_edit.time()),
             'fishing_spares_sleeping': self.chk_rod_sleep.isChecked(),
         }
 
@@ -843,6 +893,9 @@ QPushButton#ChoiceButton:hover { background-color: #ffe8e8; border-color: #e5aeb
 QPushButton#ChoiceButton:checked { background-color: #ff8fa9; color: #fffdf9; border-color: #e27794; }
 QLineEdit#DeveloperCodeEdit { background-color: rgba(255,250,243,240); border: 1.4px solid #e3cbd4; border-radius: 12px; padding: 8px 12px; color: #5a3a50; font-size: 15px; selection-background-color: #ffb9c8; }
 QLineEdit#DeveloperCodeEdit:focus { border-color: #e79ab4; background-color: #fffdf8; }
+QTimeEdit#TimeEdit { background-color: rgba(255,250,243,240); border: 1.4px solid #e3cbd4; border-radius: 12px; padding: 7px 10px; color: #5a3a50; font-size: 16px; selection-background-color: #ffb9c8; }
+QTimeEdit#TimeEdit:focus { border-color: #e79ab4; background-color: #fffdf8; }
+QTimeEdit#TimeEdit:disabled { color: #c2aab6; background-color: rgba(246,238,240,180); border-color: #eadfe4; }
 QSlider#RomanticSlider::groove:horizontal { height: 9px; border-radius: 4.5px; background-color: #f0dfe8; }
 QSlider#RomanticSlider::sub-page:horizontal { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffb9c8, stop:1 #f18fa9); border-radius: 4.5px; }
 QSlider#RomanticSlider::add-page:horizontal { background-color: #f2e2ea; border-radius: 4.5px; }
@@ -902,6 +955,9 @@ QPushButton#ChoiceButton:hover { background-color: rgba(36, 52, 86, 230); border
 QPushButton#ChoiceButton:checked { background-color: #4f8cff; color: #ffffff; border-color: #8ab4ff; }
 QLineEdit#DeveloperCodeEdit { background-color: rgba(12, 19, 36, 220); border: 1.3px solid rgba(90,115,172,160); border-radius: 12px; padding: 8px 12px; color: #e8efff; font-size: 15px; selection-background-color: #4f8cff; }
 QLineEdit#DeveloperCodeEdit:focus { border-color: #7aa8ff; background-color: rgba(15, 23, 43, 235); }
+QTimeEdit#TimeEdit { background-color: rgba(12, 19, 36, 220); border: 1.3px solid rgba(90,115,172,160); border-radius: 12px; padding: 7px 10px; color: #e8efff; font-size: 16px; selection-background-color: #4f8cff; }
+QTimeEdit#TimeEdit:focus { border-color: #7aa8ff; background-color: rgba(15, 23, 43, 235); }
+QTimeEdit#TimeEdit:disabled { color: #6e7d9b; background-color: rgba(20, 28, 48, 190); border-color: rgba(66, 84, 126, 140); }
 QSlider#RomanticSlider::groove:horizontal { height: 9px; border-radius: 4.5px; background-color: rgba(52, 70, 110, 190); }
 QSlider#RomanticSlider::sub-page:horizontal { background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f8cff, stop:1 #59a0ff); border-radius: 4.5px; }
 QSlider#RomanticSlider::add-page:horizontal { background-color: rgba(45, 60, 95, 180); border-radius: 4.5px; }

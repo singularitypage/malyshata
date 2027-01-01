@@ -5,7 +5,7 @@ from PySide6.QtCore import Qt, QRectF, QPointF
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QRadialGradient
 from PySide6.QtWidgets import QApplication
 from malyshata.settings_dialog import SettingsDialog
-from malyshata.config import load_settings
+from malyshata.config import DEFAULTS
 from malyshata.theme import font
 app=QApplication([]); app.setStyle('Fusion'); app.setFont(font(14))
 
@@ -30,13 +30,23 @@ def backdrop(w, h, dark):
 
 # Выбор темы отключён: окно настроек всегда в классике 1.16.
 for theme, name in (('classic', 'settings.png'),):
-    settings = load_settings(); settings['ui_theme'] = theme
+    # Для скриншотов — чистые настройки по умолчанию, без личных данных.
+    settings = dict(DEFAULTS)
+    settings.update({'ui_theme': theme, 'autostart': False, 'sounds_on': True, 'music_on': True})
     d = SettingsDialog(settings, ['Буся'])
     d.adjustSize(); d.show(); app.processEvents()
-    shot = d.grab()
-    W, H = d.width() + 120, d.height() + 110
-    bg = backdrop(W, H, False)
-    p = QPainter(bg); p.drawPixmap(60, 55, shot); p.end()
-    bg.save(os.path.join(ROOT, 'screenshots', name))
-    print(theme, 'settings saved', d.size().toTuple())
+
+    def save_current(filename):
+        app.processEvents()
+        shot = d.grab()
+        W, H = d.width() + 120, d.height() + 110
+        bg = backdrop(W, H, False)
+        p = QPainter(bg); p.drawPixmap(60, 55, shot); p.end()
+        bg.save(os.path.join(ROOT, 'screenshots', filename))
+        print(theme, filename, 'saved', d.size().toTuple())
+
+    save_current(name)
+    # Вторая страница — звук и громкости: отдельный скриншот для README.
+    d._show_page(1)
+    save_current('settings_sound.png')
     d.close()

@@ -40,6 +40,7 @@ def calm(w: World) -> None:
     w.next_praise_at = 1e12
     w.next_meow_at = 1e12
     w.next_bed_request_at = 1e12
+    w.next_care_request_at = 1e12
     w.next_play_at = 1e12
     w._bowl_reminders = []
 
@@ -411,29 +412,31 @@ def test_bowl_drag_cancels_feeding_and_does_not_add_food():
     assert bowl.amount == pytest.approx(0.0)
 
 
-def test_fishing_pays_two_coins_per_cat_each_second_and_stops_when_rod_is_put_away():
+def test_fishing_pays_one_coin_per_cat_each_second_and_stops_when_rod_is_put_away():
     w = make_world(cat_count=2)
     assert w.fishing_income_per_second() == 0
     w.set_fishing(True)
-    assert w.fishing_income_per_second() == 4
+    assert w.fishing_income_per_second() == 2
     w._update_wallet_income(1.0)
-    assert w.wallet == 4
+    assert w.wallet == 2
     w._update_wallet_income(0.25)
-    assert w.wallet == 5
+    assert w.wallet == 2, 'половина монетки ещё копится'
+    w._update_wallet_income(0.25)
+    assert w.wallet == 3
     w.set_fishing(False)
     assert w.fishing_income_per_second() == 0
     w._update_wallet_income(2.0)
-    assert w.wallet == 5
+    assert w.wallet == 3
     # Ушедшие гулять котики остаются в компании и продолжают приносить доход.
     w2 = make_world(cat_count=3)
     w2.set_fishing(True)
-    assert w2.fishing_income_per_second() == 6
+    assert w2.fishing_income_per_second() == 3
     away = w2.cats.pop()
     w2.away_cats.append(away)
-    assert w2.fishing_income_per_second() == 6
+    assert w2.fishing_income_per_second() == 3
     before = w2.wallet
     run(w2, 5.0)
-    assert 28 <= w2.wallet - before <= 30
+    assert 13 <= w2.wallet - before <= 16
 
 
 def test_wallet_is_a_validated_persisted_setting(tmp_path, monkeypatch):

@@ -47,7 +47,7 @@ def calm_world(cat_count: int = 1) -> World:
         cat.hop_offset = 0.0
         cat.state_t = 0.0
     for name in ('next_card_at', 'next_curiosity_at', 'next_icon_drag_at', 'next_praise_at',
-                 'next_meow_at', 'next_bed_request_at', 'next_play_at'):
+                 'next_meow_at', 'next_bed_request_at', 'next_care_request_at', 'next_play_at'):
         setattr(w, name, 1e12)
     w._bowl_reminders = []
     return w
