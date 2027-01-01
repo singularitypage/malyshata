@@ -290,7 +290,7 @@ class DockWindow(QWidget):
         b_hide.clicked.connect(self._on_button)
         self.buttons['hide'] = b_hide
         b_blanket = DockButton('blanket', 'Пледик', 'blanket',
-                               'Накинуть пледик: перетащи его на котика или нажми и кликни по котику · '
+                               'Пледик на котика: выбери, кого укутать, или перетащи пледик прямо на котика · '
                                'ещё раз — снять пледик',
                                accent='#d98d9a', compact=True, draggable=True, parent=self)
         b_blanket.move(1184, 42)

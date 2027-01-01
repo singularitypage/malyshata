@@ -13,6 +13,7 @@ def test_settings_roundtrip_and_validation(tmp_path, monkeypatch):
     assert s['cat_count'] == 3 and s['cursor_chase'] is True and s['auto_cards'] is True
     assert s['icon_curiosity'] == 55 and s['icon_mischief'] == 4
     assert s['sounds_on'] is True and s['icon_stealing'] is True
+    assert s['meow_volume'] == s['step_volume'] == s['music_volume'] == 100
     assert s['pixel_filter'] is False and s['power_saving'] is False
     assert s['ui_theme'] == 'classic'
     assert s['night_schedule'] is True
@@ -22,11 +23,15 @@ def test_settings_roundtrip_and_validation(tmp_path, monkeypatch):
     s['icon_curiosity'] = -10
     s['icon_mischief'] = 500
     s['fishing_spares_sleeping'] = False
+    s['meow_volume'] = 250
+    s['step_volume'] = -10
+    s['music_volume'] = 'громко'
     config.save_settings(s)
     s2 = config.load_settings()
     assert s2['cat_count'] == 10
     assert s2['icon_curiosity'] == 0 and s2['icon_mischief'] == 100
     assert s2['fishing_spares_sleeping'] is False
+    assert s2['meow_volume'] == 200 and s2['step_volume'] == 0 and s2['music_volume'] == 100
     assert s2['first_run'] is True
 
 
@@ -97,8 +102,8 @@ def test_old_zaykotiki_settings_migrate_to_new_folder(tmp_path, monkeypatch):
     assert not hasattr(config, 'copy_user_photo') and not hasattr(config, 'photo_path_for')
 
 
-def test_version_is_1_26_0_everywhere():
-    assert __version__ == config.APP_VERSION == '1.26.0'
+def test_version_is_1_27_0_everywhere():
+    assert __version__ == config.APP_VERSION == '1.27.0'
 
 
 def test_resources_are_found():

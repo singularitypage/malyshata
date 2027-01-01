@@ -218,16 +218,27 @@ def test_settings_sliders_and_no_custom_photo_ui():
     assert dlg.count_row.slider.maximum() == 10, 'обычный лимит — десять котиков'
     assert dlg.curiosity_row.slider.value() == 55
     assert dlg.mischief_row.slider.value() == 4
+    assert dlg.meow_volume_row.slider.value() == 100
+    assert dlg.step_volume_row.slider.value() == 100
+    assert dlg.music_volume_row.slider.value() == 100
+    assert dlg.meow_volume_row.slider.maximum() == 200
     dlg.count_row.slider.setValue(5)
     dlg.curiosity_row.slider.setValue(80)
     dlg.mischief_row.slider.setValue(0)
+    dlg.meow_volume_row.slider.setValue(180)
+    dlg.step_volume_row.slider.setValue(40)
+    dlg.music_volume_row.slider.setValue(170)
     assert dlg.chk_sounds.isChecked() is True
+    assert dlg.chk_music.isChecked() is False
     assert dlg.chk_steal.isChecked() is True
     dlg.chk_sounds.setChecked(False)
+    dlg.chk_music.setChecked(True)
     dlg.chk_steal.setChecked(False)
     vals = dlg.result_values()
     assert vals['cat_count'] == 5 and vals['icon_curiosity'] == 80 and vals['icon_mischief'] == 0
     assert vals['sounds_on'] is False and vals['icon_stealing'] is False
+    assert vals['music_on'] is True
+    assert vals['meow_volume'] == 180 and vals['step_volume'] == 40 and vals['music_volume'] == 170
     assert 'photo_changed' not in vals
     dlg.close()
 
@@ -358,6 +369,43 @@ def test_sounds_assets_and_player_are_present_and_can_be_muted():
     sounds.set_enabled(False)
     assert sounds.play('purr') is False
     sounds.close()
+
+
+def test_sound_volumes_are_separate_and_clamped():
+    from malyshata.config import asset_path
+    from malyshata.sounds import CatSounds
+    sounds = CatSounds(asset_path('sounds'))
+    try:
+        assert sounds.volume('meow') == 100 and sounds.volume('step') == 100
+        assert sounds._effective_volume('meow') == pytest.approx(0.31)
+        assert sounds._effective_volume('step') == pytest.approx(0.5)
+        sounds.set_volume('meow', 50)
+        sounds.set_volume('step', 200)
+        assert sounds._effective_volume('meow') == pytest.approx(0.155)
+        assert sounds._effective_volume('step') == pytest.approx(1.0)
+        if sounds._qt:
+            assert sounds._qt_outputs['meow'].volume() == pytest.approx(0.155, abs=0.01)
+            assert sounds._qt_outputs['step'].volume() == pytest.approx(1.0, abs=0.01)
+        sounds.set_volume('meow', 999)
+        assert sounds.volume('meow') == 200
+        sounds.set_volume('step', -5)
+        assert sounds.volume('step') == 0
+    finally:
+        sounds.close()
+
+
+def test_music_volume_is_adjustable_and_clamped(tmp_path):
+    from malyshata.music import MusicPlayer
+    player = MusicPlayer(tmp_path / 'missing.mp3')
+    assert player.volume() == 100
+    assert player._effective_volume() == pytest.approx(0.5)
+    player.set_volume(150)
+    assert player.volume() == 150 and player._effective_volume() == pytest.approx(0.75)
+    player.set_volume(999)
+    assert player.volume() == 200 and player._effective_volume() == pytest.approx(1.0)
+    player.set_volume(-5)
+    assert player.volume() == 0 and player._effective_volume() == pytest.approx(0.0)
+    player.close()
 
 
 def test_icon_stealing_can_be_switched_off_and_on():
@@ -654,7 +702,7 @@ def test_photo_pull_uses_left_photo_six_frame_steps_and_finishes_current_step():
     assert 0 <= card.x and card.x + card.w <= w.W
     assert card_contains(card, QPointF(card.x + card.w / 2, card.y + card.h / 2))
 
-def test_grass_step_sound_contains_16_quiet_slices_for_existing_cadence():
+def test_grass_step_sound_contains_16_slices_with_boost_headroom():
     import struct
     import wave
     from malyshata.config import asset_path
@@ -668,5 +716,7 @@ def test_grass_step_sound_contains_16_quiet_slices_for_existing_cadence():
     assert abs(w.getnframes() / w.getframerate() - 3.2) < 1e-6
     values = struct.unpack('<%dh' % w.getnframes(), w.readframes(w.getnframes())); w.close()
     peak = max(abs(v) for v in values)
-    # Максимально тихо: пик около −54 dBFS и точно не громче прежнего шага.
-    assert 0 < peak <= 70, f'громкость шага должна быть минимальной, peak={peak}'
+    # В файле заложен запас ×2 (пик ~−48 dBFS), а базовая громкость 0.5 в CatSounds
+    # возвращает привычный уровень; запас нужен, чтобы ползунок мог прибавить шаги.
+    assert CatSounds.SPEC['step'][2] == 500
+    assert 0 < peak <= 140, f'громкость шага должна оставаться очень тихой, peak={peak}'

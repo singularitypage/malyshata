@@ -157,6 +157,48 @@ class SliderRow(QWidget):
         return int(self.slider.value())
 
 
+class VolumeCell(QWidget):
+    """Компактный ползунок громкости: название, процент и шкала."""
+
+    def __init__(self, title: str, value: int, tooltip: str, parent=None):
+        super().__init__(parent)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(1)
+        head = QHBoxLayout()
+        head.setSpacing(4)
+        title_label = QLabel(title, self)
+        title_label.setObjectName('RowTitle')
+        title_label.setFont(font(12.8, QFont.Weight.DemiBold))
+        head.addWidget(title_label)
+        head.addStretch(1)
+        self.badge = QLabel(self)
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.badge.setFont(font(11.2, QFont.Weight.DemiBold))
+        self.badge.setStyleSheet(
+            'color: #71475d; background-color: #fff0f4; border: 1.2px solid #f0c8d5; '
+            'border-radius: 10px; padding: 1px 6px;')
+        head.addWidget(self.badge)
+        lay.addLayout(head)
+        self.slider = QSlider(Qt.Orientation.Horizontal, self)
+        self.slider.setObjectName('RomanticSlider')
+        self.slider.setRange(0, 200)
+        self.slider.setSingleStep(5)
+        self.slider.setPageStep(25)
+        self.slider.setValue(max(0, min(200, int(value))))
+        self.slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.slider.setToolTip(tooltip)
+        self.slider.valueChanged.connect(self._changed)
+        lay.addWidget(self.slider)
+        self._changed(self.slider.value())
+
+    def _changed(self, value: int) -> None:
+        self.badge.setText(f'{int(value)}%')
+
+    def value(self) -> int:
+        return int(self.slider.value())
+
+
 class SettingsDialog(QDialog):
     """Романтичное окно настроек: ползунки, мягкие переключатели, без лишнего."""
 
@@ -319,6 +361,40 @@ class SettingsDialog(QDialog):
                                  object_name='MutedLabel', size=12.2))
         left.addWidget(graphics)
 
+        # ---- громкость звуков и основной музыки
+        volume = self._card()
+        vv = QVBoxLayout(volume)
+        vv.setContentsMargins(20, 10, 20, 10)
+        vv.setSpacing(4)
+        vh = QHBoxLayout()
+        vh.setSpacing(8)
+        vh.addWidget(self._label('Громкость звука', object_name='CardTitle', size=18.0,
+                                 weight=QFont.Weight.Bold, wrap=False))
+        vh.addStretch(1)
+        vh.addWidget(self._label('100% — как сейчас', object_name='MutedLabel',
+                                 size=11.0, wrap=False))
+        self.chk_music = LozengeCheckBox('Музыка', volume)
+        self.chk_music.setChecked(bool(self._settings.get('music_on', False)))
+        self.chk_music.setToolTip('Включить или выключить фоновую музыку. '
+                                  'Громкость — ползунком «Музыка» ниже')
+        vh.addWidget(self.chk_music)
+        vv.addLayout(vh)
+        volume_cells = QHBoxLayout()
+        volume_cells.setSpacing(14)
+        self.meow_volume_row = VolumeCell(
+            'Мяуканье', int(self._settings.get('meow_volume', 100)),
+            'Громкость мяуканья: 100% — как сейчас, 200% — вдвое громче', volume)
+        self.step_volume_row = VolumeCell(
+            'Лапки', int(self._settings.get('step_volume', 100)),
+            'Громкость шагов лапок: 100% — как сейчас, 200% — вдвое громче', volume)
+        self.music_volume_row = VolumeCell(
+            'Музыка', int(self._settings.get('music_volume', 100)),
+            'Громкость основной музыки: 100% — как сейчас, 200% — максимум', volume)
+        for cell in (self.meow_volume_row, self.step_volume_row, self.music_volume_row):
+            volume_cells.addWidget(cell, 1)
+        vv.addLayout(volume_cells)
+        left.addWidget(volume)
+
         # ---- предметы на рабочем столе: перетаскивание, удаление и возврат монет
         things = self._card()
         tv = QVBoxLayout(things)
@@ -357,7 +433,8 @@ class SettingsDialog(QDialog):
         chv.addWidget(self.chk_chase)
         self.chk_sounds = LozengeCheckBox('Звуки: мурлыканье, мяу и лапки', character)
         self.chk_sounds.setChecked(bool(self._settings.get('sounds_on', True)))
-        self.chk_sounds.setToolTip('Звуки малышат: мурлыканье, мяу и мягкое топанье лапками')
+        self.chk_sounds.setToolTip('Звуки малышат: мурлыканье, мяу и мягкое топанье лапками. '
+                                   'Громкость мяуканья и лапок — в карточке «Громкость звука»')
         chv.addWidget(self.chk_sounds)
         self.chk_cards = LozengeCheckBox('Котик сам приносит фото из галереи', character)
         self.chk_cards.setChecked(bool(self._settings.get('auto_cards', True)))
@@ -597,6 +674,10 @@ class SettingsDialog(QDialog):
             'icon_curiosity': self.curiosity_row.value(),
             'icon_mischief': self.mischief_row.value(),
             'sounds_on': self.chk_sounds.isChecked(),
+            'music_on': self.chk_music.isChecked(),
+            'meow_volume': self.meow_volume_row.value(),
+            'step_volume': self.step_volume_row.value(),
+            'music_volume': self.music_volume_row.value(),
             'icon_stealing': self.chk_steal.isChecked() and self._icons_supported,
             'pixel_filter': self.chk_pixel.isChecked(),
             'power_saving': self.chk_power.isChecked(),

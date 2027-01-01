@@ -406,16 +406,29 @@ def test_bowl_drag_cancels_feeding_and_does_not_add_food():
     assert bowl.amount == pytest.approx(0.0)
 
 
-def test_fishing_pays_one_coin_each_second_and_stops_when_rod_is_put_away():
+def test_fishing_pays_two_coins_per_cat_each_second_and_stops_when_rod_is_put_away():
     w = make_world(cat_count=2)
-    seen = []
-    w.wallet_callback = seen.append
+    assert w.fishing_income_per_second() == 0
     w.set_fishing(True)
-    run(w, 3.0)
-    assert w.wallet == 3 and seen == [1, 2, 3]
+    assert w.fishing_income_per_second() == 4
+    w._update_wallet_income(1.0)
+    assert w.wallet == 4
+    w._update_wallet_income(0.25)
+    assert w.wallet == 5
     w.set_fishing(False)
-    run(w, 2.0)
-    assert w.wallet == 3
+    assert w.fishing_income_per_second() == 0
+    w._update_wallet_income(2.0)
+    assert w.wallet == 5
+    # Ушедшие гулять котики остаются в компании и продолжают приносить доход.
+    w2 = make_world(cat_count=3)
+    w2.set_fishing(True)
+    assert w2.fishing_income_per_second() == 6
+    away = w2.cats.pop()
+    w2.away_cats.append(away)
+    assert w2.fishing_income_per_second() == 6
+    before = w2.wallet
+    run(w2, 5.0)
+    assert 28 <= w2.wallet - before <= 30
 
 
 def test_wallet_is_a_validated_persisted_setting(tmp_path, monkeypatch):

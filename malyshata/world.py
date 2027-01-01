@@ -38,7 +38,17 @@ TOY_LAND_SECONDS = 0.22
 # Экономика малышат: цены на досыпку миски и ТВ-кровать.
 REFILL_COSTS = {'food': 10, 'treat': 20, 'water': 5}
 TV_BED_COST = 150
-COINS_PER_FISHING_SECOND = 1
+COINS_PER_FISHING_CAT_SECOND = 2
+
+
+def _coins_word(n: int) -> str:
+    """Правильная форма слова «малышарик» для числа."""
+    n = abs(int(n))
+    if n % 10 == 1 and n % 100 != 11:
+        return 'малышарик'
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return 'малышарика'
+    return 'малышариков'
 # Физика подвешивания: тело — пружинный маятник с затуханием.
 DRAG_MAX_ANGLE = 0.42
 DRAG_REF_VX = 900.0
@@ -536,7 +546,10 @@ class World:
         if not self.fishing:
             self._fish_income = 0.0
             return
-        self._fish_income += dt * COINS_PER_FISHING_SECOND
+        # С удочкой каждый котик компании приносит по 2 малышарика в секунду:
+        # 1 котик — 2/с, 2 котика — 4/с и так далее. Ушедшие гулять тоже
+        # считаются в компании, поэтому доход не пропадает, пока они вне экрана.
+        self._fish_income += dt * COINS_PER_FISHING_CAT_SECOND * self.total_cat_count()
         gained = int(self._fish_income)
         if gained <= 0:
             return
@@ -544,7 +557,11 @@ class World:
         if self.add_wallet(gained):
             self.add_particle('text', self.fish_pos.x(), self.fish_pos.y() - 26,
                               vx=self.rng.uniform(-4, 4), vy=-34, life=1.0, size=15,
-                              text=('+' + str(gained) + ' малышарик'), color='#b9792a')
+                              text=f'+{gained} {_coins_word(gained)}', color='#b9792a')
+
+    def fishing_income_per_second(self) -> int:
+        """Сколько малышариков в секунду приносит удочка при текущей компании."""
+        return COINS_PER_FISHING_CAT_SECOND * self.total_cat_count() if self.fishing else 0
 
     def _burst_hearts(self, x: float, y: float, count: int = 4) -> None:
         cols = ("#ff8fa9", "#ff8fa9", "#ffb1c4", "#f7a0b8", "#ffd0dc", "#ffd97a")

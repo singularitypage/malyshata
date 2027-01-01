@@ -11,10 +11,13 @@ from pathlib import Path
 class CatSounds:
     """Несколько коротких звуков одновременно: MCI или Qt-плееры."""
 
-    # ключ: (файл, MCI-тип, громкость 0..1000; 0 — громкость уже в WAV)
+    # ключ: (файл, MCI-тип, базовая громкость 0..1000)
     SPEC = {"purr": ("purr.mp3", "mpegvideo", 380),
             "meow": ("meow.mp3", "mpegvideo", 310),
-            "step": ("step_grass.wav", "waveaudio", 0)}
+            # WAV шагов записан с запасом ×2, а базовая громкость 0.5 возвращает
+            # привычный уровень; запас нужен, чтобы ползунок мог прибавить громкость.
+            "step": ("step_grass.wav", "waveaudio", 500)}
+    MAX_VOLUME_PERCENT = 200
     # В step_grass.wav подряд лежат 16 настоящих шагов по траве. Каждый шаг —
     # отрезок 200 мс; громкость уже в WAV (пик около −54 dBFS).
     STEP_SLICE_MS = 200
@@ -25,6 +28,7 @@ class CatSounds:
     def __init__(self, directory: str | Path):
         self.directory = Path(directory)
         self.enabled = True
+        self._volumes = {key: 100 for key in self.SPEC}
         self.last_error = ""
         self._aliases: dict[str, str] = {}
         self._failed: set[str] = set()
@@ -65,7 +69,7 @@ class CatSounds:
             try:
                 player = QMediaPlayer()
                 audio = QAudioOutput()
-                audio.setVolume((volume or 1000) / 1000.0)
+                audio.setVolume(self._effective_volume(key))
                 player.setAudioOutput(audio)
                 player.setLoops(QMediaPlayer.Loops.Once)
                 player.setSource(QUrl.fromLocalFile(str(path.resolve())))
@@ -93,7 +97,7 @@ class CatSounds:
             return self._aliases[key]
         if key in self._failed or self._winmm is None:
             return None
-        filename, mci_type, volume = self.SPEC[key]
+        filename, mci_type, _volume = self.SPEC[key]
         path = (self.directory / filename).resolve()
         if not path.is_file():
             self._failed.add(key)
@@ -104,14 +108,42 @@ class CatSounds:
         if rc:
             self._failed.add(key)
             return None
-        if volume:
-            self._send(f"setaudio {alias} volume to {int(volume)}")
+        self._send(f"setaudio {alias} volume to {int(round(self._effective_volume(key) * 1000))}")
         if mci_type == 'waveaudio':
             self._send(f"set {alias} time format milliseconds")
         self._aliases[key] = alias
         return alias
 
     # ------------------------------------------------------------------ общий API
+    def _effective_volume(self, key: str) -> float:
+        base = max(0.0, min(1.0, self.SPEC[key][2] / 1000.0))
+        percent = max(0, min(self.MAX_VOLUME_PERCENT, int(self._volumes.get(key, 100))))
+        return max(0.0, min(1.0, base * percent / 100.0))
+
+    def set_volume(self, key: str, percent: int) -> None:
+        """Громкость конкретного звука в процентах от обычной (0…200)."""
+        if key not in self.SPEC:
+            return
+        try:
+            percent = int(percent)
+        except (TypeError, ValueError):
+            return
+        self._volumes[key] = max(0, min(self.MAX_VOLUME_PERCENT, percent))
+        if self._qt:
+            audio = self._qt_outputs.get(key)
+            if audio is not None:
+                try:
+                    audio.setVolume(self._effective_volume(key))
+                except Exception as exc:
+                    self.last_error = str(exc)
+        else:
+            alias = self._aliases.get(key)
+            if alias is not None:
+                self._send(f"setaudio {alias} volume to {int(round(self._effective_volume(key) * 1000))}")
+
+    def volume(self, key: str) -> int:
+        return int(self._volumes.get(key, 100))
+
     def preload(self) -> None:
         if not self.enabled:
             return

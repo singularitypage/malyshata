@@ -11,6 +11,7 @@ from PySide6.QtGui import QImage, QMouseEvent, QPainter
 from PySide6.QtWidgets import QApplication
 
 from malyshata import tv_art
+from malyshata.blanket_dialog import BlanketDialog
 from malyshata.cat_style import STYLES, style_for_slot
 from malyshata.config import asset_path
 from malyshata.dock import DockWindow
@@ -259,6 +260,30 @@ def test_clear_blankets_also_removes_from_away_cats():
     assert w.toggle_blanket(first) == 'busy'
     assert w.clear_blankets() == 2
     assert not first.blanket and not second.blanket
+
+
+def test_blanket_dialog_toggles_specific_cat_and_clears_all(qt_app):
+    w = calm_world(3)
+    dlg = BlanketDialog(w)
+    dlg.show()
+    qt_app.processEvents()
+    assert len(dlg._buttons) == 3
+    first, second = w.cats[0], w.cats[1]
+    first_button = dlg._buttons[first.id]
+    assert first_button.text() == 'Накинуть пледик'
+    first_button.click()
+    assert first.blanket and not second.blanket
+    assert first_button.text() == 'Снять пледик'
+    assert dlg.status.text() == 'Укутано: 1 из 3'
+    assert dlg.btn_clear.isEnabled()
+    dlg._buttons[second.id].click()
+    assert second.blanket
+    assert dlg.status.text() == 'Укутано: 2 из 3'
+    dlg.btn_clear.click()
+    assert not first.blanket and not second.blanket
+    assert dlg.status.text() == 'Укутано: 0 из 3'
+    assert not dlg.btn_clear.isEnabled()
+    dlg.close()
 
 
 # ------------------------------------------------------------------ интерфейс

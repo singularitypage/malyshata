@@ -15,7 +15,7 @@ from .ui_theme import DEFAULT_UI_THEME, normalize_ui_theme
 APP_NAME = 'Malyshata'
 APP_TITLE = 'Малышата'
 LEGACY_APP_NAME = 'Zaykotiki'
-APP_VERSION = '1.26.0'
+APP_VERSION = '1.27.0'
 IS_WINDOWS = os.name == 'nt'
 # В Linux нельзя надёжно двигать настоящие значки рабочего стола, поэтому
 # «воровство» и разглядывание значков там отключаются.
@@ -37,6 +37,9 @@ DEFAULTS: dict = {
     'icon_stealing': True,
     'music_on': False,
     'sounds_on': True,
+    'meow_volume': 100,
+    'step_volume': 100,
+    'music_volume': 100,
     'first_run': True,
     'wallet': 0,
     'dev_unlimited_cats': False,
@@ -122,6 +125,11 @@ def load_settings() -> dict:
     settings['first_run'] = bool(settings.get('first_run', True))
     settings['music_on'] = bool(settings.get('music_on', False))
     settings['sounds_on'] = bool(settings.get('sounds_on', True))
+    for key in ('meow_volume', 'step_volume', 'music_volume'):
+        try:
+            settings[key] = max(0, min(200, int(settings.get(key, 100))))
+        except (TypeError, ValueError):
+            settings[key] = 100
     settings['icon_stealing'] = bool(settings.get('icon_stealing', True))
     try:
         settings['wallet'] = max(0, int(settings.get('wallet', 0)))

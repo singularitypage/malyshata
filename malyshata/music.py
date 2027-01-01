@@ -24,6 +24,7 @@ class MusicPlayer:
         self._paused = False
         self._playing = False
         self.last_error = ''
+        self._volume_percent = 100
         self._qt_player = None
         self._qt_audio = None
         if sys.platform != 'win32':
@@ -42,7 +43,7 @@ class MusicPlayer:
             return
         try:
             audio = QAudioOutput()
-            audio.setVolume(max(0.0, min(1.0, self.VOLUME / 1000.0)))
+            audio.setVolume(self._effective_volume())
             player = QMediaPlayer()
             player.setAudioOutput(audio)
             player.setLoops(QMediaPlayer.Loops.Infinite if self.LOOP else QMediaPlayer.Loops.Once)
@@ -84,7 +85,7 @@ class MusicPlayer:
                 self._cmd(f'open "{self.path}" type mpegvideo alias {self.alias}')
             except MusicError:
                 self._cmd(f'open "{self.path}" alias {self.alias}')
-            self._cmd(f'setaudio {self.alias} volume to {self.VOLUME}')
+            self._cmd(f'setaudio {self.alias} volume to {int(round(self._effective_volume() * 1000))}')
             self._opened = True
             return True
         except Exception as exc:
@@ -100,6 +101,35 @@ class MusicPlayer:
             pass
 
     # ------------------------------------------------------------------ общий API
+    MAX_VOLUME_PERCENT = 200
+
+    def _effective_volume(self) -> float:
+        base = max(0.0, min(1.0, self.VOLUME / 1000.0))
+        percent = max(0, min(self.MAX_VOLUME_PERCENT, int(self._volume_percent)))
+        return max(0.0, min(1.0, base * percent / 100.0))
+
+    def set_volume(self, percent: int) -> None:
+        """Громкость основной музыки в процентах от обычной (0…200)."""
+        try:
+            percent = int(percent)
+        except (TypeError, ValueError):
+            return
+        self._volume_percent = max(0, min(self.MAX_VOLUME_PERCENT, percent))
+        if sys.platform != 'win32':
+            if self._qt_audio is not None:
+                try:
+                    self._qt_audio.setVolume(self._effective_volume())
+                except Exception:
+                    pass
+        elif self._opened:
+            try:
+                self._cmd(f'setaudio {self.alias} volume to {int(round(self._effective_volume() * 1000))}')
+            except Exception:
+                pass
+
+    def volume(self) -> int:
+        return int(self._volume_percent)
+
     def play(self) -> bool:
         if self._playing:
             return True

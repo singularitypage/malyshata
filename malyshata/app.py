@@ -10,6 +10,7 @@ from PySide6.QtGui import QAction, QCursor, QDesktopServices, QFont, QGuiApplica
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox, QSystemTrayIcon
 
 from . import __version__, pixel_art, tv_art
+from .blanket_dialog import BlanketDialog
 from .card_art import prepare_photo_cover
 from .cat_style import MAX_CATS, STYLES
 from .config import (APP_NAME, APP_TITLE, DESKTOP_ICONS_SUPPORTED, IS_WINDOWS, asset_path, data_dir,
@@ -169,8 +170,10 @@ class MalyshataApp:
         self._update_check_thread = None
         self._pending_restart = False
         self._gift_open = False
+        self._blanket_open = False
 
         self.music = MusicPlayer(str(asset_path('music/columbina_lullaby.mp3')))
+        self.music.set_volume(int(self.settings.get('music_volume', 100)))
         if self.settings.get('music_on', False) and not self.music.play():
             self.settings['music_on'] = False
         self.dock.set_music_active(self.music.is_playing())
@@ -185,6 +188,8 @@ class MalyshataApp:
         self._secret_timer.timeout.connect(self._poll_secret_track)
 
         self.sounds = CatSounds(asset_path('sounds'))
+        self.sounds.set_volume('meow', int(self.settings.get('meow_volume', 100)))
+        self.sounds.set_volume('step', int(self.settings.get('step_volume', 100)))
         self.sounds.set_enabled(bool(self.settings.get('sounds_on', True)))
         self.sounds.preload()
         self.world.sound_hook = self._play_cat_sound
@@ -261,7 +266,7 @@ class MalyshataApp:
         self.act_release = QAction('Отпустить котиков гулять', self.tray_menu)
         self.act_release.triggered.connect(lambda: self._tray_action('release'))
         self.tray_menu.addAction(self.act_release)
-        self.act_blanket = QAction('Накинуть пледик…', self.tray_menu)
+        self.act_blanket = QAction('Пледик на котика…', self.tray_menu)
         self.act_blanket.triggered.connect(lambda: self._tray_action('blanket'))
         self.tray_menu.addAction(self.act_blanket)
         self.act_card = QAction('Романтическая открытка', self.tray_menu)
@@ -381,7 +386,7 @@ class MalyshataApp:
         if key in ('food', 'water', 'treats', 'bed', 'tv'):
             if key == 'tv' and self.world.wallet < TV_BED_COST:
                 self.world.show_toast(
-                    f'Телевизор стоит {TV_BED_COST} малышариков — пока не хватает. Рыбачь удочкой: 1 малышарик в секунду ♥',
+                    f'Телевизор стоит {TV_BED_COST} малышариков — пока не хватает. Рыбачь удочкой: 2 малышарика в секунду за каждого котика ♥',
                     4.2)
                 return
             if self.overlay.placement == key:
@@ -406,18 +411,7 @@ class MalyshataApp:
                 self.world.show_toast("Кликни по рабочему столу — насыплю вкусняшек. Esc — отмена.", 5.2)
             return
         if key == 'blanket':
-            if self.overlay.placement == 'blanket':
-                self.overlay.cancel_placement_only()
-                return
-            if not self._cats_visible:
-                self._cats_visible = True
-                self.overlay.show()
-                self.overlay.raise_()
-            self.overlay.start_placement('blanket')
-            self._sync_tray()
-            self.world.show_toast(
-                'Кликни по котику — накину пледик. Или перетащи значок пледика с панели прямо на котика. '
-                'Ещё раз — снять пледик. Esc — отмена.', 6.0)
+            self.open_blanket_dialog()
             return
         if key == 'rod':
             if not self._cats_visible:
@@ -428,9 +422,9 @@ class MalyshataApp:
             self._sync_tray()
             if active:
                 if self.world.fishing_spares_sleeping:
-                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. Сонь не бужу — пусть досыпают. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 5.5)
+                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. Сонь не бужу — пусть досыпают. За каждого котика — 2 малышарика в секунду. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 6.2)
                 else:
-                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 5.5)
+                    self.world.show_toast("Води мышкой — рыбка поплывёт за курсором. За каждого котика — 2 малышарика в секунду. Ещё раз нажми «Удочка» или Esc, чтобы убрать.", 6.2)
             return
         if key == 'call':
             self.overlay.cancel_tool()
@@ -630,9 +624,33 @@ class MalyshataApp:
         self.act_music.setChecked(now)
         self._sync_tray()
         if now:
-            self.world.show_toast('Музыка зазвучала — средняя громкость ♥', 2.6)
+            self.world.show_toast('Музыка зазвучала ♥', 2.6)
         else:
             self.world.show_toast('Музыка выключена', 2.2)
+
+    def open_blanket_dialog(self) -> None:
+        """Открыть список котиков, чтобы накинуть или снять пледик у выбранного."""
+        if (getattr(self, '_blanket_open', False) or self._settings_open or self._update_dialog_open
+                or self._gift_open or self._quitting):
+            return
+        self._blanket_open = True
+        try:
+            if not self._cats_visible:
+                self._cats_visible = True
+                self.overlay.show()
+                self.overlay.raise_()
+            if self.overlay.placement is not None:
+                self.overlay.cancel_placement_only()
+            self._sync_tray()
+            dlg = BlanketDialog(self.world)
+            dlg.adjustSize()
+            avail = self.primary.availableGeometry()
+            dlg.move(avail.center().x() - dlg.width() // 2,
+                     avail.center().y() - dlg.height() // 2)
+            dlg.exec()
+            dlg.deleteLater()
+        finally:
+            self._blanket_open = False
 
     def open_gift_dialog(self) -> None:
         if self._gift_open or self._settings_open or self._update_dialog_open or self._quitting:
@@ -849,6 +867,24 @@ class MalyshataApp:
         sounds_on = bool(vals.get('sounds_on', self.settings.get('sounds_on', True)))
         self.settings['sounds_on'] = sounds_on
         self.sounds.set_enabled(sounds_on)
+        for key in ('meow_volume', 'step_volume', 'music_volume'):
+            try:
+                value = max(0, min(200, int(vals.get(key, self.settings.get(key, 100)))))
+            except (TypeError, ValueError):
+                value = 100
+            self.settings[key] = value
+        self.sounds.set_volume('meow', self.settings['meow_volume'])
+        self.sounds.set_volume('step', self.settings['step_volume'])
+        self.music.set_volume(self.settings['music_volume'])
+        desired_music = bool(vals.get('music_on', self.settings.get('music_on', False)))
+        if self._secret_active:
+            # Секретный трек ещё играет: запомним желание и вернёмся к нему после него.
+            self.settings['music_on'] = desired_music
+            self._music_before_secret = desired_music
+        else:
+            if desired_music != bool(self.music.is_playing()):
+                self._toggle_music()
+            self.settings['music_on'] = bool(self.music.is_playing())
         try:
             if bool(vals['autostart']) != is_autostart_enabled():
                 set_autostart(bool(vals['autostart']))
